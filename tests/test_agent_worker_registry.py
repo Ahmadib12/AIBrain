@@ -283,7 +283,11 @@ def test_worker_registry_api_rotation_and_cross_owner_isolation(client):
     created = client.post(
         "/api/v1/agent-workers",
         headers=auth,
-        json={"deployment_id": "desktop", "display_name": "Worker"},
+        json={
+            "deployment_id": "desktop",
+            "instance_key": "desktop-worker-02",
+            "display_name": "Worker",
+        },
     )
     assert created.status_code == 201
     worker = created.json()
