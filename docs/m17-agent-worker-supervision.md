@@ -124,6 +124,32 @@ M17 is complete only when all of the following are demonstrated:
 - No automatic retry of an uncertain external side effect.
 - No enabling of PostgreSQL AppState composition solely because worker-specific repository tests pass.
 
-## Next implementation task
+## Implementation status — M17.1
 
-Start with M17.1: inspect the existing migration framework, database constraints, owner-deletion path, worker claim APIs, and authentication patterns; then propose the minimal worker-registry schema and credential lifecycle. Implement SQLite and PostgreSQL migrations together with repository contract tests before adding public API routes. Preserve all current task/run lease and execution fencing fields.
+The M17.1 implementation is present on branch feat/m17-worker-registry and is under review in PR #16.
+
+Implemented in this slice:
+
+- Owner/deployment-scoped worker identities with stable instance keys and duplicate-active-registration protection.
+- Separate worker credential records with high-entropy bearer secrets returned once; only SHA-256 verifiers are persisted.
+- Credential rotation through monotonic registration generations; stale generations and revoked/expired credentials are rejected.
+- Worker-authenticated heartbeats with database-authoritative receipt time and strictly increasing sequence numbers.
+- Append-only lifecycle, credential, and heartbeat evidence with database guards.
+- Owner-scoped registration, list/detail, event history, lifecycle, rotation, and revocation API routes.
+- SQLite migrations 49–53 and PostgreSQL migrations 40–44.
+- Account-erasure cleanup and focused repository/API/migration tests.
+
+Verification is not complete until CI passes and the PostgreSQL migrations and concurrency behavior are exercised against a real PostgreSQL service. The PostgreSQL AppState remains intentionally disabled. This implementation does not provide a continuously running supervisor or automatic lost-worker recovery.
+
+## Next implementation task — M17.2
+
+Implement the heartbeat/liveness state machine and failure detection:
+
+- Define configurable heartbeat interval, expiry, and grace windows.
+- Use database time to transition healthy → degraded → lost.
+- Distinguish graceful shutdown from unexpected loss.
+- Make state transitions conditional and idempotent under concurrent detection.
+- Ensure a lost worker cannot renew or mutate task/run state.
+- Add adversarial SQLite and real PostgreSQL tests for delayed/replayed heartbeats, replacement races, and shutdown races.
+
+Preserve all current task/run lease and execution-fencing fields.
