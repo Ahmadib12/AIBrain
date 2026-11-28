@@ -138,6 +138,11 @@ def test_postgres_migration_stream_starts_with_identity_schema():
     assert "instance_key" in MIGRATIONS[42].sql
     assert len(re.findall(re.escape("LANGUAGE plpgsql AS " + "$" + "$"), MIGRATIONS[42].sql)) == 1
     assert len(re.findall(re.escape("$" + "$;"), MIGRATIONS[42].sql)) == 1
+    assert MIGRATIONS[43].version == 44
+    assert "CREATE TABLE agent_worker_heartbeat_events" in MIGRATIONS[43].sql
+    assert "worker heartbeat audit binding mismatch" in MIGRATIONS[43].sql
+    assert len(re.findall(re.escape("LANGUAGE plpgsql AS " + "$" + "$"), MIGRATIONS[43].sql)) == 2
+    assert len(re.findall(re.escape("$" + "$;"), MIGRATIONS[43].sql)) == 2
     assert "redrive_count" in MIGRATIONS[35].sql
     assert "claim_token" in MIGRATIONS[35].sql
     assert "security_notification_operator_events" in MIGRATIONS[35].sql
