@@ -118,6 +118,12 @@ def test_postgres_migration_stream_starts_with_identity_schema():
     assert MIGRATIONS[36].version == 37
     assert MIGRATIONS[37].version == 38
     assert MIGRATIONS[38].version == 39
+    assert MIGRATIONS[39].version == 40
+    assert "CREATE TABLE agent_workers" in MIGRATIONS[39].sql
+    assert "CREATE TABLE agent_worker_credentials" in MIGRATIONS[39].sql
+    assert "worker identity fields are immutable" in MIGRATIONS[39].sql
+    assert MIGRATIONS[40].version == 41
+    assert "last_heartbeat_sequence" in MIGRATIONS[40].sql
     assert "redrive_count" in MIGRATIONS[35].sql
     assert "claim_token" in MIGRATIONS[35].sql
     assert "security_notification_operator_events" in MIGRATIONS[35].sql
