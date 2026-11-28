@@ -12,7 +12,7 @@ from backend.app.persistence.contracts import DatabaseProtocol
 
 
 _STATES = {"starting", "healthy", "degraded", "stopping", "stopped", "lost"}
-_TERMINAL_STATES = {"stopped"}
+_TERMINAL_STATES = {"stopped", "lost"}
 _MAX_LABELS = 20
 _MAX_LABEL_LENGTH = 64
 
@@ -129,7 +129,8 @@ class WorkerRegistryRepository:
                 raise LookupError("Owner account not found")
             now = self._database_now(connection, dialect)
             expires_at = (
-                datetime.now(timezone.utc) + timedelta(seconds=credential_ttl_seconds)
+                datetime.fromisoformat(now.replace("Z", "+00:00"))
+                + timedelta(seconds=credential_ttl_seconds)
             ).isoformat()
             connection.execute(
                 """
@@ -204,18 +205,22 @@ class WorkerRegistryRepository:
 
     def heartbeat(
         self, worker_id: str, *, credential: str, generation: int,
+        sequence: int,
     ) -> dict[str, Any]:
         if not isinstance(credential, str) or not credential or len(credential) > 512:
             raise ValueError("Worker credential is invalid")
         if isinstance(generation, bool) or not isinstance(generation, int) or generation < 1:
             raise ValueError("Worker registration generation is invalid")
+        if isinstance(sequence, bool) or not isinstance(sequence, int) or sequence < 1:
+            raise ValueError("Worker heartbeat sequence must be a positive integer")
         dialect = getattr(self.database, "dialect", "sqlite")
         with _write_transaction(self.database):
             connection = self.database.connect()
             lock = " FOR UPDATE" if dialect == "postgresql" else ""
             worker = connection.execute(
                 """
-                SELECT id, owner_id, state, registration_generation, revoked_at
+                SELECT id, owner_id, state, registration_generation,
+                       last_heartbeat_sequence, revoked_at
                 FROM agent_workers WHERE id = ?
                 """ + lock,
                 (worker_id,),
@@ -226,6 +231,8 @@ class WorkerRegistryRepository:
                 raise PermissionError("Worker registration is revoked or stopped")
             if worker["registration_generation"] != generation:
                 raise PermissionError("Stale worker registration generation")
+            if sequence <= worker["last_heartbeat_sequence"]:
+                raise PermissionError("Replayed or stale worker heartbeat sequence")
             credential_row = connection.execute(
                 """
                 SELECT id, token_hash, expires_at, revoked_at
@@ -253,11 +260,12 @@ class WorkerRegistryRepository:
             now = self._database_now(connection, dialect)
             connection.execute(
                 """
-                UPDATE agent_workers SET last_heartbeat_at = ?, updated_at = ?
+                UPDATE agent_workers SET last_heartbeat_at = ?,
+                    last_heartbeat_sequence = ?, updated_at = ?
                 WHERE id = ? AND owner_id = ? AND registration_generation = ?
-                  AND revoked_at IS NULL
+                  AND last_heartbeat_sequence < ? AND revoked_at IS NULL
                 """,
-                (now, now, worker_id, worker["owner_id"], generation),
+                (now, sequence, now, worker_id, worker["owner_id"], generation, sequence),
             )
             connection.execute(
                 "UPDATE agent_worker_credentials SET last_used_at = ? WHERE id = ?",
