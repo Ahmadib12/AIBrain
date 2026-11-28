@@ -3700,6 +3700,13 @@ created_at TEXT NOT NULL,
                 BEGIN SELECT RAISE(ABORT, 'worker events may only be erased with the account'); END;
                 """
             ),
+            (
+                50,
+                """
+                ALTER TABLE agent_workers ADD COLUMN last_heartbeat_sequence
+                    INTEGER NOT NULL DEFAULT 0 CHECK (last_heartbeat_sequence >= 0);
+                """
+            ),
         )
 
         with self._lock:
