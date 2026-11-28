@@ -41,7 +41,7 @@ def register_worker(repository, owner_id: str, **kwargs):
     return repository.register(
         owner_id,
         deployment_id="codespace-dev",
-        instance_key=kwargs.pop("instance_key", "test-instance"),
+        instance_key=kwargs.pop("instance_key", f"test-instance-{owner_id}"),
         display_name="Test worker",
         **kwargs,
     )
