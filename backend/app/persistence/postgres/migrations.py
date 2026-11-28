@@ -3325,6 +3325,100 @@ MIGRATIONS: tuple[PostgresMigration, ...] = (
             BIGINT NOT NULL DEFAULT 0 CHECK (last_heartbeat_sequence >= 0);
         """,
     ),
+    PostgresMigration(
+        version=42,
+        name="worker_registry_database_invariants",
+        sql="""
+        CREATE FUNCTION aibrain_validate_worker_insert()
+        RETURNS trigger LANGUAGE plpgsql AS $
+        BEGIN
+            IF NOT EXISTS (SELECT 1 FROM users
+                           WHERE id=NEW.owner_id AND deleted_at IS NULL) THEN
+                RAISE EXCEPTION 'worker owner account is not active'
+                    USING ERRCODE='23514';
+            END IF;
+            RETURN NEW;
+        END;
+        $;
+        CREATE TRIGGER validate_agent_worker_insert
+            BEFORE INSERT ON agent_workers
+            FOR EACH ROW EXECUTE FUNCTION aibrain_validate_worker_insert();
+        CREATE FUNCTION aibrain_validate_worker_credential_insert()
+        RETURNS trigger LANGUAGE plpgsql AS $
+        BEGIN
+            IF NOT EXISTS (
+                SELECT 1 FROM agent_workers w JOIN users u ON u.id=w.owner_id
+                WHERE w.id=NEW.worker_id AND w.owner_id=NEW.owner_id
+                  AND w.registration_generation=NEW.generation
+                  AND w.revoked_at IS NULL AND u.deleted_at IS NULL
+            ) THEN
+                RAISE EXCEPTION 'worker credential generation or owner mismatch'
+                    USING ERRCODE='23514';
+            END IF;
+            RETURN NEW;
+        END;
+        $;
+        CREATE TRIGGER validate_agent_worker_credential_insert
+            BEFORE INSERT ON agent_worker_credentials
+            FOR EACH ROW EXECUTE FUNCTION aibrain_validate_worker_credential_insert();
+        CREATE FUNCTION aibrain_reject_worker_credential_identity_update()
+        RETURNS trigger LANGUAGE plpgsql AS $
+        BEGIN
+            IF NEW.id IS DISTINCT FROM OLD.id
+               OR NEW.owner_id IS DISTINCT FROM OLD.owner_id
+               OR NEW.worker_id IS DISTINCT FROM OLD.worker_id
+               OR NEW.generation IS DISTINCT FROM OLD.generation
+               OR NEW.token_hash IS DISTINCT FROM OLD.token_hash
+               OR NEW.created_at IS DISTINCT FROM OLD.created_at
+               OR NEW.expires_at IS DISTINCT FROM OLD.expires_at
+               OR (OLD.revoked_at IS NOT NULL AND NEW.revoked_at IS NULL) THEN
+                RAISE EXCEPTION 'worker credential identity is immutable'
+                    USING ERRCODE='23514';
+            END IF;
+            RETURN NEW;
+        END;
+        $;
+        CREATE TRIGGER prevent_agent_worker_credential_identity_update
+            BEFORE UPDATE ON agent_worker_credentials
+            FOR EACH ROW EXECUTE FUNCTION aibrain_reject_worker_credential_identity_update();
+        CREATE FUNCTION aibrain_validate_worker_state_transition()
+        RETURNS trigger LANGUAGE plpgsql AS $
+        BEGIN
+            IF NEW.state IS DISTINCT FROM OLD.state AND NOT (
+                (OLD.state='starting' AND NEW.state IN
+                    ('healthy','degraded','stopping','stopped','lost'))
+                OR (OLD.state='healthy' AND NEW.state IN
+                    ('degraded','stopping','stopped','lost'))
+                OR (OLD.state='degraded' AND NEW.state IN
+                    ('healthy','stopping','stopped','lost'))
+                OR (OLD.state='stopping' AND NEW.state IN ('stopped','lost'))
+            ) THEN
+                RAISE EXCEPTION 'invalid worker lifecycle transition'
+                    USING ERRCODE='23514';
+            END IF;
+            RETURN NEW;
+        END;
+        $;
+        CREATE TRIGGER validate_agent_worker_state_transition
+            BEFORE UPDATE OF state ON agent_workers
+            FOR EACH ROW EXECUTE FUNCTION aibrain_validate_worker_state_transition();
+        CREATE FUNCTION aibrain_validate_worker_heartbeat_sequence()
+        RETURNS trigger LANGUAGE plpgsql AS $
+        BEGIN
+            IF NEW.last_heartbeat_sequence < OLD.last_heartbeat_sequence
+               OR (NEW.last_heartbeat_at IS DISTINCT FROM OLD.last_heartbeat_at
+                   AND NEW.last_heartbeat_sequence <= OLD.last_heartbeat_sequence) THEN
+                RAISE EXCEPTION 'worker heartbeat sequence must increase'
+                    USING ERRCODE='23514';
+            END IF;
+            RETURN NEW;
+        END;
+        $;
+        CREATE TRIGGER validate_agent_worker_heartbeat_sequence
+            BEFORE UPDATE ON agent_workers
+            FOR EACH ROW EXECUTE FUNCTION aibrain_validate_worker_heartbeat_sequence();
+        """,
+    ),
 
 )
 
