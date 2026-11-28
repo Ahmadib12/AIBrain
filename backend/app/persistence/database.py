@@ -3766,6 +3766,10 @@ created_at TEXT NOT NULL,
                 BEFORE INSERT ON agent_workers
                 WHEN length(trim(NEW.instance_key)) NOT BETWEEN 1 AND 128
                 BEGIN SELECT RAISE(ABORT, 'worker instance key must contain 1 to 128 characters'); END;
+                CREATE TRIGGER prevent_agent_worker_instance_key_update
+                BEFORE UPDATE OF instance_key ON agent_workers
+                WHEN NEW.instance_key <> OLD.instance_key
+                BEGIN SELECT RAISE(ABORT, 'worker instance identity is immutable'); END;
                 """
             ),
         )
