@@ -147,6 +147,25 @@ def test_worker_revocation_and_terminal_states_reject_heartbeat(client):
         repository.revoke(owner_id, worker["id"])
 
 
+def test_active_worker_instance_key_cannot_be_registered_twice_across_owners(client):
+    owner_token_value = owner_token(client, "worker-duplicate-owner@example.com")
+    other_token_value = owner_token(client, "worker-duplicate-other@example.com")
+    owner_id = owner_id_for(client, owner_token_value)
+    other_owner_id = owner_id_for(client, other_token_value)
+    repository = get_app_state().agent_workers
+
+    worker = register_worker(repository, owner_id, instance_key="shared-instance-key")
+    assert worker["instance_key"] == "shared-instance-key"
+    with pytest.raises(ValueError, match="already uses this instance key"):
+        register_worker(repository, other_owner_id, instance_key="shared-instance-key")
+
+    repository.revoke(owner_id, worker["id"], reason="Retire test instance")
+    replacement = register_worker(
+        repository, other_owner_id, instance_key="shared-instance-key",
+    )
+    assert replacement["owner_id"] == other_owner_id
+
+
 def test_worker_labels_and_pagination_are_bounded(client):
     token = owner_token(client, "worker-validation-owner@example.com")
     owner_id = owner_id_for(client, token)
@@ -187,7 +206,7 @@ def test_sqlite_worker_registry_migrations_are_applied_atomically():
         latest = connection.execute(
             "SELECT MAX(version) AS version FROM schema_migrations"
         ).fetchone()["version"]
-        assert latest == 51
+        assert latest == 52
         tables = {
             row["name"] for row in connection.execute(
                 "SELECT name FROM sqlite_master WHERE type='table'"
