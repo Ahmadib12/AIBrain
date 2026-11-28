@@ -255,6 +255,13 @@ def test_worker_registry_owner_api_and_worker_bearer_heartbeat(client):
     )
     assert missing_auth.status_code == 401
 
+    invalid_counter = client.post(
+        f"/api/v1/agent-workers/{worker_id}/heartbeat",
+        headers={"Authorization": f"Bearer {credential}"},
+        json={"generation": 1, "sequence": True},
+    )
+    assert invalid_counter.status_code == 422
+
     heartbeat = client.post(
         f"/api/v1/agent-workers/{worker_id}/heartbeat",
         headers={"Authorization": f"Bearer {credential}"},
