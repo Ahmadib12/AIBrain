@@ -1,0 +1,129 @@
+# M17 — Agent Worker Supervision and Recovery
+
+**Status:** Design baseline recorded. The worker registry, supervisor coordination, and continuous supervision runtime are not yet implemented. Existing task/run leases and fencing are foundations, not proof of a complete supervisor.
+
+## Objective
+
+Add a durable, owner-scoped worker control plane that can register workers, track liveness, detect lost workers, and coordinate safe recovery without allowing stale workers or competing supervisors to overwrite newer state.
+
+M17 supervises trusted AIBrain worker processes. It does not execute arbitrary agent code, enable consequential tools, or relax the existing owner authorization boundary.
+
+## Existing foundations (audited on 2026-11-28)
+
+The current development branch already contains:
+
+- Atomic task claims with worker identity, lease token, monotonically increasing lease generation, heartbeat timestamp, and expiry.
+- Task heartbeat renewal and stale-lease takeover with stale-worker fencing.
+- Run-level executor identity, execution token, execution generation, and execution lease expiry.
+- Conditional run transitions that reject stale execution tokens.
+- Conservative recovery rules: uncertain external dispatch outcomes remain `outcome_unknown`; automatic retry is prohibited.
+- PostgreSQL row-locking paths and independent-process acceptance tests for several task/run races.
+- Owner-authenticated task and run APIs.
+
+The current design still uses caller-supplied worker IDs on task claim/heartbeat. There is no independent durable worker identity/lifecycle registry or supervisor lease/leadership record. Task heartbeat is not the same as worker-process liveness. A task lease alone cannot establish that a worker is healthy, registered, authorized for a queue, or still connected.
+
+## Security and correctness invariants
+
+1. Every worker record is scoped to one owner or to an explicitly configured trusted deployment scope. Owner-scoped APIs never expose another owner's workers.
+2. Worker registration authenticates the worker. A caller-provided worker ID is an identifier, not proof of identity.
+3. Worker identity, owner binding, registration generation, and credential/key binding cannot be silently reassigned.
+4. Worker states are explicit: `starting`, `healthy`, `degraded`, `stopping`, `stopped`, and `lost`. Only authenticated lifecycle operations and supervisor decisions may change them.
+5. Heartbeats are authenticated, bounded, monotonic with respect to registration generation, and rejected after credential revocation, worker replacement, or supervisor fencing.
+6. Database-authoritative time governs heartbeat and lease expiry. Do not use worker-supplied timestamps to decide liveness.
+7. A worker heartbeat proves only that the authenticated process contacted the control plane. It does not prove task correctness or external-action completion.
+8. Supervisors coordinate through durable leases/fencing or an equivalent atomic ownership mechanism. Two supervisors must not both act as the current recovery authority.
+9. Every supervisor mutation is conditional on the current supervisor token/generation and current worker/task/run state.
+10. Recovery consults task/run execution state and dispatch evidence. Work known not to have crossed an external side-effect boundary may be safely requeued; uncertain outcomes remain `outcome_unknown` and require explicit reconciliation.
+11. A worker marked `lost` cannot renew leases, complete tasks, commit run results, or mutate control-plane state using stale credentials/tokens.
+12. Worker registration, heartbeat, state transitions, supervisor takeover, failure detection, recovery decisions, and operator actions are append-only audited events. Logs must not contain bearer tokens, lease tokens, private keys, or raw credentials.
+13. Worker presence, health, or registration never grants agent capabilities, tool permissions, owner consent, or execution authorization.
+14. SQLite behavior remains supported. PostgreSQL locking and database-time semantics must be explicit and tested. Do not enable PostgreSQL AppState composition as part of this milestone unless the full application acceptance gate is independently satisfied.
+
+## Proposed implementation slices
+
+### M17.1 — Worker identity and registry
+
+- Define a worker record with opaque ID, owner/deployment scope, display name, worker kind, supported queue/capability labels, lifecycle state, registration generation, created/updated timestamps, last heartbeat, and current credential/key reference.
+- Separate immutable worker identity from replaceable registration sessions/credentials.
+- Authenticate registration and heartbeat with a narrowly scoped worker credential or signed proof; store only a verifier/public key, never a reusable plaintext secret.
+- Prevent duplicate active registrations and cross-owner identity reuse.
+- Provide authenticated owner/operator list and detail views with pagination and safe metadata only.
+
+### M17.2 — Heartbeat and liveness state machine
+
+- Add bounded heartbeat interval and expiry configuration.
+- Use database time for expiry decisions.
+- Reject stale registration generations and replayed/invalid heartbeat proofs.
+- Define deterministic state transitions and grace windows for `healthy` → `degraded` → `lost`.
+- Treat graceful shutdown separately from unexpected loss.
+- Record lifecycle and failure events without exposing secrets.
+
+### M17.3 — Supervisor authority and coordination
+
+- Add a durable supervisor lease with opaque token and monotonically increasing generation.
+- Acquire, renew, and take over supervisor authority atomically.
+- Use PostgreSQL row locks/conditional updates and SQLite transaction semantics.
+- Fence an expired or replaced supervisor from all later mutations.
+- Ensure multiple supervisors can run concurrently without duplicate recovery decisions.
+- Do not assume a process-local lock is distributed coordination.
+
+### M17.4 — Safe worker/task/run reconciliation
+
+- Detect workers whose authenticated heartbeat has expired.
+- Associate worker loss with current task and run execution identities.
+- Revalidate task lease token/generation and run execution token/generation inside the recovery transaction.
+- Requeue only work proven not to have crossed a side-effect boundary.
+- Mark uncertain in-flight dispatches `outcome_unknown`; never retry automatically.
+- Make recovery idempotent and auditable.
+- Ensure a recovered task cannot be completed by the former worker.
+
+### M17.5 — Operator controls and observability
+
+- Provide authenticated owner/operator endpoints to list workers, inspect safe health/failure history, request graceful stop, and trigger permitted reconciliation.
+- Do not provide an endpoint that lets a worker declare itself healthy without valid authentication.
+- Expose counts, timestamps, state categories, and correlation IDs; never expose secrets or raw lease/credential tokens.
+- Make operator actions auditable and rate-limited.
+
+## Required adversarial acceptance tests
+
+- Duplicate registration and cross-owner access.
+- Invalid, replayed, expired, and stale-generation heartbeat.
+- Delayed heartbeat after a worker has been replaced or marked lost.
+- Graceful shutdown versus heartbeat and supervisor detection races.
+- Worker crash before task claim, during task execution, and during external dispatch.
+- Two supervisors concurrently acquiring authority and recovering the same work.
+- Supervisor lease expiry, takeover, restart, and stale-supervisor mutation rejection.
+- Worker lease expiry followed by takeover; old worker cannot heartbeat or complete.
+- Run execution generation rollover; old executor cannot commit a result.
+- Recovery idempotency and append-only audit integrity.
+- PostgreSQL independent-process concurrency tests using real PostgreSQL.
+- SQLite regression tests preserving existing semantics.
+- Account deletion and worker credential revocation behavior.
+
+## Completion gate
+
+M17 is complete only when all of the following are demonstrated:
+
+1. A worker can register with authenticated identity and appears in the owner-scoped registry.
+2. Valid heartbeats update liveness using database-authoritative time.
+3. Missing heartbeats cause deterministic degraded/lost transitions.
+4. Only the current supervisor generation can make recovery decisions.
+5. Concurrent supervisors cannot duplicate or corrupt recovery.
+6. Eligible work is recovered safely; uncertain external outcomes remain unknown.
+7. Former workers and former supervisors are fenced from all later mutations.
+8. Every lifecycle and recovery decision is auditable.
+9. SQLite and real PostgreSQL acceptance tests pass.
+10. Documentation clearly distinguishes tested process-level behavior from deployed, continuously running production supervision.
+
+## Explicit non-goals
+
+- No arbitrary shell, browser, or code execution.
+- No automatic capability grants or permission escalation.
+- No state-changing/consequential tool execution enablement.
+- No claim of production availability or continuous supervision without a deployed supervisor service and operational monitoring.
+- No automatic retry of an uncertain external side effect.
+- No enabling of PostgreSQL AppState composition solely because worker-specific repository tests pass.
+
+## Next implementation task
+
+Start with M17.1: inspect the existing migration framework, database constraints, owner-deletion path, worker claim APIs, and authentication patterns; then propose the minimal worker-registry schema and credential lifecycle. Implement SQLite and PostgreSQL migrations together with repository contract tests before adding public API routes. Preserve all current task/run lease and execution fencing fields.
