@@ -118,6 +118,31 @@ def test_postgres_migration_stream_starts_with_identity_schema():
     assert MIGRATIONS[36].version == 37
     assert MIGRATIONS[37].version == 38
     assert MIGRATIONS[38].version == 39
+    assert MIGRATIONS[39].version == 40
+    assert "CREATE TABLE agent_workers" in MIGRATIONS[39].sql
+    assert "CREATE TABLE agent_worker_credentials" in MIGRATIONS[39].sql
+    assert "worker identity fields are immutable" in MIGRATIONS[39].sql
+    assert MIGRATIONS[40].version == 41
+    assert "last_heartbeat_sequence" in MIGRATIONS[40].sql
+    assert MIGRATIONS[41].version == 42
+    assert "validate_agent_worker_credential_insert" in MIGRATIONS[41].sql
+    assert "invalid worker lifecycle transition" in MIGRATIONS[41].sql
+    worker_invariant_sql = MIGRATIONS[41].sql
+    assert len(re.findall(re.escape("LANGUAGE plpgsql AS " + "$" + "$"), worker_invariant_sql)) == 5
+    assert len(re.findall(re.escape("$" + "$;"), worker_invariant_sql)) == 5
+    worker_registry_sql = MIGRATIONS[39].sql
+    assert len(re.findall(re.escape("LANGUAGE plpgsql AS " + "$" + "$"), worker_registry_sql)) == 3
+    assert len(re.findall(re.escape("$" + "$;"), worker_registry_sql)) == 3
+    assert MIGRATIONS[42].version == 43
+    assert "idx_agent_workers_active_instance" in MIGRATIONS[42].sql
+    assert "instance_key" in MIGRATIONS[42].sql
+    assert len(re.findall(re.escape("LANGUAGE plpgsql AS " + "$" + "$"), MIGRATIONS[42].sql)) == 1
+    assert len(re.findall(re.escape("$" + "$;"), MIGRATIONS[42].sql)) == 1
+    assert MIGRATIONS[43].version == 44
+    assert "CREATE TABLE agent_worker_heartbeat_events" in MIGRATIONS[43].sql
+    assert "worker heartbeat audit binding mismatch" in MIGRATIONS[43].sql
+    assert len(re.findall(re.escape("LANGUAGE plpgsql AS " + "$" + "$"), MIGRATIONS[43].sql)) == 2
+    assert len(re.findall(re.escape("$" + "$;"), MIGRATIONS[43].sql)) == 2
     assert "redrive_count" in MIGRATIONS[35].sql
     assert "claim_token" in MIGRATIONS[35].sql
     assert "security_notification_operator_events" in MIGRATIONS[35].sql
