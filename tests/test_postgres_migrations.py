@@ -124,6 +124,12 @@ def test_postgres_migration_stream_starts_with_identity_schema():
     assert "worker identity fields are immutable" in MIGRATIONS[39].sql
     assert MIGRATIONS[40].version == 41
     assert "last_heartbeat_sequence" in MIGRATIONS[40].sql
+    assert MIGRATIONS[41].version == 42
+    assert "validate_agent_worker_credential_insert" in MIGRATIONS[41].sql
+    assert "invalid worker lifecycle transition" in MIGRATIONS[41].sql
+    worker_registry_sql = MIGRATIONS[39].sql
+    assert worker_registry_sql.count("LANGUAGE plpgsql AS $") == 3
+    assert worker_registry_sql.count("$;") == 3
     assert "redrive_count" in MIGRATIONS[35].sql
     assert "claim_token" in MIGRATIONS[35].sql
     assert "security_notification_operator_events" in MIGRATIONS[35].sql
