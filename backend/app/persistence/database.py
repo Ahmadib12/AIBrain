@@ -3622,6 +3622,84 @@ created_at TEXT NOT NULL,
                     ON agent_runs(execution_token) WHERE execution_token IS NOT NULL;
                 """
             ),
+            (
+                49,
+                """
+                CREATE TABLE agent_workers (
+                    id TEXT PRIMARY KEY,
+                    owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    deployment_id TEXT NOT NULL CHECK (length(deployment_id) BETWEEN 1 AND 128),
+                    display_name TEXT NOT NULL CHECK (length(display_name) BETWEEN 1 AND 100),
+                    worker_kind TEXT NOT NULL CHECK (length(worker_kind) BETWEEN 1 AND 64),
+                    labels_json TEXT NOT NULL CHECK (json_valid(labels_json)),
+                    state TEXT NOT NULL CHECK (state IN
+                        ('starting','healthy','degraded','stopping','stopped','lost')),
+                    registration_generation INTEGER NOT NULL DEFAULT 1
+                        CHECK (registration_generation >= 1),
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    last_heartbeat_at TEXT,
+                    revoked_at TEXT,
+                    UNIQUE(id, owner_id)
+                );
+                CREATE INDEX idx_agent_workers_owner_deployment
+                    ON agent_workers(owner_id, deployment_id, created_at, id);
+                CREATE INDEX idx_agent_workers_state_heartbeat
+                    ON agent_workers(state, last_heartbeat_at);
+                CREATE TABLE agent_worker_credentials (
+                    id TEXT PRIMARY KEY,
+                    owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    worker_id TEXT NOT NULL,
+                    generation INTEGER NOT NULL CHECK (generation >= 1),
+                    token_hash TEXT NOT NULL UNIQUE CHECK (length(token_hash) = 64),
+                    created_at TEXT NOT NULL,
+                    expires_at TEXT NOT NULL,
+                    revoked_at TEXT,
+                    last_used_at TEXT,
+                    UNIQUE(worker_id, generation),
+                    FOREIGN KEY(worker_id, owner_id)
+                        REFERENCES agent_workers(id, owner_id) ON DELETE CASCADE
+                );
+                CREATE INDEX idx_agent_worker_credentials_live
+                    ON agent_worker_credentials(worker_id, generation, expires_at)
+                    WHERE revoked_at IS NULL;
+                CREATE TABLE agent_worker_events (
+                    id TEXT PRIMARY KEY,
+                    owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    worker_id TEXT NOT NULL,
+                    event_type TEXT NOT NULL CHECK (event_type IN
+                        ('registered','credential_rotated','revoked','state_changed')),
+                    details_json TEXT NOT NULL CHECK (json_valid(details_json)),
+                    created_at TEXT NOT NULL,
+                    FOREIGN KEY(worker_id, owner_id)
+                        REFERENCES agent_workers(id, owner_id) ON DELETE CASCADE
+                );
+                CREATE INDEX idx_agent_worker_events_owner_worker
+                    ON agent_worker_events(owner_id, worker_id, created_at, id);
+                CREATE TRIGGER prevent_agent_worker_identity_update
+                BEFORE UPDATE ON agent_workers
+                WHEN NEW.id <> OLD.id OR NEW.owner_id <> OLD.owner_id
+                  OR NEW.deployment_id <> OLD.deployment_id
+                  OR NEW.created_at <> OLD.created_at
+                BEGIN SELECT RAISE(ABORT, 'worker identity fields are immutable'); END;
+                CREATE TRIGGER validate_agent_worker_event_insert
+                BEFORE INSERT ON agent_worker_events
+                WHEN NOT EXISTS (
+                    SELECT 1 FROM agent_workers w JOIN users u ON u.id=w.owner_id
+                    WHERE w.id=NEW.worker_id AND w.owner_id=NEW.owner_id
+                      AND u.deleted_at IS NULL
+                )
+                BEGIN SELECT RAISE(ABORT, 'worker event owner mismatch'); END;
+                CREATE TRIGGER prevent_agent_worker_event_update
+                BEFORE UPDATE ON agent_worker_events
+                BEGIN SELECT RAISE(ABORT, 'worker events are immutable'); END;
+                CREATE TRIGGER prevent_agent_worker_event_delete
+                BEFORE DELETE ON agent_worker_events
+                WHEN EXISTS (SELECT 1 FROM users u
+                    WHERE u.id=OLD.owner_id AND u.deleted_at IS NULL)
+                BEGIN SELECT RAISE(ABORT, 'worker events may only be erased with the account'); END;
+                """
+            ),
         )
 
         with self._lock:
