@@ -3266,7 +3266,7 @@ MIGRATIONS: tuple[PostgresMigration, ...] = (
         CREATE INDEX idx_agent_worker_events_owner_worker
             ON agent_worker_events(owner_id, worker_id, created_at, id);
         CREATE FUNCTION aibrain_reject_worker_identity_update()
-        RETURNS trigger LANGUAGE plpgsql AS $
+        RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN
             IF NEW.id IS DISTINCT FROM OLD.id
                OR NEW.owner_id IS DISTINCT FROM OLD.owner_id
@@ -3277,12 +3277,12 @@ MIGRATIONS: tuple[PostgresMigration, ...] = (
             END IF;
             RETURN NEW;
         END;
-        $;
+        $$;
         CREATE TRIGGER prevent_agent_worker_identity_update
             BEFORE UPDATE ON agent_workers
             FOR EACH ROW EXECUTE FUNCTION aibrain_reject_worker_identity_update();
         CREATE FUNCTION aibrain_validate_worker_event_insert()
-        RETURNS trigger LANGUAGE plpgsql AS $
+        RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN
             IF NOT EXISTS (
                 SELECT 1 FROM agent_workers w JOIN users u ON u.id=w.owner_id
@@ -3294,12 +3294,12 @@ MIGRATIONS: tuple[PostgresMigration, ...] = (
             END IF;
             RETURN NEW;
         END;
-        $;
+        $$;
         CREATE TRIGGER validate_agent_worker_event_insert
             BEFORE INSERT ON agent_worker_events
             FOR EACH ROW EXECUTE FUNCTION aibrain_validate_worker_event_insert();
         CREATE FUNCTION aibrain_reject_worker_event_mutation()
-        RETURNS trigger LANGUAGE plpgsql AS $
+        RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN
             IF EXISTS (SELECT 1 FROM users u
                        WHERE u.id=OLD.owner_id AND u.deleted_at IS NULL) THEN
@@ -3308,7 +3308,7 @@ MIGRATIONS: tuple[PostgresMigration, ...] = (
             END IF;
             RETURN OLD;
         END;
-        $;
+        $$;
         CREATE TRIGGER prevent_agent_worker_event_update
             BEFORE UPDATE ON agent_worker_events
             FOR EACH ROW EXECUTE FUNCTION aibrain_reject_worker_event_mutation();
