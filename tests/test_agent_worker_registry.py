@@ -126,7 +126,7 @@ def test_worker_credential_rotation_fences_old_generation(client):
     )
     assert accepted["registration_generation"] == 2
     assert {event["event_type"] for event in repository.list_events(owner_id, first["id"])} == {
-        "registered", "credential_rotated",
+        "registered", "credential_rotated", "state_changed",
     }
 
 
@@ -211,7 +211,7 @@ def test_sqlite_worker_registry_migrations_are_applied_atomically():
         latest = connection.execute(
             "SELECT MAX(version) AS version FROM schema_migrations"
         ).fetchone()["version"]
-        assert latest == 53
+        assert latest == 54
         tables = {
             row["name"] for row in connection.execute(
                 "SELECT name FROM sqlite_master WHERE type='table'"
@@ -342,3 +342,121 @@ def test_worker_registry_api_rotation_and_cross_owner_isolation(client):
     )
     assert revoked.status_code == 200
     assert revoked.json()["state"] == "stopped"
+
+
+def test_worker_heartbeat_moves_starting_worker_to_healthy(client):
+    token = owner_token(client, "worker-liveness-heartbeat@example.com")
+    owner_id = owner_id_for(client, token)
+    repository = get_app_state().agent_workers
+    worker = register_worker(
+        repository,
+        owner_id,
+        heartbeat_interval_seconds=5,
+        degraded_after_seconds=15,
+        lost_after_seconds=30,
+    )
+
+    heartbeat = repository.heartbeat(
+        worker["id"],
+        credential=worker["credential"],
+        generation=1,
+        sequence=1,
+    )
+
+    assert heartbeat["state"] == "healthy"
+    assert heartbeat["heartbeat_interval_seconds"] == 5
+    assert heartbeat["degraded_after_seconds"] == 15
+    assert heartbeat["lost_after_seconds"] == 30
+    assert "state_changed" in {
+        event["event_type"] for event in repository.list_events(owner_id, worker["id"])
+    }
+
+
+def test_database_time_detects_degraded_and_lost_workers(client):
+    token = owner_token(client, "worker-liveness-detection@example.com")
+    owner_id = owner_id_for(client, token)
+    repository = get_app_state().agent_workers
+    worker = register_worker(
+        repository,
+        owner_id,
+        heartbeat_interval_seconds=5,
+        degraded_after_seconds=15,
+        lost_after_seconds=30,
+    )
+    connection = get_app_state().database.connect()
+    connection.execute(
+        """
+        UPDATE agent_workers
+        SET last_heartbeat_at = strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now', '-20 seconds')
+          , last_heartbeat_sequence = 1
+        WHERE id = ?
+        """,
+        (worker["id"],),
+    )
+    connection.commit()
+
+    degraded = repository.detect_liveness(owner_id)
+    assert len(degraded) == 1
+    assert degraded[0]["state"] == "degraded"
+
+    connection.execute(
+        """
+        UPDATE agent_workers
+        SET last_heartbeat_at = strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now', '-40 seconds')
+          , last_heartbeat_sequence = 2
+        WHERE id = ?
+        """,
+        (worker["id"],),
+    )
+    connection.commit()
+    lost = repository.detect_liveness(owner_id)
+    assert len(lost) == 1
+    assert lost[0]["state"] == "lost"
+    assert lost[0]["revoked_at"] is not None
+
+    with pytest.raises(PermissionError, match="revoked or stopped"):
+        repository.heartbeat(
+            worker["id"],
+            credential=worker["credential"],
+            generation=1,
+            sequence=1,
+        )
+
+
+def test_authenticated_graceful_shutdown_is_fenced_from_heartbeat(client):
+    token = owner_token(client, "worker-graceful-shutdown@example.com")
+    owner_id = owner_id_for(client, token)
+    repository = get_app_state().agent_workers
+    worker = register_worker(repository, owner_id)
+
+    stopping = repository.graceful_shutdown(
+        worker["id"],
+        credential=worker["credential"],
+        generation=1,
+        sequence=1,
+        reason="Planned restart",
+    )
+    assert stopping["state"] == "stopping"
+
+    with pytest.raises(PermissionError, match="shutting down"):
+        repository.heartbeat(
+            worker["id"],
+            credential=worker["credential"],
+            generation=1,
+            sequence=2,
+        )
+    with pytest.raises(PermissionError, match="Replayed"):
+        repository.graceful_shutdown(
+            worker["id"],
+            credential=worker["credential"],
+            generation=1,
+            sequence=1,
+        )
+
+    stopped = repository.transition(
+        owner_id,
+        worker["id"],
+        target_state="stopped",
+        reason="Shutdown complete",
+    )
+    assert stopped["state"] == "stopped"

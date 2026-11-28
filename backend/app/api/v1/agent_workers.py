@@ -20,6 +20,9 @@ class WorkerRegisterRequest(BaseModel):
     worker_kind: str = Field(default="general", min_length=1, max_length=64)
     labels: list[str] = Field(default_factory=list, max_length=20)
     credential_ttl_seconds: int = Field(default=86400, ge=300, le=7776000)
+    heartbeat_interval_seconds: int = Field(default=30, ge=1, le=3600)
+    degraded_after_seconds: int = Field(default=90, ge=1, le=7776000)
+    lost_after_seconds: int = Field(default=300, ge=1, le=7776000)
 
 
 class WorkerCredentialRotationRequest(BaseModel):
@@ -42,6 +45,13 @@ class WorkerHeartbeatRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     generation: int = Field(ge=1, strict=True)
     sequence: int = Field(ge=1, le=9223372036854775807, strict=True)
+
+
+class WorkerShutdownRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    generation: int = Field(ge=1, le=2147483647, strict=True)
+    sequence: int = Field(ge=1, le=9223372036854775807, strict=True)
+    reason: str = Field(default="", max_length=500)
 
 
 def _owner_error(exc: Exception):
@@ -77,6 +87,9 @@ async def register_worker(
             worker_kind=request.worker_kind,
             labels=request.labels,
             credential_ttl_seconds=request.credential_ttl_seconds,
+            heartbeat_interval_seconds=request.heartbeat_interval_seconds,
+            degraded_after_seconds=request.degraded_after_seconds,
+            lost_after_seconds=request.lost_after_seconds,
         )
     except (LookupError, PermissionError, ValueError) as exc:
         _owner_error(exc)
@@ -159,6 +172,55 @@ async def transition_worker(
         )
     except (LookupError, PermissionError, ValueError) as exc:
         _owner_error(exc)
+
+
+@router.post("/liveness/detect")
+async def detect_worker_liveness(
+    user: dict = Depends(get_current_user),
+) -> list[dict]:
+    try:
+        return get_app_state().agent_workers.detect_liveness(user["id"])
+    except LookupError as exc:
+        _owner_error(exc)
+
+
+@router.post("/{worker_id}/shutdown")
+async def worker_graceful_shutdown(
+    worker_id: str,
+    request: WorkerShutdownRequest,
+    authorization: str | None = Header(default=None, alias="Authorization"),
+) -> dict:
+    scheme, separator, credential = (authorization or "").partition(" ")
+    if not separator or scheme.lower() != "bearer" or not credential.strip():
+        raise HTTPException(
+            status_code=401,
+            detail={"code": "WORKER_AUTH_REQUIRED", "message": "Worker bearer credential required"},
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    try:
+        return get_app_state().agent_workers.graceful_shutdown(
+            worker_id,
+            credential=credential.strip(),
+            generation=request.generation,
+            sequence=request.sequence,
+            reason=request.reason,
+        )
+    except LookupError:
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "WORKER_NOT_FOUND", "message": "Worker not found"},
+        ) from None
+    except PermissionError:
+        raise HTTPException(
+            status_code=401,
+            detail={"code": "WORKER_AUTH_FAILED", "message": "Worker credential or shutdown is invalid"},
+            headers={"WWW-Authenticate": "Bearer"},
+        ) from None
+    except ValueError:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "INVALID_WORKER_SHUTDOWN", "message": "Worker shutdown is invalid"},
+        ) from None
 
 
 @router.post("/{worker_id}/heartbeat")

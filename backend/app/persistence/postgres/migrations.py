@@ -3504,6 +3504,26 @@ MIGRATIONS: tuple[PostgresMigration, ...] = (
             FOR EACH ROW EXECUTE FUNCTION aibrain_reject_worker_heartbeat_event_mutation();
         """,
     ),
+    PostgresMigration(
+        version=45,
+        name="worker_liveness_configuration",
+        sql="""
+        ALTER TABLE agent_workers ADD COLUMN heartbeat_interval_seconds
+            INTEGER NOT NULL DEFAULT 30
+            CHECK (heartbeat_interval_seconds BETWEEN 1 AND 3600);
+        ALTER TABLE agent_workers ADD COLUMN degraded_after_seconds
+            INTEGER NOT NULL DEFAULT 90
+            CHECK (degraded_after_seconds >= 1);
+        ALTER TABLE agent_workers ADD COLUMN lost_after_seconds
+            INTEGER NOT NULL DEFAULT 300
+            CHECK (lost_after_seconds >= 1);
+        ALTER TABLE agent_workers ADD CONSTRAINT agent_workers_liveness_order_check
+            CHECK (
+                degraded_after_seconds >= heartbeat_interval_seconds
+                AND lost_after_seconds > degraded_after_seconds
+            );
+        """,
+    ),
 
 )
 

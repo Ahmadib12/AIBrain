@@ -5,7 +5,7 @@ import hmac
 import json
 import secrets
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from backend.app.persistence.contracts import DatabaseProtocol
@@ -99,6 +99,9 @@ class WorkerRegistryRepository:
         worker_kind: str = "general",
         labels: list[str] | None = None,
         credential_ttl_seconds: int = 86400,
+        heartbeat_interval_seconds: int = 30,
+        degraded_after_seconds: int = 90,
+        lost_after_seconds: int = 300,
     ) -> dict[str, Any]:
         if not isinstance(deployment_id, str) or not 1 <= len(deployment_id.strip()) <= 128:
             raise ValueError("Deployment ID must contain 1 to 128 characters")
@@ -110,6 +113,16 @@ class WorkerRegistryRepository:
             raise ValueError("Worker kind must contain 1 to 64 characters")
         if isinstance(credential_ttl_seconds, bool) or not 300 <= credential_ttl_seconds <= 7776000:
             raise ValueError("Worker credential TTL must be between 300 and 7776000 seconds")
+        if isinstance(heartbeat_interval_seconds, bool) or not 1 <= heartbeat_interval_seconds <= 3600:
+            raise ValueError("Worker heartbeat interval must be between 1 and 3600 seconds")
+        if isinstance(degraded_after_seconds, bool) or not 1 <= degraded_after_seconds <= 7776000:
+            raise ValueError("Worker degraded threshold is invalid")
+        if isinstance(lost_after_seconds, bool) or not 1 <= lost_after_seconds <= 7776000:
+            raise ValueError("Worker lost threshold is invalid")
+        if degraded_after_seconds < heartbeat_interval_seconds:
+            raise ValueError("Degraded threshold must not be below heartbeat interval")
+        if lost_after_seconds <= degraded_after_seconds:
+            raise ValueError("Lost threshold must exceed degraded threshold")
         clean_labels = self._validate_labels(labels)
         worker_id = str(uuid.uuid4())
         credential_id = str(uuid.uuid4())
@@ -146,13 +159,17 @@ class WorkerRegistryRepository:
                 """
                 INSERT INTO agent_workers (
                     id, owner_id, deployment_id, instance_key, display_name, worker_kind,
-                    labels_json, state, registration_generation, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'starting', 1, ?, ?)
+                    labels_json, state, registration_generation, created_at, updated_at,
+                    heartbeat_interval_seconds, degraded_after_seconds, lost_after_seconds
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'starting', 1, ?, ?,
+                    ?, ?, ?)
                 """,
                 (
                     worker_id, owner_id, deployment_id.strip(), instance_key.strip(),
                     display_name.strip(), worker_kind.strip(),
                     json.dumps(clean_labels, separators=(",", ":")), now, now,
+                    heartbeat_interval_seconds, degraded_after_seconds,
+                    lost_after_seconds,
                 ),
             )
             connection.execute(
@@ -181,7 +198,9 @@ class WorkerRegistryRepository:
             """
             SELECT id, owner_id, deployment_id, instance_key, display_name, worker_kind,
                    labels_json, state, registration_generation, created_at,
-                   updated_at, last_heartbeat_at, revoked_at
+                   updated_at, last_heartbeat_at, revoked_at,
+                   heartbeat_interval_seconds, degraded_after_seconds,
+                   lost_after_seconds
             FROM agent_workers WHERE owner_id = ? AND id = ?
             """,
             (owner_id, worker_id),
@@ -201,7 +220,9 @@ class WorkerRegistryRepository:
         sql = """
             SELECT id, owner_id, deployment_id, instance_key, display_name, worker_kind,
                    labels_json, state, registration_generation, created_at,
-                   updated_at, last_heartbeat_at, revoked_at
+                   updated_at, last_heartbeat_at, revoked_at,
+                   heartbeat_interval_seconds, degraded_after_seconds,
+                   lost_after_seconds
             FROM agent_workers WHERE owner_id = ?
         """
         params: list[Any] = [owner_id]
@@ -243,6 +264,8 @@ class WorkerRegistryRepository:
                 raise LookupError("Worker not found")
             if worker["revoked_at"] is not None or worker["state"] in _TERMINAL_STATES:
                 raise PermissionError("Worker registration is revoked or stopped")
+            if worker["state"] == "stopping":
+                raise PermissionError("Worker registration is shutting down")
             if worker["registration_generation"] != generation:
                 raise PermissionError("Stale worker registration generation")
             if sequence <= worker["last_heartbeat_sequence"]:
@@ -272,19 +295,37 @@ class WorkerRegistryRepository:
             if not hmac.compare_digest(credential_row["token_hash"], supplied_hash):
                 raise PermissionError("Worker credential is invalid")
             now = self._database_now(connection, dialect)
+            old_state = worker["state"]
+            next_state = "healthy" if old_state in {"starting", "healthy", "degraded"} else old_state
             connection.execute(
                 """
                 UPDATE agent_workers SET last_heartbeat_at = ?,
-                    last_heartbeat_sequence = ?, updated_at = ?
+                    last_heartbeat_sequence = ?, state = ?, updated_at = ?
                 WHERE id = ? AND owner_id = ? AND registration_generation = ?
                   AND last_heartbeat_sequence < ? AND revoked_at IS NULL
                 """,
-                (now, sequence, now, worker_id, worker["owner_id"], generation, sequence),
+                (
+                    now, sequence, next_state, now, worker_id,
+                    worker["owner_id"], generation, sequence,
+                ),
             )
             connection.execute(
                 "UPDATE agent_worker_credentials SET last_used_at = ? WHERE id = ?",
                 (now, credential_row["id"]),
             )
+            if old_state != next_state:
+                self._event(
+                    connection,
+                    owner_id=worker["owner_id"],
+                    worker_id=worker_id,
+                    event_type="state_changed",
+                    details={
+                        "from_state": old_state,
+                        "to_state": next_state,
+                        "reason": "authenticated heartbeat",
+                    },
+                    created_at=now,
+                )
             connection.execute(
                 """
                 INSERT INTO agent_worker_heartbeat_events (
@@ -293,6 +334,200 @@ class WorkerRegistryRepository:
                 """,
                 (str(uuid.uuid4()), worker["owner_id"], worker_id,
                  generation, sequence, now),
+            )
+        return self.get(worker["owner_id"], worker_id)
+
+    def detect_liveness(self, owner_id: str) -> list[dict[str, Any]]:
+        dialect = getattr(self.database, "dialect", "sqlite")
+        changed: list[dict[str, Any]] = []
+        with _write_transaction(self.database):
+            connection = self.database.connect()
+            lock = " FOR UPDATE" if dialect == "postgresql" else ""
+            owner = connection.execute(
+                "SELECT id FROM users WHERE id = ? AND deleted_at IS NULL" + lock,
+                (owner_id,),
+            ).fetchone()
+            if owner is None:
+                raise LookupError("Owner account not found")
+            now = self._database_now(connection, dialect)
+            now_dt = datetime.fromisoformat(now.replace("Z", "+00:00"))
+            if now_dt.tzinfo is None:
+                now_dt = now_dt.replace(tzinfo=timezone.utc)
+            rows = connection.execute(
+                """
+                SELECT id, owner_id, state, created_at, last_heartbeat_at,
+                       degraded_after_seconds, lost_after_seconds
+                FROM agent_workers
+                WHERE owner_id = ? AND revoked_at IS NULL
+                  AND state NOT IN ('stopping','stopped','lost')
+                """ + lock,
+                (owner_id,),
+            ).fetchall()
+            for row in rows:
+                reference = row["last_heartbeat_at"] or row["created_at"]
+                reference_dt = datetime.fromisoformat(
+                    reference.replace("Z", "+00:00")
+                )
+                if reference_dt.tzinfo is None:
+                    reference_dt = reference_dt.replace(tzinfo=timezone.utc)
+                age_seconds = max(
+                    0,
+                    int((now_dt - reference_dt).total_seconds()),
+                )
+                target_state: str | None = None
+                if age_seconds >= int(row["lost_after_seconds"]):
+                    target_state = "lost"
+                elif age_seconds >= int(row["degraded_after_seconds"]):
+                    if row["state"] in {"starting", "healthy"}:
+                        target_state = "degraded"
+                if target_state is None:
+                    continue
+                connection.execute(
+                    """
+                    UPDATE agent_workers SET state = ?, updated_at = ?
+                    WHERE owner_id = ? AND id = ? AND revoked_at IS NULL
+                      AND state = ?
+                    """,
+                    (target_state, now, owner_id, row["id"], row["state"]),
+                )
+                if target_state == "lost":
+                    connection.execute(
+                        """
+                        UPDATE agent_worker_credentials SET revoked_at = ?
+                        WHERE owner_id = ? AND worker_id = ? AND revoked_at IS NULL
+                        """,
+                        (now, owner_id, row["id"]),
+                    )
+                    connection.execute(
+                        "UPDATE agent_workers SET revoked_at = ? "
+                        "WHERE owner_id = ? AND id = ?",
+                        (now, owner_id, row["id"]),
+                    )
+                self._event(
+                    connection,
+                    owner_id=owner_id,
+                    worker_id=row["id"],
+                    event_type="state_changed",
+                    details={
+                        "from_state": row["state"],
+                        "to_state": target_state,
+                        "reason": "database-authoritative liveness detection",
+                        "age_seconds": age_seconds,
+                    },
+                    created_at=now,
+                )
+                changed.append(self.get(owner_id, row["id"]))
+        return changed
+
+    def graceful_shutdown(
+        self,
+        worker_id: str,
+        *,
+        credential: str,
+        generation: int,
+        sequence: int,
+        reason: str = "",
+    ) -> dict[str, Any]:
+        if not isinstance(credential, str) or not credential or len(credential) > 512:
+            raise ValueError("Worker credential is invalid")
+        if (isinstance(generation, bool) or not isinstance(generation, int)
+                or not 1 <= generation <= 2147483647):
+            raise ValueError("Worker registration generation is invalid")
+        if (isinstance(sequence, bool) or not isinstance(sequence, int)
+                or not 1 <= sequence <= 9223372036854775807):
+            raise ValueError(
+                "Worker heartbeat sequence must be a positive integer within 64-bit bounds"
+            )
+        if not isinstance(reason, str) or len(reason) > 500:
+            raise ValueError("Shutdown reason must not exceed 500 characters")
+        dialect = getattr(self.database, "dialect", "sqlite")
+        with _write_transaction(self.database):
+            connection = self.database.connect()
+            lock = " FOR UPDATE" if dialect == "postgresql" else ""
+            worker = connection.execute(
+                """
+                SELECT id, owner_id, state, registration_generation,
+                       last_heartbeat_sequence, revoked_at
+                FROM agent_workers WHERE id = ?
+                """ + lock,
+                (worker_id,),
+            ).fetchone()
+            if worker is None:
+                raise LookupError("Worker not found")
+            if worker["revoked_at"] is not None or worker["state"] in _TERMINAL_STATES:
+                raise PermissionError("Worker registration is revoked or stopped")
+            if worker["registration_generation"] != generation:
+                raise PermissionError("Stale worker registration generation")
+            if sequence <= worker["last_heartbeat_sequence"]:
+                raise PermissionError("Replayed or stale worker heartbeat sequence")
+            if worker["state"] == "stopping":
+                raise PermissionError("Worker is already shutting down")
+            credential_row = connection.execute(
+                """
+                SELECT id, token_hash, expires_at, revoked_at
+                FROM agent_worker_credentials
+                WHERE worker_id = ? AND owner_id = ? AND generation = ?
+                """ + lock,
+                (worker_id, worker["owner_id"], generation),
+            ).fetchone()
+            if credential_row is None or credential_row["revoked_at"] is not None:
+                raise PermissionError("Worker credential is revoked")
+            expiry_predicate = (
+                "CAST(expires_at AS TIMESTAMPTZ) > CURRENT_TIMESTAMP"
+                if dialect == "postgresql"
+                else "julianday(expires_at) > julianday('now')"
+            )
+            valid = connection.execute(
+                f"SELECT 1 FROM agent_worker_credentials WHERE id = ? AND {expiry_predicate}",
+                (credential_row["id"],),
+            ).fetchone()
+            if valid is None:
+                raise PermissionError("Worker credential has expired")
+            if not hmac.compare_digest(
+                credential_row["token_hash"],
+                self._token_hash(credential),
+            ):
+                raise PermissionError("Worker credential is invalid")
+            now = self._database_now(connection, dialect)
+            old_state = worker["state"]
+            connection.execute(
+                """
+                UPDATE agent_workers SET state = 'stopping',
+                    last_heartbeat_at = ?, last_heartbeat_sequence = ?, updated_at = ?
+                WHERE id = ? AND owner_id = ? AND registration_generation = ?
+                  AND last_heartbeat_sequence < ? AND revoked_at IS NULL
+                """,
+                (
+                    now, sequence, now, worker_id, worker["owner_id"],
+                    generation, sequence,
+                ),
+            )
+            connection.execute(
+                "UPDATE agent_worker_credentials SET last_used_at = ? WHERE id = ?",
+                (now, credential_row["id"]),
+            )
+            self._event(
+                connection,
+                owner_id=worker["owner_id"],
+                worker_id=worker_id,
+                event_type="state_changed",
+                details={
+                    "from_state": old_state,
+                    "to_state": "stopping",
+                    "reason": reason.strip() or "authenticated graceful shutdown",
+                },
+                created_at=now,
+            )
+            connection.execute(
+                """
+                INSERT INTO agent_worker_heartbeat_events (
+                    id, owner_id, worker_id, generation, sequence, received_at
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    str(uuid.uuid4()), worker["owner_id"], worker_id,
+                    generation, sequence, now,
+                ),
             )
         return self.get(worker["owner_id"], worker_id)
 

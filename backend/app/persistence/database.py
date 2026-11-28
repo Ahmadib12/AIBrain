@@ -3810,6 +3810,31 @@ created_at TEXT NOT NULL,
                 BEGIN SELECT RAISE(ABORT, 'worker heartbeat events may only be erased with the account'); END;
                 """
             ),
+            (
+                54,
+                """
+                ALTER TABLE agent_workers ADD COLUMN heartbeat_interval_seconds
+                    INTEGER NOT NULL DEFAULT 30
+                    CHECK (heartbeat_interval_seconds BETWEEN 1 AND 3600);
+                ALTER TABLE agent_workers ADD COLUMN degraded_after_seconds
+                    INTEGER NOT NULL DEFAULT 90
+                    CHECK (degraded_after_seconds >= 1);
+                ALTER TABLE agent_workers ADD COLUMN lost_after_seconds
+                    INTEGER NOT NULL DEFAULT 300
+                    CHECK (lost_after_seconds >= 1);
+                CREATE TRIGGER validate_agent_worker_liveness_insert
+                BEFORE INSERT ON agent_workers
+                WHEN NEW.degraded_after_seconds < NEW.heartbeat_interval_seconds
+                  OR NEW.lost_after_seconds <= NEW.degraded_after_seconds
+                BEGIN SELECT RAISE(ABORT, 'invalid worker liveness thresholds'); END;
+                CREATE TRIGGER validate_agent_worker_liveness_update
+                BEFORE UPDATE OF heartbeat_interval_seconds,
+                    degraded_after_seconds, lost_after_seconds ON agent_workers
+                WHEN NEW.degraded_after_seconds < NEW.heartbeat_interval_seconds
+                  OR NEW.lost_after_seconds <= NEW.degraded_after_seconds
+                BEGIN SELECT RAISE(ABORT, 'invalid worker liveness thresholds'); END;
+                """
+            ),
         )
 
         with self._lock:

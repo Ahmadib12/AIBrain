@@ -154,7 +154,7 @@ def _execute_run_in_worker(database_url, owner_id, run_id, executor_id, queue):
 
 def test_real_postgres_only_one_worker_claims_task():
     database_url = _database_url()
-    assert PostgresMigrationRunner(database_url).migrate() == 44
+    assert PostgresMigrationRunner(database_url).migrate() == 45
     database, owner_id, agent, task, control = _create_active_agent_and_task(
         database_url
     )
@@ -205,7 +205,7 @@ def test_real_postgres_only_one_worker_claims_task():
 
 def test_real_postgres_lease_heartbeat_and_crash_reconciliation():
     database_url = _database_url()
-    assert PostgresMigrationRunner(database_url).migrate() == 44
+    assert PostgresMigrationRunner(database_url).migrate() == 45
     database, owner_id, agent, task, control = _create_active_agent_and_task(
         database_url
     )
@@ -254,7 +254,7 @@ def test_real_postgres_lease_heartbeat_and_crash_reconciliation():
 
 def test_real_postgres_expired_worker_cannot_complete_or_renew():
     database_url = _database_url()
-    assert PostgresMigrationRunner(database_url).migrate() == 44
+    assert PostgresMigrationRunner(database_url).migrate() == 45
     database, owner_id, agent, task, control = _create_active_agent_and_task(
         database_url
     )
@@ -304,7 +304,7 @@ def test_real_postgres_expired_worker_cannot_complete_or_renew():
 
 def test_real_postgres_takeover_increments_fencing_generation():
     database_url = _database_url()
-    assert PostgresMigrationRunner(database_url).migrate() == 44
+    assert PostgresMigrationRunner(database_url).migrate() == 45
     database, owner_id, agent, task, control = _create_active_agent_and_task(
         database_url
     )
@@ -366,7 +366,7 @@ def test_real_postgres_takeover_increments_fencing_generation():
 
 def test_real_postgres_suspension_racing_claim_is_fail_closed():
     database_url = _database_url()
-    assert PostgresMigrationRunner(database_url).migrate() == 44
+    assert PostgresMigrationRunner(database_url).migrate() == 45
     database, owner_id, agent, task, control = _create_active_agent_and_task(
         database_url
     )
@@ -425,7 +425,7 @@ def test_real_postgres_suspension_racing_claim_is_fail_closed():
 
 def test_real_postgres_only_one_worker_executes_run():
     database_url = _database_url()
-    assert PostgresMigrationRunner(database_url).migrate() == 44
+    assert PostgresMigrationRunner(database_url).migrate() == 45
     database, owner_id, agent, task, control = _create_active_agent_and_task(
         database_url
     )
@@ -485,7 +485,7 @@ def test_real_postgres_only_one_worker_executes_run():
 
 def test_real_postgres_concurrent_run_cancellation_and_execution_are_atomic():
     database_url = _database_url()
-    assert PostgresMigrationRunner(database_url).migrate() == 44
+    assert PostgresMigrationRunner(database_url).migrate() == 45
     database, owner_id, agent, task, control = _create_active_agent_and_task(
         database_url
     )
@@ -539,7 +539,7 @@ def test_real_postgres_concurrent_run_cancellation_and_execution_are_atomic():
 
 def test_real_postgres_independent_processes_claim_only_one_task():
     database_url = _database_url()
-    assert PostgresMigrationRunner(database_url).migrate() == 44
+    assert PostgresMigrationRunner(database_url).migrate() == 45
     database, owner_id, agent, task, control = _create_active_agent_and_task(
         database_url
     )
@@ -590,7 +590,7 @@ def test_real_postgres_independent_processes_claim_only_one_task():
 
 def test_real_postgres_expired_lease_takeover_across_processes():
     database_url = _database_url()
-    assert PostgresMigrationRunner(database_url).migrate() == 44
+    assert PostgresMigrationRunner(database_url).migrate() == 45
     database, owner_id, agent, task, control = _create_active_agent_and_task(
         database_url
     )
@@ -670,7 +670,7 @@ def test_real_postgres_expired_lease_takeover_across_processes():
 
 def test_real_postgres_cancel_and_execute_across_processes():
     database_url = _database_url()
-    assert PostgresMigrationRunner(database_url).migrate() == 44
+    assert PostgresMigrationRunner(database_url).migrate() == 45
     database, owner_id, agent, task, control = _create_active_agent_and_task(
         database_url
     )
@@ -717,7 +717,7 @@ def test_real_postgres_cancel_and_execute_across_processes():
 
 def test_real_postgres_reconciliation_requeues_never_dispatched_task():
     database_url = _database_url()
-    assert PostgresMigrationRunner(database_url).migrate() == 44
+    assert PostgresMigrationRunner(database_url).migrate() == 45
     database, owner_id, agent, task, control = _create_active_agent_and_task(
         database_url
     )

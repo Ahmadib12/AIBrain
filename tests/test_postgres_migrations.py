@@ -143,6 +143,9 @@ def test_postgres_migration_stream_starts_with_identity_schema():
     assert "worker heartbeat audit binding mismatch" in MIGRATIONS[43].sql
     assert len(re.findall(re.escape("LANGUAGE plpgsql AS " + "$" + "$"), MIGRATIONS[43].sql)) == 2
     assert len(re.findall(re.escape("$" + "$;"), MIGRATIONS[43].sql)) == 2
+    assert MIGRATIONS[44].version == 45
+    assert "worker_liveness_configuration" in MIGRATIONS[44].name
+    assert "heartbeat_interval_seconds" in MIGRATIONS[44].sql
     assert "redrive_count" in MIGRATIONS[35].sql
     assert "claim_token" in MIGRATIONS[35].sql
     assert "security_notification_operator_events" in MIGRATIONS[35].sql

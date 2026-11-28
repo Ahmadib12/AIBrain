@@ -143,13 +143,14 @@ Verification is not complete until CI passes and the PostgreSQL migrations and c
 
 ## Next implementation task — M17.2
 
-Implement the heartbeat/liveness state machine and failure detection:
+M17.2 adds configurable heartbeat, degraded, and lost thresholds plus database-time
+liveness detection. Authenticated heartbeats restore `starting` or `degraded`
+workers to `healthy`; stale and replayed sequences remain fenced. Authenticated
+graceful shutdown transitions a worker to `stopping`, while database-time
+detection transitions missing or stale workers to `degraded` and then `lost`.
+Lost workers have their credentials revoked and credentials cannot be renewed
+through the registry.
 
-- Define configurable heartbeat interval, expiry, and grace windows.
-- Use database time to transition healthy → degraded → lost.
-- Distinguish graceful shutdown from unexpected loss.
-- Make state transitions conditional and idempotent under concurrent detection.
-- Ensure a lost worker cannot renew or mutate task/run state.
-- Add adversarial SQLite and real PostgreSQL tests for delayed/replayed heartbeats, replacement races, and shutdown races.
-
-Preserve all current task/run lease and execution-fencing fields.
+The implementation does not yet provide a continuously deployed supervisor
+process, durable supervisor lease, task/run reconciliation, or automatic
+recovery. Preserve all current task/run lease and execution-fencing fields.
