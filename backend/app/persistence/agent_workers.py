@@ -352,12 +352,13 @@ class WorkerRegistryRepository:
             if worker["revoked_at"] is not None:
                 raise ValueError("Worker registration is already revoked")
             now = self._database_now(connection, dialect)
+            revoked_state = "lost" if worker["state"] == "lost" else "stopped"
             connection.execute(
                 """
-                UPDATE agent_workers SET state = 'stopped', revoked_at = ?, updated_at = ?
+                UPDATE agent_workers SET state = ?, revoked_at = ?, updated_at = ?
                 WHERE owner_id = ? AND id = ? AND revoked_at IS NULL
                 """,
-                (now, now, owner_id, worker_id),
+                (revoked_state, now, now, owner_id, worker_id),
             )
             connection.execute(
                 """
