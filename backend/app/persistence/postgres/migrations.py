@@ -3429,7 +3429,7 @@ MIGRATIONS: tuple[PostgresMigration, ...] = (
         ALTER TABLE agent_workers ADD CONSTRAINT agent_workers_instance_key_check
             CHECK (length(btrim(instance_key)) BETWEEN 1 AND 128);
         CREATE OR REPLACE FUNCTION aibrain_reject_worker_identity_update()
-        RETURNS trigger LANGUAGE plpgsql AS $
+        RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN
             IF NEW.id IS DISTINCT FROM OLD.id
                OR NEW.owner_id IS DISTINCT FROM OLD.owner_id
@@ -3441,7 +3441,7 @@ MIGRATIONS: tuple[PostgresMigration, ...] = (
             END IF;
             RETURN NEW;
         END;
-        $;
+        $$;
         CREATE UNIQUE INDEX idx_agent_workers_active_instance
             ON agent_workers(deployment_id, instance_key)
             WHERE revoked_at IS NULL AND state NOT IN ('stopped','lost');
