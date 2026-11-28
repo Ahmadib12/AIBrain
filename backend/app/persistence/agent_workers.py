@@ -5,7 +5,7 @@ import hmac
 import json
 import secrets
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from typing import Any
 
 from backend.app.persistence.contracts import DatabaseProtocol
@@ -15,10 +15,6 @@ _STATES = {"starting", "healthy", "degraded", "stopping", "stopped", "lost"}
 _TERMINAL_STATES = {"stopped", "lost"}
 _MAX_LABELS = 20
 _MAX_LABEL_LENGTH = 64
-
-
-def _utc_now() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 def _write_transaction(database):
@@ -300,7 +296,8 @@ class WorkerRegistryRepository:
             generation = int(worker["registration_generation"]) + 1
             now = self._database_now(connection, dialect)
             expires_at = (
-                datetime.now(timezone.utc) + timedelta(seconds=credential_ttl_seconds)
+                datetime.fromisoformat(now.replace("Z", "+00:00"))
+                + timedelta(seconds=credential_ttl_seconds)
             ).isoformat()
             connection.execute(
                 """
