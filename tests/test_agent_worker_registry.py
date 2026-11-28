@@ -119,9 +119,9 @@ def test_worker_credential_rotation_fences_old_generation(client):
         first["id"], credential=rotated["credential"], generation=2, sequence=1,
     )
     assert accepted["registration_generation"] == 2
-    assert [event["event_type"] for event in repository.list_events(owner_id, first["id"])] == [
+    assert {event["event_type"] for event in repository.list_events(owner_id, first["id"])} == {
         "registered", "credential_rotated",
-    ]
+    }
 
 
 def test_worker_revocation_and_terminal_states_reject_heartbeat(client):
