@@ -3419,6 +3419,20 @@ MIGRATIONS: tuple[PostgresMigration, ...] = (
             FOR EACH ROW EXECUTE FUNCTION aibrain_validate_worker_heartbeat_sequence();
         """,
     ),
+    PostgresMigration(
+        version=43,
+        name="worker_instance_identity_uniqueness",
+        sql="""
+        ALTER TABLE agent_workers ADD COLUMN instance_key TEXT NOT NULL DEFAULT '';
+        UPDATE agent_workers SET instance_key = id WHERE instance_key = '';
+        ALTER TABLE agent_workers ALTER COLUMN instance_key DROP DEFAULT;
+        ALTER TABLE agent_workers ADD CONSTRAINT agent_workers_instance_key_check
+            CHECK (length(btrim(instance_key)) BETWEEN 1 AND 128);
+        CREATE UNIQUE INDEX idx_agent_workers_active_instance
+            ON agent_workers(deployment_id, instance_key)
+            WHERE revoked_at IS NULL AND state NOT IN ('stopped','lost');
+        """,
+    ),
 
 )
 
