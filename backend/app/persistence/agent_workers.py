@@ -283,6 +283,15 @@ class WorkerRegistryRepository:
                 "UPDATE agent_worker_credentials SET last_used_at = ? WHERE id = ?",
                 (now, credential_row["id"]),
             )
+            connection.execute(
+                """
+                INSERT INTO agent_worker_heartbeat_events (
+                    id, owner_id, worker_id, generation, sequence, received_at
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (str(uuid.uuid4()), worker["owner_id"], worker_id,
+                 generation, sequence, now),
+            )
         return self.get(worker["owner_id"], worker_id)
 
     def rotate_credential(
