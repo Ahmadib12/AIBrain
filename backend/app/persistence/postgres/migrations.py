@@ -3428,6 +3428,20 @@ MIGRATIONS: tuple[PostgresMigration, ...] = (
         ALTER TABLE agent_workers ALTER COLUMN instance_key DROP DEFAULT;
         ALTER TABLE agent_workers ADD CONSTRAINT agent_workers_instance_key_check
             CHECK (length(btrim(instance_key)) BETWEEN 1 AND 128);
+        CREATE OR REPLACE FUNCTION aibrain_reject_worker_identity_update()
+        RETURNS trigger LANGUAGE plpgsql AS $
+        BEGIN
+            IF NEW.id IS DISTINCT FROM OLD.id
+               OR NEW.owner_id IS DISTINCT FROM OLD.owner_id
+               OR NEW.deployment_id IS DISTINCT FROM OLD.deployment_id
+               OR NEW.instance_key IS DISTINCT FROM OLD.instance_key
+               OR NEW.created_at IS DISTINCT FROM OLD.created_at THEN
+                RAISE EXCEPTION 'worker identity fields are immutable'
+                    USING ERRCODE='23514';
+            END IF;
+            RETURN NEW;
+        END;
+        $;
         CREATE UNIQUE INDEX idx_agent_workers_active_instance
             ON agent_workers(deployment_id, instance_key)
             WHERE revoked_at IS NULL AND state NOT IN ('stopped','lost');
