@@ -15,6 +15,7 @@ router = APIRouter(prefix="/agent-workers", tags=["agent-workers"])
 class WorkerRegisterRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     deployment_id: str = Field(min_length=1, max_length=128)
+    instance_key: str = Field(min_length=1, max_length=128)
     display_name: str = Field(min_length=1, max_length=100)
     worker_kind: str = Field(default="general", min_length=1, max_length=64)
     labels: list[str] = Field(default_factory=list, max_length=20)
@@ -71,6 +72,7 @@ async def register_worker(
         return get_app_state().agent_workers.register(
             user["id"],
             deployment_id=request.deployment_id,
+            instance_key=request.instance_key,
             display_name=request.display_name,
             worker_kind=request.worker_kind,
             labels=request.labels,
