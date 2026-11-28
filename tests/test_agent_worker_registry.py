@@ -233,13 +233,14 @@ def test_sqlite_worker_registry_migrations_are_applied_atomically():
 
 def test_worker_registry_owner_api_and_worker_bearer_heartbeat(client):
     token = owner_token(client, "worker-api-owner@example.com")
+    owner_id = owner_id_for(client, token)
     auth = {"Authorization": f"Bearer {token}"}
     created = client.post(
         "/api/v1/agent-workers",
         headers=auth,
         json={
             "deployment_id": "desktop-prod",
-            "instance_key": "desktop-worker-01",
+            "instance_key": f"desktop-worker-{owner_id}",
             "display_name": "Desktop worker",
             "worker_kind": "desktop",
             "labels": ["windows", "gpu"],
@@ -290,6 +291,7 @@ def test_worker_registry_owner_api_and_worker_bearer_heartbeat(client):
 
 def test_worker_registry_api_rotation_and_cross_owner_isolation(client):
     token = owner_token(client, "worker-api-rotation-owner@example.com")
+    owner_id = owner_id_for(client, token)
     other = owner_token(client, "worker-api-rotation-other@example.com")
     auth = {"Authorization": f"Bearer {token}"}
     other_auth = {"Authorization": f"Bearer {other}"}
@@ -298,7 +300,7 @@ def test_worker_registry_api_rotation_and_cross_owner_isolation(client):
         headers=auth,
         json={
             "deployment_id": "desktop",
-            "instance_key": "desktop-worker-02",
+            "instance_key": f"desktop-worker-{owner_id}",
             "display_name": "Worker",
         },
     )
