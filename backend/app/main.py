@@ -14,6 +14,7 @@ from backend.app.persistence.integration_expiry import IntegrationConnectionExpi
 from backend.app.persistence.integration_dispatch_recovery import IntegrationDispatchRecoveryWorker
 from backend.app.persistence.security_notification_transport import SmtpSecurityNotificationTransport
 from backend.app.persistence.security_notification_worker import SecurityNotificationDeliveryWorker
+from backend.app.persistence.worker_supervision import WorkerSupervisionRuntime
 
 
 settings = get_settings()
@@ -41,6 +42,16 @@ async def lifespan(app: FastAPI):
         stale_after_seconds=settings.integration_dispatch_stale_after_seconds,
     )
     notification_worker = None
+    worker_supervision = None
+    if settings.worker_supervision_enabled:
+        worker_supervision = WorkerSupervisionRuntime(
+            state.agent_workers,
+            state.agent_supervisors,
+            deployment_id=settings.worker_supervisor_deployment_id,
+            supervisor_id=settings.worker_supervisor_id or None,
+            interval_seconds=settings.worker_supervision_interval_seconds,
+            lease_seconds=settings.worker_supervisor_lease_seconds,
+        )
     if settings.security_notification_delivery_enabled:
         notification_worker = SecurityNotificationDeliveryWorker(
             state.security_notifications,
@@ -53,6 +64,8 @@ async def lifespan(app: FastAPI):
         await memory_retention_worker.start()
         await integration_expiry_worker.start()
         await integration_dispatch_recovery_worker.start()
+        if worker_supervision is not None:
+            await worker_supervision.start()
         if notification_worker is not None:
             await notification_worker.start()
         yield
@@ -62,18 +75,22 @@ async def lifespan(app: FastAPI):
                 await notification_worker.stop()
         finally:
             try:
-                await integration_dispatch_recovery_worker.stop()
+                if worker_supervision is not None:
+                    await worker_supervision.stop()
             finally:
                 try:
-                    await integration_expiry_worker.stop()
+                    await integration_dispatch_recovery_worker.stop()
                 finally:
                     try:
-                        await memory_retention_worker.stop()
+                        await integration_expiry_worker.stop()
                     finally:
                         try:
-                            await recovery_worker.stop()
+                            await memory_retention_worker.stop()
                         finally:
-                            reset_app_state()
+                            try:
+                                await recovery_worker.stop()
+                            finally:
+                                reset_app_state()
 
 
 app = FastAPI(
