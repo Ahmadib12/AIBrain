@@ -83,6 +83,11 @@ def test_worker_heartbeat_requires_secret_generation_and_increasing_sequence(cli
         worker["id"], credential=secret, generation=1, sequence=1,
     )
     assert heartbeat["last_heartbeat_at"] is not None
+    heartbeat_rows = get_app_state().database.connect().execute(
+        "SELECT COUNT(*) AS count FROM agent_worker_heartbeat_events WHERE worker_id = ?",
+        (worker["id"],),
+    ).fetchone()["count"]
+    assert heartbeat_rows == 1
 
     with pytest.raises(PermissionError, match="invalid"):
         repository.heartbeat(
@@ -206,7 +211,7 @@ def test_sqlite_worker_registry_migrations_are_applied_atomically():
         latest = connection.execute(
             "SELECT MAX(version) AS version FROM schema_migrations"
         ).fetchone()["version"]
-        assert latest == 52
+        assert latest == 53
         tables = {
             row["name"] for row in connection.execute(
                 "SELECT name FROM sqlite_master WHERE type='table'"
@@ -214,6 +219,7 @@ def test_sqlite_worker_registry_migrations_are_applied_atomically():
         }
         assert {
             "agent_workers", "agent_worker_credentials", "agent_worker_events",
+            "agent_worker_heartbeat_events",
         }.issubset(tables)
         columns = {
             row["name"] for row in connection.execute(
