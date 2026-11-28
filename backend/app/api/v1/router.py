@@ -4,6 +4,7 @@ from backend.app.api.v1.agli import router as agli_router
 from backend.app.api.v1.agents import router as agents_router
 from backend.app.api.v1.agent_control import router as agent_control_router
 from backend.app.api.v1.agent_execution import router as agent_execution_router
+from backend.app.api.v1.agent_workers import router as agent_workers_router
 from backend.app.api.v1.health import router as health_router
 from backend.app.api.v1.intelligence import router as intelligence_router
 from backend.app.api.v1.integrations import router as integrations_router
@@ -29,3 +30,4 @@ api_router.include_router(integrations_router)
 api_router.include_router(agents_router)
 api_router.include_router(agent_control_router)
 api_router.include_router(agent_execution_router)
+api_router.include_router(agent_workers_router)
