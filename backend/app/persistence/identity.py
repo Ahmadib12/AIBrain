@@ -405,6 +405,10 @@ class IdentityRepository:
             # account has already been tombstoned, satisfying the immutable
             # event deletion guard; credentials cascade with their worker.
             connection.execute(
+                "DELETE FROM agent_worker_heartbeat_events WHERE owner_id = ?",
+                (user_id,),
+            )
+            connection.execute(
                 "DELETE FROM agent_worker_events WHERE owner_id = ?",
                 (user_id,),
             )
