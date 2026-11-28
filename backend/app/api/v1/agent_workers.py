@@ -40,8 +40,8 @@ class WorkerTransitionRequest(BaseModel):
 
 class WorkerHeartbeatRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    generation: int = Field(ge=1)
-    sequence: int = Field(ge=1, le=9223372036854775807)
+    generation: int = Field(ge=1, strict=True)
+    sequence: int = Field(ge=1, le=9223372036854775807, strict=True)
 
 
 def _owner_error(exc: Exception):
