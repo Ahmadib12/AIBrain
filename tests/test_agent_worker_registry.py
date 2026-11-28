@@ -41,6 +41,7 @@ def register_worker(repository, owner_id: str, **kwargs):
     return repository.register(
         owner_id,
         deployment_id="codespace-dev",
+        instance_key=kwargs.pop("instance_key", "test-instance"),
         display_name="Test worker",
         **kwargs,
     )
@@ -213,6 +214,7 @@ def test_worker_registry_owner_api_and_worker_bearer_heartbeat(client):
         headers=auth,
         json={
             "deployment_id": "desktop-prod",
+            "instance_key": "desktop-worker-01",
             "display_name": "Desktop worker",
             "worker_kind": "desktop",
             "labels": ["windows", "gpu"],
