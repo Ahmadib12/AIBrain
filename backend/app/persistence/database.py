@@ -3707,6 +3707,53 @@ created_at TEXT NOT NULL,
                     INTEGER NOT NULL DEFAULT 0 CHECK (last_heartbeat_sequence >= 0);
                 """
             ),
+            (
+                51,
+                """
+                CREATE TRIGGER validate_agent_worker_insert
+                BEFORE INSERT ON agent_workers
+                WHEN NOT EXISTS (
+                    SELECT 1 FROM users
+                    WHERE id=NEW.owner_id AND deleted_at IS NULL
+                )
+                BEGIN SELECT RAISE(ABORT, 'worker owner account is not active'); END;
+                CREATE TRIGGER validate_agent_worker_credential_insert
+                BEFORE INSERT ON agent_worker_credentials
+                WHEN NOT EXISTS (
+                    SELECT 1 FROM agent_workers w JOIN users u ON u.id=w.owner_id
+                    WHERE w.id=NEW.worker_id AND w.owner_id=NEW.owner_id
+                      AND w.registration_generation=NEW.generation
+                      AND w.revoked_at IS NULL AND u.deleted_at IS NULL
+                )
+                BEGIN SELECT RAISE(ABORT, 'worker credential generation or owner mismatch'); END;
+                CREATE TRIGGER prevent_agent_worker_credential_identity_update
+                BEFORE UPDATE ON agent_worker_credentials
+                WHEN NEW.id <> OLD.id OR NEW.owner_id <> OLD.owner_id
+                  OR NEW.worker_id <> OLD.worker_id OR NEW.generation <> OLD.generation
+                  OR NEW.token_hash <> OLD.token_hash OR NEW.created_at <> OLD.created_at
+                  OR NEW.expires_at <> OLD.expires_at
+                  OR (OLD.revoked_at IS NOT NULL AND NEW.revoked_at IS NULL)
+                BEGIN SELECT RAISE(ABORT, 'worker credential identity is immutable'); END;
+                CREATE TRIGGER validate_agent_worker_state_transition
+                BEFORE UPDATE OF state ON agent_workers
+                WHEN NEW.state <> OLD.state AND NOT (
+                    (OLD.state='starting' AND NEW.state IN
+                        ('healthy','degraded','stopping','stopped','lost'))
+                    OR (OLD.state='healthy' AND NEW.state IN
+                        ('degraded','stopping','stopped','lost'))
+                    OR (OLD.state='degraded' AND NEW.state IN
+                        ('healthy','stopping','stopped','lost'))
+                    OR (OLD.state='stopping' AND NEW.state IN ('stopped','lost'))
+                )
+                BEGIN SELECT RAISE(ABORT, 'invalid worker lifecycle transition'); END;
+                CREATE TRIGGER validate_agent_worker_heartbeat_sequence
+                BEFORE UPDATE ON agent_workers
+                WHEN NEW.last_heartbeat_sequence < OLD.last_heartbeat_sequence
+                  OR (NEW.last_heartbeat_at IS NOT OLD.last_heartbeat_at
+                      AND NEW.last_heartbeat_sequence <= OLD.last_heartbeat_sequence)
+                BEGIN SELECT RAISE(ABORT, 'worker heartbeat sequence must increase'); END;
+                """
+            ),
         )
 
         with self._lock:
