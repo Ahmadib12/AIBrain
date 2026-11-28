@@ -296,6 +296,11 @@ def test_real_postgres_identity_and_authorization_migrations_are_idempotent():
             (37, "agent_task_worker_leases"),
             (38, "agent_task_lease_fencing"),
             (39, "agent_run_execution_fencing"),
+            (40, "authenticated_agent_worker_registry"),
+            (41, "worker_heartbeat_sequence_fencing"),
+            (42, "worker_registry_database_invariants"),
+            (43, "worker_instance_identity_uniqueness"),
+            (44, "append_only_worker_heartbeat_evidence"),
         ]
 
 
