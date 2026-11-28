@@ -3,6 +3,7 @@ from fastapi.testclient import TestClient
 
 from backend.app.app_state import get_app_state
 from backend.app.main import app
+from backend.app.persistence.database import Database
 
 
 @pytest.fixture
@@ -175,3 +176,30 @@ def test_account_deletion_erases_worker_identity_and_credentials(client):
         repository.heartbeat(
             worker["id"], credential=worker["credential"], generation=1, sequence=1,
         )
+
+
+
+def test_sqlite_worker_registry_migrations_are_applied_atomically():
+    database = Database("sqlite:///:memory:")
+    try:
+        connection = database.connect()
+        latest = connection.execute(
+            "SELECT MAX(version) AS version FROM schema_migrations"
+        ).fetchone()["version"]
+        assert latest == 50
+        tables = {
+            row["name"] for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            ).fetchall()
+        }
+        assert {
+            "agent_workers", "agent_worker_credentials", "agent_worker_events",
+        }.issubset(tables)
+        columns = {
+            row["name"] for row in connection.execute(
+                "PRAGMA table_info(agent_workers)"
+            ).fetchall()
+        }
+        assert "last_heartbeat_sequence" in columns
+    finally:
+        database.shutdown()
