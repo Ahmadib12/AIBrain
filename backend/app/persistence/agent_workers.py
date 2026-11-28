@@ -219,10 +219,12 @@ class WorkerRegistryRepository:
     ) -> dict[str, Any]:
         if not isinstance(credential, str) or not credential or len(credential) > 512:
             raise ValueError("Worker credential is invalid")
-        if isinstance(generation, bool) or not isinstance(generation, int) or generation < 1:
+        if (isinstance(generation, bool) or not isinstance(generation, int)
+                or not 1 <= generation <= 2147483647):
             raise ValueError("Worker registration generation is invalid")
-        if isinstance(sequence, bool) or not isinstance(sequence, int) or sequence < 1:
-            raise ValueError("Worker heartbeat sequence must be a positive integer")
+        if (isinstance(sequence, bool) or not isinstance(sequence, int)
+                or not 1 <= sequence <= 9223372036854775807):
+            raise ValueError("Worker heartbeat sequence must be a positive 64-bit integer")
         dialect = getattr(self.database, "dialect", "sqlite")
         with _write_transaction(self.database):
             connection = self.database.connect()
@@ -307,6 +309,8 @@ class WorkerRegistryRepository:
                 raise LookupError("Worker not found")
             if worker["revoked_at"] is not None or worker["state"] in _TERMINAL_STATES:
                 raise PermissionError("Cannot rotate a revoked or stopped worker")
+            if int(worker["registration_generation"]) >= 2147483647:
+                raise ValueError("Worker registration generation limit reached")
             generation = int(worker["registration_generation"]) + 1
             now = self._database_now(connection, dialect)
             expires_at = (
