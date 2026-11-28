@@ -203,3 +203,102 @@ def test_sqlite_worker_registry_migrations_are_applied_atomically():
         assert "last_heartbeat_sequence" in columns
     finally:
         database.shutdown()
+
+
+def test_worker_registry_owner_api_and_worker_bearer_heartbeat(client):
+    token = owner_token(client, "worker-api-owner@example.com")
+    auth = {"Authorization": f"Bearer {token}"}
+    created = client.post(
+        "/api/v1/agent-workers",
+        headers=auth,
+        json={
+            "deployment_id": "desktop-prod",
+            "display_name": "Desktop worker",
+            "worker_kind": "desktop",
+            "labels": ["windows", "gpu"],
+        },
+    )
+    assert created.status_code == 201
+    worker = created.json()
+    credential = worker["credential"]
+    worker_id = worker["id"]
+
+    details = client.get(f"/api/v1/agent-workers/{worker_id}", headers=auth)
+    assert details.status_code == 200
+    assert "credential" not in details.json()
+    assert "token_hash" not in details.json()
+
+    missing_auth = client.post(
+        f"/api/v1/agent-workers/{worker_id}/heartbeat",
+        json={"generation": 1, "sequence": 1},
+    )
+    assert missing_auth.status_code == 401
+
+    heartbeat = client.post(
+        f"/api/v1/agent-workers/{worker_id}/heartbeat",
+        headers={"Authorization": f"Bearer {credential}"},
+        json={"generation": 1, "sequence": 1},
+    )
+    assert heartbeat.status_code == 200
+    assert heartbeat.json()["last_heartbeat_at"] is not None
+
+    replay = client.post(
+        f"/api/v1/agent-workers/{worker_id}/heartbeat",
+        headers={"Authorization": f"Bearer {credential}"},
+        json={"generation": 1, "sequence": 1},
+    )
+    assert replay.status_code == 401
+
+    listed = client.get("/api/v1/agent-workers", headers=auth)
+    assert listed.status_code == 200
+    assert [item["id"] for item in listed.json()] == [worker_id]
+
+
+def test_worker_registry_api_rotation_and_cross_owner_isolation(client):
+    token = owner_token(client, "worker-api-rotation-owner@example.com")
+    other = owner_token(client, "worker-api-rotation-other@example.com")
+    auth = {"Authorization": f"Bearer {token}"}
+    other_auth = {"Authorization": f"Bearer {other}"}
+    created = client.post(
+        "/api/v1/agent-workers",
+        headers=auth,
+        json={"deployment_id": "desktop", "display_name": "Worker"},
+    )
+    assert created.status_code == 201
+    worker = created.json()
+
+    foreign = client.get(
+        f"/api/v1/agent-workers/{worker['id']}", headers=other_auth,
+    )
+    assert foreign.status_code == 404
+
+    rotated = client.post(
+        f"/api/v1/agent-workers/{worker['id']}/credential",
+        headers=auth,
+        json={},
+    )
+    assert rotated.status_code == 200
+    new_credential = rotated.json()["credential"]
+    assert rotated.json()["registration_generation"] == 2
+
+    stale = client.post(
+        f"/api/v1/agent-workers/{worker['id']}/heartbeat",
+        headers={"Authorization": f"Bearer {worker['credential']}"},
+        json={"generation": 1, "sequence": 1},
+    )
+    assert stale.status_code == 401
+
+    accepted = client.post(
+        f"/api/v1/agent-workers/{worker['id']}/heartbeat",
+        headers={"Authorization": f"Bearer {new_credential}"},
+        json={"generation": 2, "sequence": 1},
+    )
+    assert accepted.status_code == 200
+
+    revoked = client.post(
+        f"/api/v1/agent-workers/{worker['id']}/revoke",
+        headers=auth,
+        json={"reason": "Owner revoked access"},
+    )
+    assert revoked.status_code == 200
+    assert revoked.json()["state"] == "stopped"
