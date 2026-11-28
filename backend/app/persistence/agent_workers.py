@@ -224,7 +224,9 @@ class WorkerRegistryRepository:
             raise ValueError("Worker registration generation is invalid")
         if (isinstance(sequence, bool) or not isinstance(sequence, int)
                 or not 1 <= sequence <= 9223372036854775807):
-            raise ValueError("Worker heartbeat sequence must be a positive 64-bit integer")
+            raise ValueError(
+                "Worker heartbeat sequence must be a positive integer within 64-bit bounds"
+            )
         dialect = getattr(self.database, "dialect", "sqlite")
         with _write_transaction(self.database):
             connection = self.database.connect()
