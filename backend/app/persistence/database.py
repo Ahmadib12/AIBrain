@@ -3754,6 +3754,20 @@ created_at TEXT NOT NULL,
                 BEGIN SELECT RAISE(ABORT, 'worker heartbeat sequence must increase'); END;
                 """
             ),
+            (
+                52,
+                """
+                ALTER TABLE agent_workers ADD COLUMN instance_key TEXT NOT NULL DEFAULT '';
+                UPDATE agent_workers SET instance_key = id WHERE instance_key = '';
+                CREATE UNIQUE INDEX idx_agent_workers_active_instance
+                    ON agent_workers(deployment_id, instance_key)
+                    WHERE revoked_at IS NULL AND state NOT IN ('stopped','lost');
+                CREATE TRIGGER validate_agent_worker_instance_key_insert
+                BEFORE INSERT ON agent_workers
+                WHEN length(trim(NEW.instance_key)) NOT BETWEEN 1 AND 128
+                BEGIN SELECT RAISE(ABORT, 'worker instance key must contain 1 to 128 characters'); END;
+                """
+            ),
         )
 
         with self._lock:
