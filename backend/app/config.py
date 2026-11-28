@@ -60,6 +60,11 @@ class Settings(BaseSettings):
     security_notification_smtp_timeout_seconds: float = Field(default=10.0, gt=0, le=60)
     security_notification_worker_interval_seconds: int = Field(default=30, gt=0)
     security_notification_batch_size: int = Field(default=10, ge=1, le=100)
+    worker_supervision_enabled: bool = False
+    worker_supervisor_deployment_id: str = Field(default="default", min_length=1, max_length=128)
+    worker_supervisor_id: str = Field(default="", max_length=128)
+    worker_supervision_interval_seconds: int = Field(default=15, ge=1, le=3600)
+    worker_supervisor_lease_seconds: int = Field(default=60, ge=5, le=3600)
 
     webauthn_enabled: bool = False
     webauthn_rp_id: str | None = None

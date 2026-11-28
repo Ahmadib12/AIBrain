@@ -172,3 +172,15 @@ Recovery only requeues task claims that are expired and have no in-flight or
 dispatch evidence. Dispatch-started and outcome-unknown evidence remains
 unknown and is never retried automatically. Existing task/run fencing tokens
 and generations remain authoritative.
+
+## Implementation status — M17.5
+
+M17.5 adds owner-authenticated supervisor status and lost-worker reconciliation
+API operations plus safe status/recovery counts. Secrets and fencing tokens are
+not exposed by status responses.
+
+An opt-in `WorkerSupervisionRuntime` is started from application lifespan only
+when `worker_supervision_enabled=true`. It performs bounded liveness detection,
+acquires/renews deployment leases, and gates reconciliation through the durable
+supervisor fence. This is executable runtime supervision but is not a claim of
+deployed or production availability.

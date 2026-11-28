@@ -670,3 +670,84 @@ class SupervisorLeaseRepository:
             "outcome_unknown": unknown,
             "already_reconciled": already_reconciled,
         }
+
+    def status(
+        self,
+        owner_id: str,
+        *,
+        deployment_id: str,
+    ) -> dict[str, Any]:
+        connection = self.database.connect()
+        lease = connection.execute(
+            "SELECT * FROM agent_supervisor_leases "
+            "WHERE owner_id = ? AND deployment_id = ?",
+            (owner_id, deployment_id.strip()),
+        ).fetchone()
+        workers = connection.execute(
+            """
+            SELECT state, COUNT(*) AS count
+            FROM agent_workers
+            WHERE owner_id = ? AND deployment_id = ?
+            GROUP BY state
+            """,
+            (owner_id, deployment_id.strip()),
+        ).fetchall()
+        counts = {str(row["state"]): int(row["count"]) for row in workers}
+        recovery = connection.execute(
+            """
+            SELECT outcome, COUNT(*) AS count
+            FROM agent_worker_reconciliation_events
+            WHERE owner_id = ? AND deployment_id = ?
+            GROUP BY outcome
+            """,
+            (owner_id, deployment_id.strip()),
+        ).fetchall()
+        recovery_counts = {
+            str(row["outcome"]): int(row["count"])
+            for row in recovery
+        }
+        now = self._database_now(connection, getattr(self.database, "dialect", "sqlite"))
+        lease_status = "none"
+        if lease is not None:
+            expires = datetime.fromisoformat(
+                str(lease["expires_at"]).replace("Z", "+00:00")
+            )
+            if expires.tzinfo is None:
+                expires = expires.replace(tzinfo=timezone.utc)
+            if lease["released_at"] is not None:
+                lease_status = "released"
+            elif expires <= now:
+                lease_status = "expired"
+            else:
+                lease_status = "active"
+        return {
+            "deployment_id": deployment_id.strip(),
+            "lease_status": lease_status,
+            "lease_generation": int(lease["generation"]) if lease is not None else None,
+            "lease_expires_at": lease["expires_at"] if lease is not None else None,
+            "worker_counts": counts,
+            "recovery_counts": recovery_counts,
+        }
+
+    def operator_reconcile_lost_worker(
+        self,
+        owner_id: str,
+        *,
+        deployment_id: str,
+        worker_id: str,
+        operator_id: str,
+    ) -> dict[str, Any]:
+        lease = self.acquire(
+            owner_id,
+            deployment_id=deployment_id,
+            supervisor_id=f"operator-{operator_id}",
+            lease_seconds=30,
+        )
+        return self.reconcile_lost_worker(
+            owner_id,
+            deployment_id=deployment_id,
+            worker_id=worker_id,
+            supervisor_id=lease["supervisor_id"],
+            generation=lease["generation"],
+            fencing_token=lease["fencing_token"],
+        )

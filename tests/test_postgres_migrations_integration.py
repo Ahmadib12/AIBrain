@@ -301,6 +301,9 @@ def test_real_postgres_identity_and_authorization_migrations_are_idempotent():
             (42, "worker_registry_database_invariants"),
             (43, "worker_instance_identity_uniqueness"),
             (44, "append_only_worker_heartbeat_evidence"),
+            (45, "worker_liveness_configuration"),
+            (46, "durable_supervisor_lease_and_fencing"),
+            (47, "safe_worker_reconciliation_evidence"),
         ]
 
 

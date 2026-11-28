@@ -107,6 +107,42 @@ async def list_workers(
     )
 
 
+@router.get("/supervisor/status")
+async def supervisor_status(
+    deployment_id: str = Query(default="default", min_length=1, max_length=128),
+    user: dict = Depends(get_current_user),
+) -> dict:
+    return get_app_state().agent_supervisors.status(
+        user["id"],
+        deployment_id=deployment_id,
+    )
+
+
+@router.post("/{worker_id}/reconcile")
+async def reconcile_lost_worker(
+    worker_id: str,
+    deployment_id: str = Query(default="default", min_length=1, max_length=128),
+    user: dict = Depends(get_current_user),
+) -> dict:
+    try:
+        return get_app_state().agent_supervisors.operator_reconcile_lost_worker(
+            user["id"],
+            deployment_id=deployment_id,
+            worker_id=worker_id,
+            operator_id=user["id"],
+        )
+    except LookupError as exc:
+        _owner_error(exc)
+    except PermissionError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "WORKER_RECONCILIATION_FENCED",
+                "message": "Worker reconciliation authority is not current",
+            },
+        ) from exc
+
+
 @router.get("/{worker_id}")
 async def get_worker(
     worker_id: str, user: dict = Depends(get_current_user),

@@ -269,3 +269,53 @@ def test_lost_worker_reconciliation_requires_current_supervisor_fence(client):
             generation=lease["generation"],
             fencing_token=lease["fencing_token"],
         )
+
+
+def test_supervisor_status_and_operator_reconciliation_api(client):
+    token = owner_token(client, "supervisor-api-owner@example.com")
+    owner_id = owner_id_for(client, token)
+    auth = {"Authorization": f"Bearer {token}"}
+    worker = get_app_state().agent_workers.register(
+    owner_id,
+    deployment_id="api-supervision",
+    instance_key="api-supervision-worker",
+    display_name="API supervision worker",
+    )
+    lease = get_app_state().agent_supervisors.acquire(
+    owner_id,
+    deployment_id="api-supervision",
+    supervisor_id="api-supervisor",
+    )
+
+    status = client.get(
+    "/api/v1/agent-workers/supervisor/status",
+    headers=auth,
+    params={"deployment_id": "api-supervision"},
+    )
+    assert status.status_code == 200
+    assert status.json()["lease_status"] == "active"
+    assert status.json()["lease_generation"] == lease["generation"]
+    assert "fencing_token" not in status.json()
+
+    get_app_state().database.connect().execute(
+    """
+    UPDATE agent_workers
+    SET state = 'lost', revoked_at = strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now')
+    WHERE id = ? AND owner_id = ?
+    """,
+    (worker["id"], owner_id),
+    )
+    get_app_state().database.connect().commit()
+    get_app_state().agent_supervisors.release(
+    owner_id,
+    deployment_id="api-supervision",
+    supervisor_id="api-supervisor",
+    generation=lease["generation"],
+    fencing_token=lease["fencing_token"],
+    )
+    reconcile = client.post(
+    f"/api/v1/agent-workers/{worker['id']}/reconcile",
+    headers=auth,
+    params={"deployment_id": "api-supervision"},
+    )
+    assert reconcile.status_code == 200
