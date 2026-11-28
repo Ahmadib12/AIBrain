@@ -3772,6 +3772,44 @@ created_at TEXT NOT NULL,
                 BEGIN SELECT RAISE(ABORT, 'worker instance identity is immutable'); END;
                 """
             ),
+            (
+                53,
+                """
+                CREATE TABLE agent_worker_heartbeat_events (
+                    id TEXT PRIMARY KEY,
+                    owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    worker_id TEXT NOT NULL,
+                    generation INTEGER NOT NULL CHECK (generation >= 1),
+                    sequence INTEGER NOT NULL CHECK (sequence >= 1),
+                    received_at TEXT NOT NULL,
+                    UNIQUE(worker_id, generation, sequence),
+                    FOREIGN KEY(worker_id, owner_id)
+                        REFERENCES agent_workers(id, owner_id) ON DELETE CASCADE
+                );
+                CREATE INDEX idx_agent_worker_heartbeats_owner_worker
+                    ON agent_worker_heartbeat_events(owner_id, worker_id, received_at, id);
+                CREATE TRIGGER validate_agent_worker_heartbeat_event_insert
+                BEFORE INSERT ON agent_worker_heartbeat_events
+                WHEN NOT EXISTS (
+                    SELECT 1 FROM agent_workers w JOIN users u ON u.id=w.owner_id
+                    WHERE w.id=NEW.worker_id AND w.owner_id=NEW.owner_id
+                      AND w.registration_generation=NEW.generation
+                      AND w.last_heartbeat_sequence=NEW.sequence
+                      AND w.revoked_at IS NULL
+                      AND w.state NOT IN ('stopped','lost')
+                      AND u.deleted_at IS NULL
+                )
+                BEGIN SELECT RAISE(ABORT, 'worker heartbeat audit binding mismatch'); END;
+                CREATE TRIGGER prevent_agent_worker_heartbeat_event_update
+                BEFORE UPDATE ON agent_worker_heartbeat_events
+                BEGIN SELECT RAISE(ABORT, 'worker heartbeat events are immutable'); END;
+                CREATE TRIGGER prevent_agent_worker_heartbeat_event_delete
+                BEFORE DELETE ON agent_worker_heartbeat_events
+                WHEN EXISTS (SELECT 1 FROM users u
+                    WHERE u.id=OLD.owner_id AND u.deleted_at IS NULL)
+                BEGIN SELECT RAISE(ABORT, 'worker heartbeat events may only be erased with the account'); END;
+                """
+            ),
         )
 
         with self._lock:
