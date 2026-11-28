@@ -102,6 +102,20 @@ async def get_worker(
         _owner_error(exc)
 
 
+@router.get("/{worker_id}/events")
+async def list_worker_events(
+    worker_id: str,
+    limit: int = Query(default=100, ge=1, le=100),
+    user: dict = Depends(get_current_user),
+) -> list[dict]:
+    try:
+        return get_app_state().agent_workers.list_events(
+            user["id"], worker_id, limit=limit,
+        )
+    except LookupError as exc:
+        _owner_error(exc)
+
+
 @router.post("/{worker_id}/credential", status_code=200)
 async def rotate_worker_credential(
     worker_id: str,
