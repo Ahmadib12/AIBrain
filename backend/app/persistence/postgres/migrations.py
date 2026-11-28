@@ -3330,7 +3330,7 @@ MIGRATIONS: tuple[PostgresMigration, ...] = (
         name="worker_registry_database_invariants",
         sql="""
         CREATE FUNCTION aibrain_validate_worker_insert()
-        RETURNS trigger LANGUAGE plpgsql AS $
+        RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN
             IF NOT EXISTS (SELECT 1 FROM users
                            WHERE id=NEW.owner_id AND deleted_at IS NULL) THEN
@@ -3339,12 +3339,12 @@ MIGRATIONS: tuple[PostgresMigration, ...] = (
             END IF;
             RETURN NEW;
         END;
-        $;
+        $$;
         CREATE TRIGGER validate_agent_worker_insert
             BEFORE INSERT ON agent_workers
             FOR EACH ROW EXECUTE FUNCTION aibrain_validate_worker_insert();
         CREATE FUNCTION aibrain_validate_worker_credential_insert()
-        RETURNS trigger LANGUAGE plpgsql AS $
+        RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN
             IF NOT EXISTS (
                 SELECT 1 FROM agent_workers w JOIN users u ON u.id=w.owner_id
@@ -3357,12 +3357,12 @@ MIGRATIONS: tuple[PostgresMigration, ...] = (
             END IF;
             RETURN NEW;
         END;
-        $;
+        $$;
         CREATE TRIGGER validate_agent_worker_credential_insert
             BEFORE INSERT ON agent_worker_credentials
             FOR EACH ROW EXECUTE FUNCTION aibrain_validate_worker_credential_insert();
         CREATE FUNCTION aibrain_reject_worker_credential_identity_update()
-        RETURNS trigger LANGUAGE plpgsql AS $
+        RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN
             IF NEW.id IS DISTINCT FROM OLD.id
                OR NEW.owner_id IS DISTINCT FROM OLD.owner_id
@@ -3377,12 +3377,12 @@ MIGRATIONS: tuple[PostgresMigration, ...] = (
             END IF;
             RETURN NEW;
         END;
-        $;
+        $$;
         CREATE TRIGGER prevent_agent_worker_credential_identity_update
             BEFORE UPDATE ON agent_worker_credentials
             FOR EACH ROW EXECUTE FUNCTION aibrain_reject_worker_credential_identity_update();
         CREATE FUNCTION aibrain_validate_worker_state_transition()
-        RETURNS trigger LANGUAGE plpgsql AS $
+        RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN
             IF NEW.state IS DISTINCT FROM OLD.state AND NOT (
                 (OLD.state='starting' AND NEW.state IN
@@ -3398,12 +3398,12 @@ MIGRATIONS: tuple[PostgresMigration, ...] = (
             END IF;
             RETURN NEW;
         END;
-        $;
+        $$;
         CREATE TRIGGER validate_agent_worker_state_transition
             BEFORE UPDATE OF state ON agent_workers
             FOR EACH ROW EXECUTE FUNCTION aibrain_validate_worker_state_transition();
         CREATE FUNCTION aibrain_validate_worker_heartbeat_sequence()
-        RETURNS trigger LANGUAGE plpgsql AS $
+        RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN
             IF NEW.last_heartbeat_sequence < OLD.last_heartbeat_sequence
                OR (NEW.last_heartbeat_at IS DISTINCT FROM OLD.last_heartbeat_at
@@ -3413,7 +3413,7 @@ MIGRATIONS: tuple[PostgresMigration, ...] = (
             END IF;
             RETURN NEW;
         END;
-        $;
+        $$;
         CREATE TRIGGER validate_agent_worker_heartbeat_sequence
             BEFORE UPDATE ON agent_workers
             FOR EACH ROW EXECUTE FUNCTION aibrain_validate_worker_heartbeat_sequence();
