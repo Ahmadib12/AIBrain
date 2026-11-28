@@ -413,7 +413,19 @@ class IdentityRepository:
                 (user_id,),
             )
             connection.execute(
+                "DELETE FROM agent_worker_reconciliation_events WHERE owner_id = ?",
+                (user_id,),
+            )
+            connection.execute(
                 "DELETE FROM agent_workers WHERE owner_id = ?",
+                (user_id,),
+            )
+            connection.execute(
+                "DELETE FROM agent_supervisor_lease_events WHERE owner_id = ?",
+                (user_id,),
+            )
+            connection.execute(
+                "DELETE FROM agent_supervisor_leases WHERE owner_id = ?",
                 (user_id,),
             )
             connection.execute(

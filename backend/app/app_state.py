@@ -16,6 +16,7 @@ from backend.app.persistence.agents import AgentRepository
 from backend.app.persistence.agent_control import AgentControlRepository
 from backend.app.persistence.agent_execution import AgentExecutionRepository
 from backend.app.persistence.agent_workers import WorkerRegistryRepository
+from backend.app.persistence.agent_supervisor import SupervisorLeaseRepository
 from backend.app.persistence.identity import IdentityRepository
 from backend.app.persistence.integration_connections import IntegrationConnectionRepository
 from backend.app.persistence.learning import BehavioralLearningRepository
@@ -78,6 +79,7 @@ class AppState:
         self.agent_control = AgentControlRepository(self.database)
         self.agent_execution = AgentExecutionRepository(self.database)
         self.agent_workers = WorkerRegistryRepository(self.database)
+        self.agent_supervisors = SupervisorLeaseRepository(self.database)
         self.integration_connections = IntegrationConnectionRepository(self.database)
         vault_key = (
             settings.integration_vault_key_b64.get_secret_value()

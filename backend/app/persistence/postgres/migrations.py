@@ -3524,6 +3524,115 @@ MIGRATIONS: tuple[PostgresMigration, ...] = (
             );
         """,
     ),
+    PostgresMigration(
+        version=46,
+        name="durable_supervisor_lease_and_fencing",
+        sql="""
+        CREATE TABLE agent_supervisor_leases (
+            owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            deployment_id TEXT NOT NULL CHECK (length(deployment_id) BETWEEN 1 AND 128),
+            supervisor_id TEXT NOT NULL CHECK (length(supervisor_id) BETWEEN 1 AND 128),
+            generation INTEGER NOT NULL DEFAULT 1 CHECK (generation >= 1),
+            fencing_token TEXT NOT NULL UNIQUE CHECK (length(fencing_token) >= 32),
+            expires_at TEXT NOT NULL,
+            acquired_at TEXT NOT NULL,
+            renewed_at TEXT NOT NULL,
+            released_at TEXT,
+            PRIMARY KEY(owner_id, deployment_id)
+        );
+        CREATE INDEX idx_agent_supervisor_leases_expiry
+            ON agent_supervisor_leases(owner_id, deployment_id, expires_at);
+        CREATE TABLE agent_supervisor_lease_events (
+            id TEXT PRIMARY KEY,
+            owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            deployment_id TEXT NOT NULL,
+            supervisor_id TEXT NOT NULL,
+            generation INTEGER NOT NULL CHECK (generation >= 1),
+            fencing_token TEXT NOT NULL,
+            event_type TEXT NOT NULL CHECK (event_type IN
+                ('acquired','renewed','taken_over','released','rejected')),
+            details_json TEXT NOT NULL CHECK (details_json::jsonb IS NOT NULL),
+            created_at TEXT NOT NULL,
+            FOREIGN KEY(owner_id, deployment_id)
+                REFERENCES agent_supervisor_leases(owner_id, deployment_id)
+                ON DELETE CASCADE
+        );
+        CREATE INDEX idx_agent_supervisor_lease_events_owner_scope
+            ON agent_supervisor_lease_events(owner_id, deployment_id, created_at, id);
+        CREATE FUNCTION aibrain_reject_supervisor_lease_identity_update()
+        RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            IF NEW.owner_id IS DISTINCT FROM OLD.owner_id
+               OR NEW.deployment_id IS DISTINCT FROM OLD.deployment_id THEN
+                RAISE EXCEPTION 'supervisor lease scope is immutable'
+                    USING ERRCODE='23514';
+            END IF;
+            RETURN NEW;
+        END;
+        $$;
+        CREATE TRIGGER prevent_agent_supervisor_lease_identity_update
+            BEFORE UPDATE ON agent_supervisor_leases
+            FOR EACH ROW EXECUTE FUNCTION aibrain_reject_supervisor_lease_identity_update();
+        CREATE FUNCTION aibrain_reject_supervisor_lease_event_mutation()
+        RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            IF EXISTS (SELECT 1 FROM users u
+                       WHERE u.id=OLD.owner_id AND u.deleted_at IS NULL) THEN
+                RAISE EXCEPTION 'supervisor lease events are immutable'
+                    USING ERRCODE='23514';
+            END IF;
+            RETURN OLD;
+        END;
+        $$;
+        CREATE TRIGGER prevent_agent_supervisor_lease_event_update
+            BEFORE UPDATE ON agent_supervisor_lease_events
+            FOR EACH ROW EXECUTE FUNCTION aibrain_reject_supervisor_lease_event_mutation();
+        CREATE TRIGGER prevent_agent_supervisor_lease_event_delete
+            BEFORE DELETE ON agent_supervisor_lease_events
+            FOR EACH ROW EXECUTE FUNCTION aibrain_reject_supervisor_lease_event_mutation();
+        """,
+    ),
+    PostgresMigration(
+        version=47,
+        name="safe_worker_reconciliation_evidence",
+        sql="""
+        CREATE TABLE agent_worker_reconciliation_events (
+            id TEXT PRIMARY KEY,
+            owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            worker_id TEXT NOT NULL,
+            deployment_id TEXT NOT NULL,
+            supervisor_generation INTEGER NOT NULL CHECK (supervisor_generation >= 1),
+            supervisor_fencing_token TEXT NOT NULL,
+            task_id TEXT,
+            run_id TEXT,
+            outcome TEXT NOT NULL CHECK (outcome IN
+                ('requeued','outcome_unknown','already_reconciled','no_action')),
+            details_json TEXT NOT NULL CHECK (details_json::jsonb IS NOT NULL),
+            created_at TEXT NOT NULL,
+            FOREIGN KEY(owner_id, worker_id)
+                REFERENCES agent_workers(owner_id, id) ON DELETE CASCADE
+        );
+        CREATE INDEX idx_agent_worker_reconciliation_owner_worker
+            ON agent_worker_reconciliation_events(owner_id, worker_id, created_at, id);
+        CREATE FUNCTION aibrain_reject_worker_reconciliation_mutation()
+        RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            IF EXISTS (SELECT 1 FROM users u
+                       WHERE u.id=OLD.owner_id AND u.deleted_at IS NULL) THEN
+                RAISE EXCEPTION 'worker reconciliation events are immutable'
+                    USING ERRCODE='23514';
+            END IF;
+            RETURN OLD;
+        END;
+        $$;
+        CREATE TRIGGER prevent_agent_worker_reconciliation_update
+            BEFORE UPDATE ON agent_worker_reconciliation_events
+            FOR EACH ROW EXECUTE FUNCTION aibrain_reject_worker_reconciliation_mutation();
+        CREATE TRIGGER prevent_agent_worker_reconciliation_delete
+            BEFORE DELETE ON agent_worker_reconciliation_events
+            FOR EACH ROW EXECUTE FUNCTION aibrain_reject_worker_reconciliation_mutation();
+        """,
+    ),
 
 )
 

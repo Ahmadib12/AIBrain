@@ -146,6 +146,12 @@ def test_postgres_migration_stream_starts_with_identity_schema():
     assert MIGRATIONS[44].version == 45
     assert "worker_liveness_configuration" in MIGRATIONS[44].name
     assert "heartbeat_interval_seconds" in MIGRATIONS[44].sql
+    assert MIGRATIONS[45].version == 46
+    assert "durable_supervisor_lease_and_fencing" in MIGRATIONS[45].name
+    assert "agent_supervisor_leases" in MIGRATIONS[45].sql
+    assert MIGRATIONS[46].version == 47
+    assert "safe_worker_reconciliation_evidence" in MIGRATIONS[46].name
+    assert "agent_worker_reconciliation_events" in MIGRATIONS[46].sql
     assert "redrive_count" in MIGRATIONS[35].sql
     assert "claim_token" in MIGRATIONS[35].sql
     assert "security_notification_operator_events" in MIGRATIONS[35].sql

@@ -154,3 +154,21 @@ through the registry.
 The implementation does not yet provide a continuously deployed supervisor
 process, durable supervisor lease, task/run reconciliation, or automatic
 recovery. Preserve all current task/run lease and execution-fencing fields.
+
+## Implementation status — M17.3
+
+M17.3 adds an owner/deployment-scoped database supervisor lease. A lease carries
+a monotonic generation and opaque fencing token, and database time determines
+expiry. Acquisition, renewal, takeover, release, stale-fence rejection and
+lease audit events are implemented for SQLite and PostgreSQL. PostgreSQL uses
+row locks and conditional updates; SQLite uses immediate write transactions.
+
+M17.3 does not run a continuously deployed supervisor process.
+
+## Implementation status — M17.4
+
+M17.4 adds safe reconciliation entry points gated by a current supervisor lease.
+Recovery only requeues task claims that are expired and have no in-flight or
+dispatch evidence. Dispatch-started and outcome-unknown evidence remains
+unknown and is never retried automatically. Existing task/run fencing tokens
+and generations remain authoritative.
