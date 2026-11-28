@@ -199,7 +199,7 @@ class WorkerRegistryRepository:
         if isinstance(offset, bool) or not 0 <= offset <= 1000000:
             raise ValueError("Worker list offset must be between 0 and 1000000")
         sql = """
-            SELECT id, owner_id, deployment_id, display_name, worker_kind,
+            SELECT id, owner_id, deployment_id, instance_key, display_name, worker_kind,
                    labels_json, state, registration_generation, created_at,
                    updated_at, last_heartbeat_at, revoked_at
             FROM agent_workers WHERE owner_id = ?
