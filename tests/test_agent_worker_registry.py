@@ -1,0 +1,177 @@
+import pytest
+from fastapi.testclient import TestClient
+
+from backend.app.app_state import get_app_state
+from backend.app.main import app
+
+
+@pytest.fixture
+def client():
+    with TestClient(app) as test_client:
+        yield test_client
+
+
+def owner_token(client: TestClient, email: str) -> str:
+    registered = client.post(
+        "/api/v1/auth/register",
+        json={"email": email, "password": "safe-password-123",
+              "display_name": "Worker Registry Owner"},
+    )
+    assert registered.status_code == 200
+    login = client.post(
+        "/api/v1/auth/login",
+        json={"email": email, "password": "safe-password-123"},
+    )
+    assert login.status_code == 200
+    return login.json()["access_token"]
+
+
+def owner_id_for(client: TestClient, token: str) -> str:
+    response = client.post(
+        "/api/v1/agents",
+        headers={"Authorization": f"Bearer {token}"},
+        json={"name": "Worker registry test agent"},
+    )
+    assert response.status_code == 201
+    return response.json()["user_id"]
+
+
+def register_worker(repository, owner_id: str, **kwargs):
+    return repository.register(
+        owner_id,
+        deployment_id="codespace-dev",
+        display_name="Test worker",
+        **kwargs,
+    )
+
+
+def test_worker_registration_returns_secret_once_and_is_owner_scoped(client):
+    token = owner_token(client, "worker-registry-owner@example.com")
+    owner_id = owner_id_for(client, token)
+    other_token = owner_token(client, "worker-registry-other@example.com")
+    other_owner_id = owner_id_for(client, other_token)
+    repository = get_app_state().agent_workers
+
+    registered = register_worker(repository, owner_id, labels=["linux", "cpu"])
+    secret = registered["credential"]
+    worker_id = registered["id"]
+
+    assert registered["registration_generation"] == 1
+    assert registered["state"] == "starting"
+    assert registered["labels"] == ["linux", "cpu"]
+    assert "token_hash" not in registered
+    assert "credential" not in repository.get(owner_id, worker_id)
+    assert repository.list(owner_id)[0]["id"] == worker_id
+    assert repository.list(other_owner_id) == []
+    with pytest.raises(LookupError):
+        repository.get(other_owner_id, worker_id)
+
+    assert secret
+    assert repository.list_events(owner_id, worker_id)[0]["event_type"] == "registered"
+
+
+def test_worker_heartbeat_requires_secret_generation_and_increasing_sequence(client):
+    token = owner_token(client, "worker-heartbeat-owner@example.com")
+    owner_id = owner_id_for(client, token)
+    repository = get_app_state().agent_workers
+    worker = register_worker(repository, owner_id)
+    secret = worker["credential"]
+
+    heartbeat = repository.heartbeat(
+        worker["id"], credential=secret, generation=1, sequence=1,
+    )
+    assert heartbeat["last_heartbeat_at"] is not None
+
+    with pytest.raises(PermissionError, match="invalid"):
+        repository.heartbeat(
+            worker["id"], credential="incorrect-secret", generation=1, sequence=2,
+        )
+    with pytest.raises(PermissionError, match="Replayed"):
+        repository.heartbeat(
+            worker["id"], credential=secret, generation=1, sequence=1,
+        )
+    with pytest.raises(ValueError, match="positive integer"):
+        repository.heartbeat(
+            worker["id"], credential=secret, generation=1, sequence=0,
+        )
+    with pytest.raises(PermissionError, match="Stale"):
+        repository.heartbeat(
+            worker["id"], credential=secret, generation=2, sequence=2,
+        )
+
+
+def test_worker_credential_rotation_fences_old_generation(client):
+    token = owner_token(client, "worker-rotation-owner@example.com")
+    owner_id = owner_id_for(client, token)
+    repository = get_app_state().agent_workers
+    first = register_worker(repository, owner_id)
+
+    rotated = repository.rotate_credential(owner_id, first["id"])
+    assert rotated["registration_generation"] == 2
+    assert rotated["credential"] != first["credential"]
+
+    with pytest.raises(PermissionError, match="Stale"):
+        repository.heartbeat(
+            first["id"], credential=first["credential"], generation=1, sequence=1,
+        )
+    accepted = repository.heartbeat(
+        first["id"], credential=rotated["credential"], generation=2, sequence=1,
+    )
+    assert accepted["registration_generation"] == 2
+    assert [event["event_type"] for event in repository.list_events(owner_id, first["id"])] == [
+        "registered", "credential_rotated",
+    ]
+
+
+def test_worker_revocation_and_terminal_states_reject_heartbeat(client):
+    token = owner_token(client, "worker-revoke-owner@example.com")
+    owner_id = owner_id_for(client, token)
+    repository = get_app_state().agent_workers
+    worker = register_worker(repository, owner_id)
+
+    healthy = repository.transition(owner_id, worker["id"], target_state="healthy")
+    assert healthy["state"] == "healthy"
+    degraded = repository.transition(owner_id, worker["id"], target_state="degraded")
+    assert degraded["state"] == "degraded"
+
+    revoked = repository.revoke(owner_id, worker["id"], reason="Owner revoked")
+    assert revoked["state"] == "stopped"
+    assert revoked["revoked_at"] is not None
+    with pytest.raises(PermissionError, match="revoked or stopped"):
+        repository.heartbeat(
+            worker["id"], credential=worker["credential"], generation=1, sequence=1,
+        )
+    with pytest.raises(ValueError, match="already revoked"):
+        repository.revoke(owner_id, worker["id"])
+
+
+def test_worker_labels_and_pagination_are_bounded(client):
+    token = owner_token(client, "worker-validation-owner@example.com")
+    owner_id = owner_id_for(client, token)
+    repository = get_app_state().agent_workers
+
+    with pytest.raises(ValueError, match="unique"):
+        register_worker(repository, owner_id, labels=["duplicate", "duplicate"])
+    with pytest.raises(ValueError, match="TTL"):
+        register_worker(repository, owner_id, credential_ttl_seconds=1)
+    worker = register_worker(repository, owner_id)
+    with pytest.raises(ValueError, match="limit"):
+        repository.list(owner_id, limit=101)
+    assert repository.list(owner_id, limit=1)[0]["id"] == worker["id"]
+
+
+def test_account_deletion_erases_worker_identity_and_credentials(client):
+    token = owner_token(client, "worker-delete-owner@example.com")
+    owner_id = owner_id_for(client, token)
+    repository = get_app_state().agent_workers
+    worker = register_worker(repository, owner_id)
+
+    get_app_state().identity.delete_user(owner_id)
+
+    assert repository.list(owner_id) == []
+    with pytest.raises(LookupError):
+        repository.get(owner_id, worker["id"])
+    with pytest.raises(LookupError):
+        repository.heartbeat(
+            worker["id"], credential=worker["credential"], generation=1, sequence=1,
+        )
