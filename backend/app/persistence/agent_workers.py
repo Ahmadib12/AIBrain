@@ -94,6 +94,7 @@ class WorkerRegistryRepository:
         owner_id: str,
         *,
         deployment_id: str,
+        instance_key: str,
         display_name: str,
         worker_kind: str = "general",
         labels: list[str] | None = None,
@@ -101,6 +102,8 @@ class WorkerRegistryRepository:
     ) -> dict[str, Any]:
         if not isinstance(deployment_id, str) or not 1 <= len(deployment_id.strip()) <= 128:
             raise ValueError("Deployment ID must contain 1 to 128 characters")
+        if not isinstance(instance_key, str) or not 1 <= len(instance_key.strip()) <= 128:
+            raise ValueError("Worker instance key must contain 1 to 128 characters")
         if not isinstance(display_name, str) or not 1 <= len(display_name.strip()) <= 100:
             raise ValueError("Worker display name must contain 1 to 100 characters")
         if not isinstance(worker_kind, str) or not 1 <= len(worker_kind.strip()) <= 64:
@@ -123,6 +126,17 @@ class WorkerRegistryRepository:
             ).fetchone()
             if owner is None:
                 raise LookupError("Owner account not found")
+            existing = connection.execute(
+                """
+                SELECT id FROM agent_workers
+                WHERE deployment_id = ? AND instance_key = ?
+                  AND revoked_at IS NULL AND state NOT IN ('stopped','lost')
+                LIMIT 1
+                """,
+                (deployment_id.strip(), instance_key.strip()),
+            ).fetchone()
+            if existing is not None:
+                raise ValueError("An active worker registration already uses this instance key")
             now = self._database_now(connection, dialect)
             expires_at = (
                 datetime.fromisoformat(now.replace("Z", "+00:00"))
@@ -131,14 +145,14 @@ class WorkerRegistryRepository:
             connection.execute(
                 """
                 INSERT INTO agent_workers (
-                    id, owner_id, deployment_id, display_name, worker_kind,
+                    id, owner_id, deployment_id, instance_key, display_name, worker_kind,
                     labels_json, state, registration_generation, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, 'starting', 1, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'starting', 1, ?, ?)
                 """,
                 (
-                    worker_id, owner_id, deployment_id.strip(), display_name.strip(),
-                    worker_kind.strip(), json.dumps(clean_labels, separators=(",", ":")),
-                    now, now,
+                    worker_id, owner_id, deployment_id.strip(), instance_key.strip(),
+                    display_name.strip(), worker_kind.strip(),
+                    json.dumps(clean_labels, separators=(",", ":")), now, now,
                 ),
             )
             connection.execute(
@@ -165,7 +179,7 @@ class WorkerRegistryRepository:
     def get(self, owner_id: str, worker_id: str) -> dict[str, Any]:
         row = self.database.connect().execute(
             """
-            SELECT id, owner_id, deployment_id, display_name, worker_kind,
+            SELECT id, owner_id, deployment_id, instance_key, display_name, worker_kind,
                    labels_json, state, registration_generation, created_at,
                    updated_at, last_heartbeat_at, revoked_at
             FROM agent_workers WHERE owner_id = ? AND id = ?
