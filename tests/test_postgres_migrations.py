@@ -127,6 +127,9 @@ def test_postgres_migration_stream_starts_with_identity_schema():
     assert MIGRATIONS[41].version == 42
     assert "validate_agent_worker_credential_insert" in MIGRATIONS[41].sql
     assert "invalid worker lifecycle transition" in MIGRATIONS[41].sql
+    worker_invariant_sql = MIGRATIONS[41].sql
+    assert worker_invariant_sql.count("LANGUAGE plpgsql AS $") == 5
+    assert worker_invariant_sql.count("$;") == 5
     worker_registry_sql = MIGRATIONS[39].sql
     assert worker_registry_sql.count("LANGUAGE plpgsql AS $") == 3
     assert worker_registry_sql.count("$;") == 3
