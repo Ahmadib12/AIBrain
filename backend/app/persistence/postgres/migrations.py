@@ -3317,6 +3317,14 @@ MIGRATIONS: tuple[PostgresMigration, ...] = (
             FOR EACH ROW EXECUTE FUNCTION aibrain_reject_worker_event_mutation();
         """,
     ),
+    PostgresMigration(
+        version=41,
+        name="worker_heartbeat_sequence_fencing",
+        sql="""
+        ALTER TABLE agent_workers ADD COLUMN last_heartbeat_sequence
+            BIGINT NOT NULL DEFAULT 0 CHECK (last_heartbeat_sequence >= 0);
+        """,
+    ),
 
 )
 
