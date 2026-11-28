@@ -186,7 +186,7 @@ def test_sqlite_worker_registry_migrations_are_applied_atomically():
         latest = connection.execute(
             "SELECT MAX(version) AS version FROM schema_migrations"
         ).fetchone()["version"]
-        assert latest == 50
+        assert latest == 51
         tables = {
             row["name"] for row in connection.execute(
                 "SELECT name FROM sqlite_master WHERE type='table'"
