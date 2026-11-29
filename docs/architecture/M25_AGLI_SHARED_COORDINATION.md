@@ -80,6 +80,12 @@ This is deliberately not yet a `LiveTranslationTransportCoordinator` implementat
 
 The transport delivery requirement must also respect the no-media-persistence invariant: Redis Streams must not contain raw audio, transcripts, or synthesized audio. A future implementation must use Redis only for bounded control metadata/wake-up and lease coordination, with an explicitly ephemeral media relay or equivalent that does not persist conversation content. The current architecture must not claim cross-worker delivery until that design is implemented.
 
+## 6.2 Atomic lifecycle primitives
+
+The Redis module now also contains atomic session provisioning, participant-scoped lifecycle reads, single-use invitation redemption, and owner-close/participant-leave/owner-revoke transitions. Session creation writes immutable engine/language/processing metadata, owner identity pseudonym, explicit consent records, invitation digest, and absolute expiry in one Lua operation. Invitation redemption checks expiry, participant uniqueness/capacity, one-time digest, and separate cloud consent in one Lua operation. Lifecycle reads require participant membership and omit the invitation digest and owner pseudonym from returned state. Session keys expire after the session deadline plus a bounded one-day cleanup grace period.
+
+These operations remain low-level primitives: they are not yet implementing `LiveTranslationLifecycleStore`, are not composed into `AppState`, and do not replace the in-memory manager. Per-owner global capacity and owner-wide session enumeration/revocation are not yet shared across Redis workers. No multi-worker support is enabled.
+
 ## 7. Remaining application integration requirements
 - Keep the existing process-local manager for development and explicitly single-worker deployments.
 - Complete dependency injection so the WebSocket route depends on the transport protocol independently of the lifecycle store; then implement the shared Redis coordinator and cross-worker event delivery.
