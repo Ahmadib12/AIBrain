@@ -342,10 +342,16 @@ class AIBrainRepository(
 
     suspend fun revokePasskey(
         credentialRecordId: String,
+        password: String,
     ): Map<String, kotlinx.serialization.json.JsonElement> {
         require(credentialRecordId.isNotBlank()) { "Passkey reference is required" }
+        require(password.isNotBlank()) { "Password confirmation is required" }
         return authenticated { token ->
-            api.revokePasskey(authorization(token), credentialRecordId)
+            api.revokePasskey(
+                authorization(token),
+                credentialRecordId,
+                PasskeyRevokeRequest(password),
+            )
         }
     }
 
