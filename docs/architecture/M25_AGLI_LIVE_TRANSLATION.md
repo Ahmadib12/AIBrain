@@ -64,6 +64,7 @@ The current AGLI `LIVE_TRANSLATION` capability is metadata only: the engine regi
 - Never claim SIM-call translation is supported merely because the AGLI engine or microphone is available.
 - Preserve original call audio, mute/return audio routing, echo handling, and participant consent as separately governed platform responsibilities.
 
+## 4. Security, privacy, and architecture invariants
 ## 4.1 WebSocket protocol v1 sequencing
 
 - The client opens with the exact JSON control object `{type: start, audio_format: pcm_s16le_16000_mono, protocol_version: 1}`.
@@ -73,7 +74,6 @@ The current AGLI `LIVE_TRANSLATION` capability is metadata only: the engine regi
 - The sequence cursor is retained in the live participant session across WebSocket reconnects, so reconnecting does not reset replay protection.
 - The current sequence guarantee is client-to-server only. Server-to-client JSON/audio event sequencing and cross-worker durable ordering remain open work.
 
-## 5. Security, privacy, and architecture invariants
 
 1. Existing authentication, session ownership, and account-revocation semantics remain authoritative.
 2. Each participant must explicitly consent to audio capture/processing; one participant's consent does not imply the other's.
@@ -88,7 +88,7 @@ The current AGLI `LIVE_TRANSLATION` capability is metadata only: the engine regi
 11. Use a modular monolith and narrow replaceable interfaces; do not introduce microservices without demonstrated need.
 12. Keep M23 and M24 pull requests open, draft, and unmerged. M25 is based on the M24 branch and does not merge prior milestones.
 
-## 6. Explicit non-goals and release limitations
+## 5. Explicit non-goals and release limitations
 
 - No covert call recording, call interception, or bypass of Android/OS/carrier restrictions.
 - No promise of universal carrier/SIM-call audio access.
@@ -98,7 +98,7 @@ The current AGLI `LIVE_TRANSLATION` capability is metadata only: the engine regi
 - No production claim of real-time latency, language quality, availability, or call compatibility without measured evidence.
 - Multi-worker live-session operation remains blocked until shared session/cancellation coordination or supported sticky routing is implemented.
 
-## 7. Implementation snapshot
+## 6. Implementation snapshot
 
 The current M25 branch now contains the first end-to-end implementation slice:
 
@@ -121,7 +121,7 @@ The current M25 branch now contains the first end-to-end implementation slice:
 - Real-time latency, echo cancellation, acoustic feedback, headset/speaker switching, and physical-device behavior have not been measured or accepted.
 - Tests have been authored for session, consent, ownership, API, and pipeline boundaries, but have **not been run**. All CI, emulator, physical-device, and deployment acceptance remains deferred.
 
-## 8. Acceptance gates
+## 7. Acceptance gates
 
 - Contracts and lifecycle are bounded, immutable where appropriate, and owner/participant scoped.
 - The translation coordinator uses existing provider-neutral STT/TTS and AGLI engine contracts without duplicating them.
@@ -132,11 +132,11 @@ The current M25 branch now contains the first end-to-end implementation slice:
 - Supported VoIP/network call bridge behavior is documented and platform-specific SIM limitations are explicit.
 - Automated, emulator, physical-device, network-interruption, and deployment-topology verification are recorded separately during the deferred test phase.
 
-## 9. Verification policy
+## 8. Verification policy
 
 No M25 tests are claimed passed in this implementation phase. Test execution and CI diagnosis are deferred as requested. Tests and acceptance cases may be authored alongside implementation, but they must not be described as passing until run against the exact final commit SHA. Manual microphone/speaker, VoIP routing, cellular/SIM integration, and multi-worker deployment checks require separate evidence.
 
-## 10. Branch and PR discipline
+## 9. Branch and PR discipline
 
 - Branch: `feat/m25-agli-live-translation`
 - Base: `feat/m24-test-verification`
