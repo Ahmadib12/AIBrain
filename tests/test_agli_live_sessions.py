@@ -459,3 +459,57 @@ def test_peer_publish_fails_closed_when_bounded_queue_is_full():
             )
         )
     assert guest.outbound.qsize() == 16
+
+
+def test_transport_attachment_is_queue_free_and_exposes_resume_cursors():
+    manager = LiveTranslationSessionManager()
+    snapshot, invitation = manager.create("owner", create_request())
+    manager.join(
+        "guest",
+        snapshot.session_id,
+        LiveTranslationJoin(invitation_token=invitation, explicit_audio_consent=True),
+    )
+
+    owner = manager.attach_transport("owner", snapshot.session_id)
+    guest = manager.attach_transport("guest", snapshot.session_id)
+
+    assert owner.peer_connected is False
+    assert guest.peer_connected is True
+    assert owner.next_client_sequence == 1
+    assert owner.next_server_event_sequence == 1
+    assert not hasattr(owner, "outbound")
+    event = asyncio.run(
+        manager.receive_event("owner", snapshot.session_id, owner.connection_token, timeout=1)
+    )
+    assert event["type"] == "participant.connected"
+
+
+def test_stale_transport_token_cannot_detach_or_sequence_replacement_connection():
+    manager = LiveTranslationSessionManager()
+    snapshot, invitation = manager.create("owner", create_request())
+    manager.join(
+        "guest",
+        snapshot.session_id,
+        LiveTranslationJoin(invitation_token=invitation, explicit_audio_consent=True),
+    )
+
+    old = manager.attach_transport("owner", snapshot.session_id)
+    manager.detach_transport("owner", snapshot.session_id, old.connection_token)
+    current = manager.attach_transport("owner", snapshot.session_id)
+
+    manager.detach_transport("owner", snapshot.session_id, old.connection_token)
+    with pytest.raises(LiveTranslationError, match="stale"):
+        manager.accept_client_sequence(
+            "owner", snapshot.session_id, 1, old.connection_token
+        )
+    with pytest.raises(LiveTranslationError, match="stale"):
+        manager.next_server_sequence(
+            "owner", snapshot.session_id, old.connection_token
+        )
+
+    assert manager.accept_client_sequence(
+        "owner", snapshot.session_id, 1, current.connection_token
+    ) == 2
+    assert manager.next_server_sequence(
+        "owner", snapshot.session_id, current.connection_token
+    ) == 1
