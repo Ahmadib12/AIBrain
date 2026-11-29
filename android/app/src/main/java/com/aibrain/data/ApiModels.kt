@@ -81,3 +81,6 @@ data class MemoryCandidate(
     val importance: Double,
     val status: String,
 )
+
+@Serializable
+data class StreamChunkApi(val content: String = "", val done: Boolean = false)

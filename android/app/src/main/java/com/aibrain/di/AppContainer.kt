@@ -39,5 +39,10 @@ class AppContainer(context: Context) {
 
     val sessionStore = SessionStore(context)
     val api: AIBrainApi = retrofit.create(AIBrainApi::class.java)
-    val repository = AIBrainRepository(api, sessionStore)
+    val repository = AIBrainRepository(
+        api,
+        sessionStore,
+        httpClient,
+        BuildConfig.API_BASE_URL,
+    )
 }

@@ -23,7 +23,7 @@ interface AIBrainApi {
     ): ChatResponse
 
     @GET("/api/v1/multi-agent/roles")
-    suspend fun roles(@Header("Authorization") authorization: String): List<Map<String, Any>>
+    suspend fun roles(@Header("Authorization") authorization: String): List<Map<String, kotlinx.serialization.json.JsonElement>>
 
     @GET("/api/v1/multi-agent/plans")
     suspend fun plans(
