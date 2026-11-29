@@ -257,3 +257,20 @@ erasure review, and dedicated acceptance verification remain open.
   and decryption, collection data-key rotation, backup/recovery, and conflict
   resolution UI remain to be implemented. A lost private key cannot be recovered
   by the server.
+
+
+### M26E — Android API integration
+
+- Android Retrofit contracts now expose device encryption-key registration, active
+  device public-key listing, encrypted key-envelope upload, and recipient envelope
+  retrieval with an epoch cursor.
+- The Android repository provides authenticated, input-bounded methods for those
+  endpoints and uses the same device-bound API session as encrypted-state sync.
+- This is transport/repository integration only. It deliberately does not generate
+  or persist cryptographic private keys, fabricate an Ed25519 attestation, or
+  claim Android Keystore/X25519 support. The existing enrolled-device signing-key
+  lifecycle must be connected to a platform-backed X25519 key provider before
+  provisioning can be enabled in the UI.
+- Desktop client integration remains outstanding; client-side encryption and
+  decryption, data-key rotation, backup/recovery, and conflict resolution remain
+  open M26E work.
