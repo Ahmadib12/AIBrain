@@ -1612,6 +1612,7 @@ private fun AutomationScreen(
     var runs by remember { mutableStateOf(emptyList<JsonObject>()) }
     var proposals by remember { mutableStateOf(emptyList<JsonObject>()) }
     var coordinatorPlanId by remember { mutableStateOf("") }
+    var coordinatorWorkflowName by remember { mutableStateOf("") }
     var runSteps by remember { mutableStateOf<Map<String, List<JsonObject>>>(emptyMap()) }
     var name by remember { mutableStateOf("") }
     var toolId by remember { mutableStateOf("") }
@@ -1754,12 +1755,18 @@ private fun AutomationScreen(
                         Text("Multi-agent plan review")
                         Text("Map an existing owner-owned coordinator plan to a typed tool graph. The plan text is not executed.")
                         OutlinedTextField(
+                            value = coordinatorWorkflowName,
+                            onValueChange = { coordinatorWorkflowName = it.take(120) },
+                            label = { Text("Workflow name for mapped plan") },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
                             value = coordinatorPlanId,
                             onValueChange = { coordinatorPlanId = it.take(128) },
                             label = { Text("Coordinator plan ID") },
                             modifier = Modifier.fillMaxWidth(),
                         )
-                        Button(enabled = !busy && coordinatorPlanId.isNotBlank() && name.isNotBlank() &&
+                        Button(enabled = !busy && coordinatorPlanId.isNotBlank() && coordinatorWorkflowName.isNotBlank() &&
                             toolId.matches(Regex("[a-z][a-z0-9_.:-]{1,95}")),
                             onClick = {
                                 perform {
@@ -1779,7 +1786,7 @@ private fun AutomationScreen(
                                     repository.createCoordinatorAutomationProposal(
                                         coordinatorPlanId.trim(),
                                         com.aibrain.data.AutomationCoordinatorProposalRequest(
-                                            name = name.trim(),
+                                            name = coordinatorWorkflowName.trim(),
                                             description = description,
                                             trigger_type = "interval",
                                             trigger = buildJsonObject {
@@ -1789,6 +1796,7 @@ private fun AutomationScreen(
                                         ),
                                     )
                                     coordinatorPlanId = ""
+                                    coordinatorWorkflowName = ""
                                     notice = "Coordinator proposal created for owner review. Approval creates a draft only."
                                 }
                             },
