@@ -22,6 +22,7 @@ class OpenAISpeechToTextProvider:
         base_url: str = "https://api.openai.com/v1",
         model: str = "gpt-4o-mini-transcribe",
         timeout_seconds: float = 30.0,
+        transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         if not api_key.strip():
             raise ValueError("OpenAI speech API key is required")
@@ -31,6 +32,7 @@ class OpenAISpeechToTextProvider:
         self._base_url = base_url.rstrip("/")
         self._model = model
         self._timeout_seconds = timeout_seconds
+        self._transport = transport
 
     async def transcribe(
         self,
@@ -59,6 +61,7 @@ class OpenAISpeechToTextProvider:
             async with httpx.AsyncClient(
                 timeout=timeout,
                 follow_redirects=False,
+                transport=self._transport,
             ) as client:
                 response = await client.post(
                     self._base_url + "/audio/transcriptions",
