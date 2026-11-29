@@ -23,6 +23,7 @@ from backend.app.agli.call_bridge import CallAudioBridgeRegistry
 from backend.app.auth.webauthn_service import WebAuthnService
 from backend.app.persistence.database import Database
 from backend.app.persistence.automation import AutomationRepository
+from backend.app.persistence.automation_advanced import AdvancedAutomationRepository
 from backend.app.persistence.devices import DeviceRepository
 from backend.app.persistence.device_security_events import DeviceSecurityEventRepository
 from backend.app.persistence.session_security_events import SessionSecurityEventRepository
@@ -173,6 +174,7 @@ class AppState:
         )
         self.memory = MemoryRepository(self.database)
         self.automations = AutomationRepository(self.database)
+        self.automation_advanced = AdvancedAutomationRepository(self.database, self.automations)
         self.learning = BehavioralLearningRepository(self.database)
         self.agents = AgentRepository(self.database)
         self.agent_control = AgentControlRepository(self.database)
