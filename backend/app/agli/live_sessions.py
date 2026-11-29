@@ -80,6 +80,7 @@ class LiveTranslationJoin(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     invitation_token: str = Field(min_length=32, max_length=128)
     explicit_audio_consent: bool
+    explicit_cloud_processing_consent: bool = False
 
 
 class LiveTranslationSnapshot(BaseModel):
@@ -132,6 +133,7 @@ class _LiveSession:
     target_synthesis_provider_id: str
     data_classification: DataClassification
     processing_preference: ProcessingPreference
+    requires_cloud_consent: bool
     invitation_digest: bytes
     created_at: datetime
     expires_at: datetime
@@ -192,6 +194,7 @@ class LiveTranslationSessionManager:
                 target_synthesis_provider_id=request.target_synthesis_provider_id,
                 data_classification=request.data_classification,
                 processing_preference=request.processing_preference,
+                requires_cloud_consent=request.explicit_cloud_processing_consent,
                 invitation_digest=hashlib.sha256(invitation.encode("utf-8")).digest(),
                 created_at=now,
                 expires_at=now + timedelta(seconds=request.max_duration_seconds),
@@ -221,6 +224,8 @@ class LiveTranslationSessionManager:
                 raise LiveTranslationError("Live translation session is full")
             if not hmac.compare_digest(digest, session.invitation_digest):
                 raise LiveTranslationError("Invitation is invalid")
+            if session.requires_cloud_consent and not request.explicit_cloud_processing_consent:
+                raise LiveTranslationError("Each participant must explicitly consent to cloud processing")
             session.invitation_digest = b""
             session.participants[user] = _Participant(user, LiveParticipantRole.TARGET, True)
             return self._snapshot(session)
