@@ -347,6 +347,7 @@ data class AutomationTriggerConsentRequest(
     val source_id: String,
     val scopes: List<String>,
     val consent_version: String,
+    val workflow_id: String? = null,
 )
 
 @Serializable
