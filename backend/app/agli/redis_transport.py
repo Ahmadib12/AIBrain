@@ -8,8 +8,10 @@ media delivery requires a separate ephemeral media relay.
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
+import json
 import re
 import asyncio
 from contextlib import suppress
@@ -163,6 +165,30 @@ redis.call('HSET', KEYS[1], prefix .. ':client_sequence', tostring(requested))
 return {'ok', tostring(requested + 1)}
 """
 
+
+_PUBLISH_PEER_EVENT = """
+local status = redis.call('HGET', KEYS[1], 'status')
+if status ~= 'active' then return {'inactive'} end
+local now_parts = redis.call('TIME')
+local now_ms = (tonumber(now_parts[1]) * 1000) + math.floor(tonumber(now_parts[2]) / 1000)
+if tonumber(redis.call('HGET', KEYS[1], 'expires_at_ms') or '0') <= now_ms then return {'expired'} end
+local sender = ARGV[1]
+local recipient = ARGV[3]
+if redis.call('HGET', KEYS[1], sender .. ':participant') ~= '1' or redis.call('HGET', KEYS[1], recipient .. ':participant') ~= '1' then return {'forbidden'} end
+if redis.call('HGET', KEYS[1], sender .. ':audio_consent') ~= '1' or redis.call('HGET', KEYS[1], recipient .. ':audio_consent') ~= '1' then return {'consent'} end
+if redis.call('HGET', KEYS[1], sender .. ':lease_token') ~= ARGV[2] then return {'stale'} end
+local sender_until = tonumber(redis.call('HGET', KEYS[1], sender .. ':lease_until_ms') or '0')
+if sender_until <= now_ms then return {'stale'} end
+local recipient_token = redis.call('HGET', KEYS[1], recipient .. ':lease_token')
+local recipient_until = tonumber(redis.call('HGET', KEYS[1], recipient .. ':lease_until_ms') or '0')
+if not recipient_token or recipient_until <= now_ms then return {'busy'} end
+local sequence = redis.call('HINCRBY', KEYS[1], recipient .. ':server_sequence', 1)
+local event = cjson.decode(ARGV[5])
+event['event_id'] = ARGV[4]
+event['event_sequence'] = sequence
+local subscribers = redis.call('PUBLISH', ARGV[6], cjson.encode(event))
+return {'ok', tostring(sequence), tostring(subscribers)}
+"""
 _ALLOCATE_SERVER = """
 local prefix = ARGV[1]
 if redis.call('HGET', KEYS[1], prefix .. ':lease_token') ~= ARGV[2] then return {'stale'} end
@@ -588,6 +614,84 @@ class RedisAGLILeaseStore:
         )
         return int(result) == 1
 
+
+    def _event_channel(self, session_id: UUID, participant_key: str) -> str:
+        return f"{self._prefix}:events:{session_id}:{participant_key}"
+
+    def _event_ack_key(self, session_id: UUID, participant_key: str, event_id: str) -> str:
+        return f"{self._prefix}:event-ack:{session_id}:{participant_key}:{event_id}"
+
+    async def publish_peer_event(
+        self, lease: RedisLease, recipient_id: str, event: dict, *, ack_timeout: float = 2.0
+    ) -> int:
+        """Publish a bounded transient event and wait for WebSocket-worker acknowledgement.
+
+        Event content is carried only in Redis Pub/Sub and is never written to a
+        Redis key, stream, list, or log. The acknowledgement key contains only
+        a one-byte marker and expires automatically.
+        """
+        if not isinstance(event, dict) or not recipient_id or len(recipient_id) > 200:
+            raise LiveTranslationError("Invalid AGLI peer event")
+        if not 0.1 <= ack_timeout <= 5.0:
+            raise LiveTranslationError("AGLI peer acknowledgement timeout is invalid")
+        safe_event = dict(event)
+        audio = safe_event.get("bytes")
+        if isinstance(audio, (bytes, bytearray, memoryview)):
+            safe_event["bytes_base64"] = base64.b64encode(bytes(audio)).decode("ascii")
+            safe_event.pop("bytes", None)
+        try:
+            event_json = json.dumps(safe_event, separators=(",", ":"), ensure_ascii=False)
+        except (TypeError, ValueError):
+            raise LiveTranslationError("AGLI peer event is not serializable") from None
+        if len(event_json.encode("utf-8")) > 256 * 1024:
+            raise LiveTranslationError("AGLI peer event exceeds the bounded relay size")
+        recipient_key = self._participant_field_prefix(recipient_id)
+        event_id = str(uuid4())
+        channel = self._event_channel(lease.session_id, recipient_key)
+        try:
+            result = await self._redis.eval(
+                _PUBLISH_PEER_EVENT, 1, self._state_key(lease.session_id),
+                lease.participant_key, lease.fencing_token, recipient_key,
+                event_id, event_json, channel,
+            )
+        except RedisError:
+            raise LiveTranslationError("AGLI shared event relay is unavailable") from None
+        status = self._text(result[0])
+        if status != "ok":
+            self._raise_status(status)
+        sequence = int(result[1])
+        if int(result[2]) != 1:
+            raise LiveTranslationError("Peer transport is not attached to exactly one worker")
+        ack_key = self._event_ack_key(lease.session_id, recipient_key, event_id)
+        deadline = asyncio.get_running_loop().time() + ack_timeout
+        while asyncio.get_running_loop().time() < deadline:
+            try:
+                if await self._redis.get(ack_key):
+                    return sequence
+            except RedisError:
+                raise LiveTranslationError("AGLI peer acknowledgement is unavailable") from None
+            await asyncio.sleep(0.02)
+        raise LiveTranslationError("Peer transport did not acknowledge event delivery")
+
+    async def subscribe_peer_events(self, session_id: UUID, participant_id: str):
+        """Create a worker-local Pub/Sub subscription for one authenticated peer."""
+        state = await self.read_session(session_id, participant_id)
+        participant_key = self._participant_field_prefix(participant_id)
+        if state.get(f"{participant_key}:audio_consent") != "1":
+            raise LiveTranslationError("Participant audio consent is required")
+        pubsub = self._redis.pubsub()
+        channel = self._event_channel(session_id, participant_key)
+        try:
+            await pubsub.subscribe(channel)
+        except RedisError:
+            with suppress(Exception):
+                await pubsub.aclose()
+            raise LiveTranslationError("AGLI shared event relay is unavailable") from None
+        return RedisAGLIEventSubscription(
+            redis=self._redis, pubsub=pubsub, channel=channel,
+            ack_prefix=f"{self._prefix}:event-ack:{session_id}:{participant_key}:",
+        )
+
     async def accept_client_sequence(
         self, lease: RedisLease, sequence: int
     ) -> int:
@@ -605,6 +709,54 @@ class RedisAGLILeaseStore:
         return int(result[1])
 
 
+
+
+class RedisAGLIEventSubscription:
+    """Ephemeral subscriber; acknowledgement follows successful WebSocket send."""
+
+    def __init__(self, *, redis, pubsub, channel: str, ack_prefix: str) -> None:
+        self._redis = redis
+        self._pubsub = pubsub
+        self._channel = channel
+        self._ack_prefix = ack_prefix
+
+    async def receive(self, timeout: float = 1.0) -> dict | None:
+        if not 0.05 <= timeout <= 30.0:
+            raise LiveTranslationError("AGLI event receive timeout is invalid")
+        try:
+            message = await self._pubsub.get_message(
+                ignore_subscribe_messages=True, timeout=timeout
+            )
+        except RedisError:
+            raise LiveTranslationError("AGLI shared event relay is unavailable") from None
+        if message is None:
+            return None
+        try:
+            event = json.loads(message["data"])
+        except (KeyError, TypeError, ValueError):
+            raise LiveTranslationError("AGLI peer event is malformed") from None
+        if not isinstance(event, dict) or not isinstance(event.get("event_id"), str):
+            raise LiveTranslationError("AGLI peer event envelope is malformed")
+        if "bytes_base64" in event:
+            try:
+                event["bytes"] = base64.b64decode(event.pop("bytes_base64"), validate=True)
+            except (ValueError, TypeError):
+                raise LiveTranslationError("AGLI peer audio frame is malformed") from None
+        return event
+
+    async def acknowledge(self, event_id: str) -> None:
+        if not isinstance(event_id, str) or len(event_id) != 36:
+            raise LiveTranslationError("Invalid AGLI peer event acknowledgement")
+        try:
+            await self._redis.set(self._ack_prefix + event_id, "1", ex=5)
+        except RedisError:
+            raise LiveTranslationError("AGLI peer acknowledgement is unavailable") from None
+
+    async def close(self) -> None:
+        with suppress(Exception):
+            await self._pubsub.unsubscribe(self._channel)
+        with suppress(Exception):
+            await self._pubsub.aclose()
 
 class RedisAGLICancellationHub:
     """Worker-local task registry driven by durable Redis terminal state.
