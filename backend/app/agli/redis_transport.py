@@ -316,6 +316,9 @@ class RedisAGLILeaseStore:
         self._participant_key = bytes(participant_hmac_key)
         self._identity_encryption_key = hmac.new(self._participant_key, b'AIBrain/AGLI/identity-encryption/v1', hashlib.sha256).digest()
         self._lease_ttl_ms = lease_ttl_ms
+        # Reserve 20% of the lease (at least 250 ms) for clock/transport
+        # uncertainty. Recovery retries must stop before this safety window.
+        self._lease_safety_margin_seconds = max(0.25, lease_ttl_ms / 5000)
         if not 1 <= max_owner_sessions <= 20:
             raise ValueError("AGLI owner session quota is outside supported bounds")
         self._max_owner_sessions = max_owner_sessions
@@ -977,6 +980,7 @@ class RedisAGLIWebSocketPeerConnection:
         self._renew_task: asyncio.Task | None = None
         self._renewal_failure: LiveTranslationError | None = None
         self._failure_event = asyncio.Event()
+        self._lease_deadline = 0.0
 
     @classmethod
     async def open(
@@ -985,6 +989,7 @@ class RedisAGLIWebSocketPeerConnection:
     ) -> "RedisAGLIWebSocketPeerConnection":
         if peer_id is not None and (not peer_id or peer_id == user_id):
             raise LiveTranslationError("Invalid AGLI peer identity")
+        acquired_at = asyncio.get_running_loop().time()
         lease = await store.acquire(session_id, user_id, fencing_token)
         try:
             subscription = await store.subscribe_peer_events(
@@ -994,6 +999,11 @@ class RedisAGLIWebSocketPeerConnection:
             await store.release(lease)
             raise
         connection = cls(store, lease, peer_id, subscription)
+        # Use a monotonic deadline derived conservatively from the acquisition
+        # request start. Wall-clock skew cannot extend a lease during an outage.
+        connection._lease_deadline = (
+            acquired_at + store._lease_ttl_ms / 1000 - store._lease_safety_margin_seconds
+        )
         connection._renew_task = asyncio.create_task(connection._renew_loop())
         return connection
 
@@ -1018,11 +1028,41 @@ class RedisAGLIWebSocketPeerConnection:
         return await cls.open(store, session_id, user_id, peer_id, fencing_token)
 
     async def _renew_loop(self) -> None:
-        interval = max(0.25, self._store._lease_ttl_ms / 3000)
+        ttl_seconds = self._store._lease_ttl_ms / 1000
+        interval = max(0.1, ttl_seconds / 3)
         try:
             while not self._closed:
                 await asyncio.sleep(interval)
-                await self._store.renew(self.lease)
+                retry_delay = 0.05
+                while not self._closed:
+                    now = asyncio.get_running_loop().time()
+                    if now >= self._lease_deadline:
+                        raise LiveTranslationError(
+                            "AGLI shared transport lease could not be renewed before expiry"
+                        )
+                    attempt_started = now
+                    try:
+                        await self._store.renew(self.lease)
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception:
+                        # A short Redis/network interruption may recover while
+                        # this exact fencing lease is still valid. Retry only
+                        # inside the original lease's conservative monotonic
+                        # deadline; never extend the deadline on a failed call.
+                        remaining = self._lease_deadline - asyncio.get_running_loop().time()
+                        if remaining <= 0:
+                            raise
+                        await asyncio.sleep(min(retry_delay, remaining))
+                        retry_delay = min(retry_delay * 2, 0.5)
+                        continue
+                    # Subtract the full request duration from the TTL window,
+                    # making this deadline conservative even with network RTT.
+                    self._lease_deadline = (
+                        attempt_started + ttl_seconds
+                        - self._store._lease_safety_margin_seconds
+                    )
+                    break
         except asyncio.CancelledError:
             raise
         except Exception:
