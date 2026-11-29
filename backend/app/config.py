@@ -135,7 +135,7 @@ class Settings(BaseSettings):
         prefix = self.agli_live_redis_key_prefix
         if (
             not prefix or len(prefix) > 100
-            or any(not (ch.isalnum() or ch in ":_-") for ch in prefix)
+            or any(not (ch.isascii() and (ch.isalnum() or ch in ":_-")) for ch in prefix)
             or "{" in prefix or "}" in prefix
         ):
             raise ValueError("AGLI Redis key prefix is invalid")
