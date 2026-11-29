@@ -83,25 +83,36 @@ class LanguageEngineExecutor:
             languages = set(profile.supported_languages)
             if capability == LanguageCapability.LANGUAGE_DETECTION and not languages:
                 continue
-            if source_language is not None and source_language.lower() not in languages:
-                if not any(
-                    pair.source_language.lower() == source_language.lower()
-                    and pair.target_language.lower() == (target_language or "").lower()
+            def supports_language(language: str) -> bool:
+                normalized = language.lower()
+                return normalized in languages or normalized.split("-")[0] in languages
+
+            def matches_pair(source: str, target: str) -> bool:
+                return any(
+                    pair.source_language.lower() in {source.lower(), source.lower().split("-")[0]}
+                    and pair.target_language.lower() in {target.lower(), target.lower().split("-")[0]}
                     for pair in profile.supported_language_pairs
-                ):
+                )
+
+            if source_language is not None and not supports_language(source_language):
+                if not target_language or not matches_pair(source_language, target_language):
                     continue
             if target_language is not None:
                 if profile.supported_language_pairs:
                     if not any(
-                        pair.target_language.lower() == target_language.lower()
+                        pair.target_language.lower() in {
+                            target_language.lower(), target_language.lower().split("-")[0]
+                        }
                         and (
                             source_language is None
-                            or pair.source_language.lower() == source_language.lower()
+                            or pair.source_language.lower() in {
+                                source_language.lower(), source_language.lower().split("-")[0]
+                            }
                         )
                         for pair in profile.supported_language_pairs
                     ):
                         continue
-                elif target_language.lower() not in languages:
+                elif not supports_language(target_language):
                     continue
             engine = self._registry.get(capability, profile.engine_id)
             if engine is not None:
