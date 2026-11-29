@@ -162,6 +162,25 @@ redis.call('HDEL', KEYS[1], prefix .. ':lease_token', prefix .. ':lease_until_ms
 return 1
 """
 
+
+_BEGIN_UTTERANCE = """
+local prefix = ARGV[1]
+if redis.call('HGET', KEYS[1], 'status') ~= 'active' then return {'inactive'} end
+local now_parts = redis.call('TIME')
+local now_ms = (tonumber(now_parts[1]) * 1000) + math.floor(tonumber(now_parts[2]) / 1000)
+if tonumber(redis.call('HGET', KEYS[1], 'expires_at_ms') or '0') <= now_ms then return {'expired'} end
+if redis.call('HGET', KEYS[1], prefix .. ':participant') ~= '1' then return {'forbidden'} end
+if redis.call('HGET', KEYS[1], prefix .. ':lease_token') ~= ARGV[2] then return {'stale'} end
+if tonumber(redis.call('HGET', KEYS[1], prefix .. ':lease_until_ms') or '0') <= now_ms then return {'stale'} end
+if redis.call('HGET', KEYS[1], prefix .. ':audio_consent') ~= '1' then return {'consent'} end
+if redis.call('HGET', KEYS[1], 'requires_cloud_consent') == '1' and redis.call('HGET', KEYS[1], prefix .. ':cloud_consent') ~= '1' then return {'consent'} end
+local used = tonumber(redis.call('HGET', KEYS[1], prefix .. ':utterances') or '0')
+local limit = tonumber(ARGV[3])
+if used >= limit then return {'quota'} end
+used = redis.call('HINCRBY', KEYS[1], prefix .. ':utterances', 1)
+return {'ok', tostring(used), tostring(limit - used)}
+"""
+
 _ACCEPT_CLIENT = """
 local prefix = ARGV[1]
 if redis.call('HGET', KEYS[1], 'status') ~= 'active' then return {'inactive'} end
@@ -951,6 +970,10 @@ class RedisAGLIWebSocketPeerConnection:
         """Wait until lease renewal fails so a WebSocket handler can terminate promptly."""
         await self._failure_event.wait()
         self._assert_healthy()
+
+    async def begin_utterance(self, *, limit: int = 120) -> int:
+        self._assert_healthy()
+        return await self._store.begin_utterance(self.lease, limit=limit)
 
     async def accept_client_sequence(self, sequence: int) -> int:
         self._assert_healthy()
