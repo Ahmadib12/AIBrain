@@ -414,6 +414,9 @@ class LiveTranslationSessionManager:
                         break
 
     async def publish_to_peer(self, user_id: str, session_id: UUID, event: dict) -> None:
+        # Queue insertion is deliberately non-blocking and occurs under the same
+        # lock as detach(). This closes the check-then-await race where an event
+        # could be enqueued after detach had drained the queue.
         with self._lock:
             session = self._active(session_id)
             participant = session.participants.get(user_id)
@@ -422,11 +425,10 @@ class LiveTranslationSessionManager:
             peer = next((p for uid, p in session.participants.items() if uid != user_id), None)
             if peer is None or not peer.connected:
                 raise LiveTranslationError("The other participant is not connected")
-            queue = peer.outbound
-        try:
-            await asyncio.wait_for(queue.put(event), timeout=5.0)
-        except asyncio.TimeoutError:
-            raise LiveTranslationError("Peer delivery queue remained full") from None
+            try:
+                peer.outbound.put_nowait(event)
+            except asyncio.QueueFull:
+                raise LiveTranslationError("Peer delivery queue remained full") from None
 
     def close(self, user_id: str, session_id: UUID) -> LiveTranslationSnapshot:
         with self._lock:
