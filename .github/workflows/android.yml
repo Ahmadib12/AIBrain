@@ -21,6 +21,14 @@ jobs:
       - name: Gradle unit tests
         working-directory: android
         run: ./gradlew testDebugUnitTest
+      - name: Upload Android test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-test-reports
+          path: android/app/build/reports/tests/
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Emulator end-to-end tests
         uses: reactivecircus/android-emulator-runner@v2
         with:
