@@ -75,7 +75,7 @@ The current AGLI `LIVE_TRANSLATION` capability is metadata only: the engine regi
 - The sequence cursor is retained in the live participant session across WebSocket reconnects, so reconnecting does not reset replay protection. Undelivered queued media/control events are discarded on transport detach rather than replayed into a new connection.
 - The server also assigns one strictly increasing outbound sequence across JSON events and binary synthesized-audio frames. Clients reject missing, duplicate, stale, or out-of-order sequenced messages. The reconnect handshake communicates the next expected server event sequence, including after the session has advanced.
 - Terminal close notifications remain sequenceable after consent revocation so clients can receive an ordered final event.
-- These sequence cursors are process-local; multi-worker durable ordering and shared coordination remain outstanding.
+- In memory mode, sequence cursors are process-local. In Redis mode, participant cursors and fencing leases are shared and survive worker replacement; multi-worker production readiness still requires the acceptance evidence in the shared-coordination document.
 
 1. Existing authentication, session ownership, and account-revocation semantics remain authoritative.
 2. Each participant must explicitly consent to audio capture/processing; one participant's consent does not imply the other's.
@@ -98,7 +98,7 @@ The current AGLI `LIVE_TRANSLATION` capability is metadata only: the engine regi
 - No automatic transcript retention or memory ingestion.
 - No autonomous tool execution based on translated speech.
 - No production claim of real-time latency, language quality, availability, or call compatibility without measured evidence.
-- Multi-worker live-session operation remains blocked until shared session/cancellation coordination or supported sticky routing is implemented.
+- Multi-worker production operation remains gated on real Redis, multi-process, broker-failure, failover and load acceptance evidence; Redis integration is implemented but not production-certified.
 
 ## 6. Implementation snapshot
 
