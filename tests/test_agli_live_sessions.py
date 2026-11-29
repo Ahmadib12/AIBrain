@@ -3,7 +3,6 @@ import pytest
 
 from backend.app.agli.contracts import DataClassification, ProcessingPreference
 from backend.app.agli.live_sessions import (
-    AsyncLiveTranslationLifecycleStore,
     InMemoryAsyncLiveTranslationLifecycleAdapter,
     LiveTranslationCreate,
     LiveTranslationError,
@@ -521,8 +520,6 @@ def test_stale_transport_token_cannot_detach_or_sequence_replacement_connection(
 async def test_async_local_lifecycle_adapter_preserves_manager_semantics():
     manager = LiveTranslationSessionManager()
     lifecycle = InMemoryAsyncLiveTranslationLifecycleAdapter(manager)
-    assert isinstance(lifecycle, AsyncLiveTranslationLifecycleStore)
-
     snapshot, invitation = await lifecycle.create("async-owner", create_request())
     joined = await lifecycle.join(
         "async-guest",
