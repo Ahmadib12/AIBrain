@@ -94,6 +94,7 @@ The current AGLI `LIVE_TRANSLATION` capability is metadata only: the engine regi
 The current M25 branch now contains the first end-to-end implementation slice:
 
 - Added immutable live-session request/snapshot contracts, one-time hashed invitation tokens, two participant roles, independently timestamped audio/cloud consent, bounded session capacity/TTL, participant-initiated consent withdrawal, owner close, and logout/session/account revocation.
+- Hardened cloud-processing consent: selecting `cloud_allowed` requires separate explicit consent from the creator and the invited participant; the session enforces the participant gate independently of the creator's choice.
 - Added a trusted speech-recognition → exact AGLI translation engine → speech-synthesis coordinator. It reuses the existing M23 voice registry and AGLI engine executor; it does not create a parallel provider stack. Local/cloud policy is checked across all four speech stages and the translation engine, not only the translator.
 - Added composition-time provider-backed AGLI translators for configured non-mock providers. Each adapter calls one exact provider/model with fallback disabled. Local/cloud engine profiles are server-composed; no client can register an engine or provider.
 - Added authenticated engine discovery, live-session create/join/get/close routes, and an authenticated TLS-protected two-party WebSocket transport with bounded audio frames, peer backpressure, event delivery, and periodic authentication revalidation.
