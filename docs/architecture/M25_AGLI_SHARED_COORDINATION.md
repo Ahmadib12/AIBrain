@@ -54,6 +54,14 @@ A worker-local `asyncio.Queue` cannot deliver to a participant connected to anot
 - Cancellation and revocation use a shared terminal/cancellation record plus a wake-up signal. Every worker hosting a provider task for that session must observe the record and cancel its local tasks. Provider tasks remain local; their authorization to continue is governed by shared active status and consent.
 - A worker must re-check shared session status and participant consent before each provider stage and before publishing every output chunk. Redis unavailability means no new audio is accepted and no output is emitted.
 
+### Provider-stage cancellation and stream ownership
+
+- The WebSocket receive loop registers each utterance pipeline task with both the worker-local transport coordinator and, in Redis mode, the distributed cancellation hub. Disconnect, lease loss, participant revocation, session close, and expiry cancel the tracked task.
+- Speech input is wrapped by `bounded_audio_chunks`. Closing or cancelling that wrapper explicitly closes its source iterator, which in turn terminates the WebSocket-backed utterance reader rather than leaving it suspended on another frame.
+- STT is bounded by a stage timeout and the bounded input iterator is closed in `finally`. Translation is awaited in the same tracked task and cancellation propagates rather than being converted into a normal provider error. TTS output is a caller-owned async iterator, bounded and closed in `finally` after streaming or cancellation.
+- Provider implementations are contractually required to propagate cancellation, close their own network/response resources, and not detach untracked background work. This is a provider contract, not proof that every third-party adapter obeys it; adapter-specific cleanup remains part of deferred verification.
+- Before each synthesized audio chunk is yielded, the coordinator awaits an authoritative lifecycle read. A closed, expired, revoked, or no-longer-consenting participant therefore cannot continue receiving generated audio merely because a coroutine was created without being awaited.
+
 ### Reconnect handshake cursor semantics
 
 - A new attachment receives the authoritative next client and server sequence cursors from the shared lease acquisition operation. The WebSocket `ready` or `waiting` handshake is itself a sequenced server event and consumes the server cursor.
