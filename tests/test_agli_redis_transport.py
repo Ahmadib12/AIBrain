@@ -486,3 +486,76 @@ async def test_ephemeral_peer_relay_rejects_missing_recipient_worker(redis_store
         ) == "0"
     finally:
         await store.release(owner_lease)
+
+
+@pytest.mark.asyncio
+async def test_redis_websocket_peer_connection_owns_lease_and_subscription():
+    from types import SimpleNamespace
+    from backend.app.agli.redis_transport import RedisAGLIWebSocketPeerConnection
+
+    class FakeSubscription:
+        def __init__(self):
+            self.acknowledged = []
+            self.closed = False
+
+        async def receive(self, timeout=1.0):
+            return {"type": "peer.event"}
+
+        async def acknowledge(self, event_id):
+            self.acknowledged.append(event_id)
+
+        async def close(self):
+            self.closed = True
+
+    class FakeStore:
+        _lease_ttl_ms = 1_000
+
+        def __init__(self):
+            self.lease = SimpleNamespace(session_id=uuid4(), fencing_token="fence")
+            self.subscription = FakeSubscription()
+            self.released = False
+            self.published = []
+            self.accepted = []
+            self.sequences = 0
+
+        async def acquire(self, session_id, user_id, fencing_token):
+            assert fencing_token == "fence"
+            return self.lease
+
+        async def subscribe_peer_events(self, session_id, user_id, fencing_token):
+            assert fencing_token == "fence"
+            return self.subscription
+
+        async def renew(self, lease):
+            return 1
+
+        async def release(self, lease):
+            self.released = True
+            return True
+
+        async def publish_peer_event(self, lease, peer_id, event):
+            self.published.append((peer_id, event))
+            return 7
+
+        async def accept_client_sequence(self, lease, sequence):
+            self.accepted.append(sequence)
+            return sequence + 1
+
+        async def allocate_server_sequence(self, lease, terminal=False):
+            self.sequences += 1
+            return self.sequences
+
+    store = FakeStore()
+    connection = await RedisAGLIWebSocketPeerConnection.open(
+        store, store.lease.session_id, "participant-a", "participant-b", "fence"
+    )
+    assert await connection.accept_client_sequence(4) == 5
+    assert await connection.next_server_sequence() == 1
+    assert await connection.publish({"type": "utterance.end"}) == 7
+    assert await connection.receive() == {"type": "peer.event"}
+    await connection.acknowledge("event-id")
+    await connection.close()
+    assert store.released is True
+    assert store.subscription.closed is True
+    assert store.subscription.acknowledged == ["event-id"]
+    assert store.published == [("participant-b", {"type": "utterance.end"})]
