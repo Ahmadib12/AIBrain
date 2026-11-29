@@ -59,11 +59,10 @@ Digital Twin, records, candidates, history, and sync under
   permits cleartext access to `localhost` for emulator tests. Android backup
   is disabled, sensitive app screens set `FLAG_SECURE`, and OkHttp logging is
   disabled.
-- Provider chat/stream requests currently include the bearer token, but the
-  backend `/api/v1/providers/chat` and `/api/v1/providers/chat/stream` handlers
-  do not currently depend on an authenticated-user dependency. The token is
-  therefore not enforced by those backend routes; this must be resolved on the
-  backend before treating chat as owner-authenticated in production.
+- Provider chat and streaming require a valid authenticated bearer session.
+  Missing, invalid, or expired sessions are rejected by the backend before
+  provider execution. Provider inventory, health, and operational endpoints
+  retain their separate provider-operator authorization policy.
 - Passkey sign-in uses Android Credential Manager and the backend's
   challenge/verification flow; a token is stored only after server verification.
   The flow has contract coverage but has not been exercised with a registered
