@@ -33,6 +33,7 @@ class LiveTranslationTransport(
     private val stopped = AtomicBoolean(false)
     private val capturing = AtomicBoolean(false)
     private val clientSequence = AtomicLong(1)
+    private val serverSequence = AtomicLong(1)
     @Volatile private var socket: WebSocket? = null
     @Volatile private var recorder: AudioRecord? = null
     @Volatile private var captureThread: Thread? = null
@@ -79,10 +80,24 @@ class LiveTranslationTransport(
 
             override fun onMessage(webSocket: WebSocket, text: String) {
                 val event = runCatching { JSONObject(text) }.getOrNull() ?: return
-                when (event.optString("type")) {
+                val type = event.optString("type")
+                if (event.has("event_sequence")) {
+                    val received = event.optLong("event_sequence", -1L)
+                    if (received != serverSequence.getAndIncrement()) {
+                        fail(IllegalStateException("Server event sequence is invalid"))
+                        return
+                    }
+                } else if (type != "error") {
+                    fail(IllegalStateException("Server event is missing its sequence"))
+                    return
+                }
+                when (type) {
                     "ready", "participant.connected" -> {
                         if (event.has("next_client_sequence")) {
                             clientSequence.set(event.optLong("next_client_sequence", 1L))
+                        }
+                        if (event.has("next_server_event_sequence")) {
+                            serverSequence.set(event.optLong("next_server_event_sequence", 1L))
                         }
                         ready = true
                         onStatus("Connected — ready for live translation")
@@ -102,7 +117,17 @@ class LiveTranslationTransport(
             }
 
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-                playAudio(bytes.toByteArray())
+                val framed = bytes.toByteArray()
+                if (framed.size <= 8) {
+                    fail(IllegalStateException("Invalid sequenced audio event"))
+                    return
+                }
+                val sequence = ByteBuffer.wrap(framed, 0, 8).long
+                if (sequence != serverSequence.getAndIncrement()) {
+                    fail(IllegalStateException("Server audio sequence is invalid"))
+                    return
+                }
+                playAudio(framed.copyOfRange(8, framed.size))
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
