@@ -867,14 +867,14 @@ private class DesktopWindow : JFrame("AIBrain") {
                         conversation.addAll(requestMessages)
                         conversation.add("assistant" to answer.toString())
                         while (conversation.size > 12) conversation.removeAt(0)
-                        transcript.append("\\n")
+                        transcript.append("\n")
                     }
                 }
             } catch (error: Throwable) {
                 if (error is SessionExpiredException) invalidateExpiredSession(currentToken, requestEpoch)
                 SwingUtilities.invokeLater {
                     if (isCurrentSession(currentToken, requestEpoch)) {
-                        transcript.append("\\n[Response interrupted; this turn was not saved to conversation context.]\\n")
+                        transcript.append("\n[Response interrupted; this turn was not saved to conversation context.]\n")
                         showError(error)
                     }
                 }
