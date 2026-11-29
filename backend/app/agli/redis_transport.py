@@ -950,7 +950,7 @@ class RedisAGLIWebSocketPeerConnection:
     @classmethod
     async def open(
         cls, store: RedisAGLILeaseStore, session_id: UUID,
-        user_id: str, peer_id: str, fencing_token: str,
+        user_id: str, peer_id: str | None, fencing_token: str,
     ) -> "RedisAGLIWebSocketPeerConnection":
         if peer_id is not None and (not peer_id or peer_id == user_id):
             raise LiveTranslationError("Invalid AGLI peer identity")
@@ -1396,6 +1396,8 @@ class RedisAsyncLiveTranslationTransportAdapter:
 
     async def begin_utterance(self, user_id: str, session_id: UUID, connection_token: str) -> None:
         connection = await self._connection(user_id, session_id, connection_token)
+        if connection.peer_id is None:
+            connection.peer_id = await self._lifecycle.peer_identity(user_id, session_id)
         await connection.begin_utterance(limit=120)
 
     async def register_pipeline_task(self, user_id: str, session_id: UUID, connection_token: str) -> asyncio.Task:
