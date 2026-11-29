@@ -324,12 +324,60 @@ class ToolRequestRepository:
 
         return self.get(user_id, request_id)
 
+    def _assert_workflow_execution_fence(
+        self, connection, user_id: str, request_id: str, execution_fence: dict | None
+    ) -> None:
+        """Require the current workflow lease generation for workflow-bound execution."""
+        if execution_fence is None:
+            return
+        if not isinstance(execution_fence, dict) or set(execution_fence) != {
+            "run_id", "node_id", "worker_id", "fencing_token"
+        }:
+            raise PermissionError("Workflow execution fence is invalid")
+        run_id = execution_fence["run_id"]
+        node_id = execution_fence["node_id"]
+        worker_id = execution_fence["worker_id"]
+        token = execution_fence["fencing_token"]
+        if (
+            not isinstance(run_id, str) or not run_id
+            or not isinstance(node_id, str) or not node_id
+            or not isinstance(worker_id, str) or not worker_id
+            or isinstance(token, bool) or not isinstance(token, int) or token < 1
+        ):
+            raise PermissionError("Workflow execution fence is invalid")
+        lease = connection.execute(
+            """
+            SELECT s.tool_request_id, r.status AS run_status, l.worker_id,
+                   l.fencing_token, l.lease_until
+            FROM automation_run_steps AS s
+            JOIN automation_runs AS r
+              ON r.id = s.run_id AND r.user_id = s.user_id
+            JOIN automation_step_execution_leases AS l
+              ON l.user_id = s.user_id AND l.run_id = s.run_id
+             AND l.node_id = s.node_id
+            WHERE s.user_id = ? AND s.run_id = ? AND s.node_id = ?
+            """,
+            (user_id, run_id, node_id),
+        ).fetchone()
+        now = _utc_now()
+        if (
+            lease is None
+            or lease["tool_request_id"] != request_id
+            or lease["run_status"] != "accepted"
+            or lease["worker_id"] != worker_id
+            or lease["fencing_token"] != token
+            or not lease["lease_until"]
+            or lease["lease_until"] <= now
+        ):
+            raise PermissionError("Workflow execution lease is stale or no longer valid")
+
     def claim_for_execution(
         self,
         user_id: str,
         request_id: str,
         *,
         expected_contract_fingerprint: str | None = None,
+        execution_fence: dict | None = None,
     ) -> dict:
         """Atomically consume an approved request and persist its execution attempt."""
         now = datetime.now(timezone.utc)
@@ -337,6 +385,9 @@ class ToolRequestRepository:
         attempt_id = str(uuid.uuid4())
 
         with self._request_transaction(user_id, request_id) as connection:
+            self._assert_workflow_execution_fence(
+                connection, user_id, request_id, execution_fence
+            )
             row = connection.execute(
                 "SELECT * FROM tool_requests "
                 "WHERE id = ? AND user_id = ?",
@@ -770,10 +821,14 @@ class ToolRequestRepository:
         request_id: str,
         *,
         result: dict,
+        execution_fence: dict | None = None,
     ) -> dict:
         validate_personal_payload(result)
         now = _utc_now()
         with self._request_transaction(user_id, request_id) as connection:
+            self._assert_workflow_execution_fence(
+                connection, user_id, request_id, execution_fence
+            )
             cursor = connection.execute(
                 "UPDATE tool_requests "
                 "SET status = 'completed', result_json = ?, updated_at = ? "
@@ -807,6 +862,7 @@ class ToolRequestRepository:
         request_id: str,
         *,
         error_code: str = "execution_failed",
+        execution_fence: dict | None = None,
     ) -> dict:
         if (
             not isinstance(error_code, str)
@@ -818,6 +874,9 @@ class ToolRequestRepository:
 
         now = _utc_now()
         with self._request_transaction(user_id, request_id) as connection:
+            self._assert_workflow_execution_fence(
+                connection, user_id, request_id, execution_fence
+            )
             cursor = connection.execute(
                 "UPDATE tool_requests "
                 "SET status = 'failed', updated_at = ? "
