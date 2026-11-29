@@ -358,6 +358,10 @@ class AIBrainRepository(
         }
     }
 
+    suspend fun agliCallBridges(): List<kotlinx.serialization.json.JsonObject> {
+        return authenticated { token -> api.agliCallBridges(authorization(token)) }
+    }
+
     suspend fun agliEngines(): List<AGLIEngineProfile> {
         return authenticated { token -> api.agliEngines(authorization(token)) }
     }
