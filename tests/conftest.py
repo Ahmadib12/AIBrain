@@ -1,4 +1,5 @@
 import pytest
+from uuid import uuid4
 from fastapi.testclient import TestClient
 
 from backend.app.main import app
@@ -39,3 +40,20 @@ def reset_registration_rate_limiter(monkeypatch):
     )
     yield
     auth_api._registration_rate_limiter = original
+
+@pytest.fixture
+def auth_headers(client: TestClient) -> dict[str, str]:
+    email = f"provider-chat-{uuid4().hex}@example.test"
+    password = "Test-password-32chars!"
+    registration = client.post(
+        "/api/v1/auth/register",
+        json={"email": email, "password": password},
+    )
+    assert registration.status_code == 200
+    login = client.post(
+        "/api/v1/auth/login",
+        json={"email": email, "password": password},
+    )
+    assert login.status_code == 200
+    return {"Authorization": f"Bearer {login.json()['access_token']}"}
+
