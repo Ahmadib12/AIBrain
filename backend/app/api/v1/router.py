@@ -8,6 +8,7 @@ from backend.app.api.v1.agent_control import router as agent_control_router
 from backend.app.api.v1.agent_execution import router as agent_execution_router
 from backend.app.api.v1.agent_workers import router as agent_workers_router
 from backend.app.api.v1.health import router as health_router
+from backend.app.api.v1.devices import router as devices_router
 from backend.app.api.v1.intelligence import router as intelligence_router
 from backend.app.api.v1.integrations import router as integrations_router
 from backend.app.api.v1.providers import router as providers_router
