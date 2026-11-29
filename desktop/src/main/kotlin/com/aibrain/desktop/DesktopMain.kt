@@ -215,7 +215,7 @@ private class DesktopWindow : JFrame("AIBrain") {
                             showError(IllegalArgumentException("The current session cannot be revoked here. Use Log out."))
                         } else {
                             val confirm = JOptionPane.showConfirmDialog(this,
-                                "Revoke this session?\n\${row.label}", "Confirm session revocation",
+                                "Revoke this session?\n${row.label}", "Confirm session revocation",
                                 JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE)
                             if (confirm == JOptionPane.YES_OPTION) revokeSession(currentToken, client, row.ref)
                         }
