@@ -1,0 +1,52 @@
+# AIBrain Desktop — M22
+
+A native desktop client for Windows, macOS, and Linux built on Kotlin/JVM and
+Swing. It talks only to AIBrain's versioned backend APIs; provider credentials,
+authorization policy, memory policy, and consequential-action decisions remain
+server-owned.
+
+## Build and run
+
+Requires JDK 17 or newer and Gradle (or the repository Gradle wrapper when
+available).
+
+```bash
+cd desktop
+gradle test
+gradle run
+```
+
+Configure the API origin before launch:
+
+```bash
+AIBRAIN_API_BASE_URL=https://your-aibrain-api.example gradle run
+```
+
+HTTPS is mandatory. Plain HTTP is accepted only for localhost development.
+The default API URL is intentionally invalid.
+
+## Included in M22 foundation
+
+- Desktop sign-in and account registration against the shared auth API.
+- Authenticated chat and provider catalog selection.
+- Explicit logout and server-side session revocation attempt.
+- Optional local session persistence encrypted with AES-256-GCM; key material
+  is derived from a separate user-supplied vault passphrase with PBKDF2-HMAC-SHA256.
+- Atomic vault writes and owner-only POSIX file permissions where supported.
+- 401 handling clears the encrypted local session.
+- No provider API keys, account passwords, or bearer tokens are written to logs.
+- Backend remains authoritative for authorization and model/provider routing.
+
+## Security and current boundaries
+
+The vault passphrase is not stored. Users must enter it to unlock a saved
+session. Protect the OS user account and home directory; the vault is not a
+substitute for full-disk encryption. On Windows, file ACLs are inherited from
+the user profile directory. Do not use an untrusted shared workstation.
+
+The first desktop slice provides synchronous request/response chat. SSE
+streaming, native OS keychain/credential-manager integration, passkey UX,
+multi-agent and memory-management screens, file attachments, offline queues,
+auto-updates, signed installers, and hardware/device acceptance remain
+follow-on M22 work or release gates. The desktop client does not claim these
+capabilities are implemented.
