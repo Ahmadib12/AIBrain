@@ -459,7 +459,7 @@ private class DesktopWindow : JFrame("AIBrain") {
             onTranslatedText = { translated ->
                 SwingUtilities.invokeLater {
                     if (isCurrentSession(currentToken, requestEpoch)) {
-                        transcript.append("Translated for the other participant: $translated\n")
+                        transcript.append("Translated speech received: $translated\n")
                     }
                 }
             },
