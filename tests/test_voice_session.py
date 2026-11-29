@@ -75,3 +75,13 @@ def test_closed_sessions_release_registry_capacity() -> None:
     manager.close("owner-1", first.session_id)
     second = manager.create("owner-2", request)
     assert second.status == VoiceSessionStatus.ACTIVE
+
+
+
+def test_voice_session_enforces_per_owner_capacity() -> None:
+    manager = VoiceSessionManager(max_sessions=10, max_sessions_per_owner=1)
+    request = VoiceSessionCreate(explicit_audio_consent=True)
+    manager.create("owner-1", request)
+    manager.create("owner-2", request)
+    with pytest.raises(VoiceSessionError, match="Per-owner"):
+        manager.create("owner-1", request)
