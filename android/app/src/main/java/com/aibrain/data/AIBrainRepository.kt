@@ -355,6 +355,22 @@ class AIBrainRepository(
         }
     }
 
+    suspend fun voiceProviders(): List<VoiceProviderCapability> {
+        return authenticated { token -> api.voiceProviders(authorization(token)) }
+    }
+
+    suspend fun createVoiceSession(useMemory: Boolean = false): VoiceSessionResponse {
+        return authenticated { token ->
+            api.createVoiceSession(
+                authorization(token),
+                VoiceSessionCreateRequest(
+                    explicit_audio_consent = true,
+                    use_memory = useMemory,
+                ),
+            )
+        }
+    }
+
     suspend fun providerCatalog(): ProviderCatalog {
         return authenticated { token -> api.providerCatalog(authorization(token)) }
     }
