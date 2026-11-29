@@ -19,7 +19,7 @@ class GraphWorkflowRequest(BaseModel):
 
 
 class AgentProposalRequest(GraphWorkflowRequest):
-    planner_id: str = Field(min_length=1, max_length=128)
+    planner_label: str = Field(min_length=1, max_length=128)
 
 
 class AgentProposalReviewRequest(BaseModel):
@@ -95,7 +95,7 @@ async def create_agent_proposal(request: AgentProposalRequest,
         return _repo().create_agent_proposal(
             user["id"], name=request.name, description=request.description,
             trigger_type=request.trigger_type, trigger=request.trigger,
-            graph=request.graph, planner_id=request.planner_id,
+            graph=request.graph, planner_label=request.planner_label,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
