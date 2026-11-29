@@ -126,7 +126,10 @@ def test_second_participant_connection_notifies_first_participant():
 
     assert owner.connected is True
     assert guest.connected is True
-    assert owner.outbound.get_nowait() == {"type": "participant.connected"}
+    assert owner.outbound.get_nowait() == {
+        "type": "participant.connected",
+        "next_client_sequence": 1,
+    }
 
 
 def test_logout_revokes_owner_sessions_and_notifies_participants():
@@ -248,3 +251,26 @@ def test_client_frame_sequences_are_monotonic_and_survive_reconnect():
     participant, _ = manager.attach("owner", snapshot.session_id)
     assert participant.last_client_sequence + 1 == 2
     assert manager.accept_client_sequence("owner", snapshot.session_id, 2) == 3
+
+
+
+def test_server_event_sequence_is_monotonic_and_terminal_event_remains_sequenceable():
+    manager = LiveTranslationSessionManager()
+    snapshot, invitation = manager.create("owner", create_request())
+    manager.join(
+        "guest",
+        snapshot.session_id,
+        LiveTranslationJoin(
+            invitation_token=invitation,
+            explicit_audio_consent=True,
+        ),
+    )
+    manager.attach("owner", snapshot.session_id)
+    manager.attach("guest", snapshot.session_id)
+
+    assert manager.next_server_sequence("owner", snapshot.session_id) == 1
+    assert manager.next_server_sequence("owner", snapshot.session_id) == 2
+    manager.close("owner", snapshot.session_id)
+    # Session closure revokes consent and disconnects transports, but the queued
+    # terminal notification still needs a sequence number for ordered delivery.
+    assert manager.next_server_sequence("owner", snapshot.session_id) == 3
