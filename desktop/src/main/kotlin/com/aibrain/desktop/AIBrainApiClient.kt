@@ -292,8 +292,17 @@ class AIBrainApiClient(baseUrl: String) {
         token: String, ownerId: String, senderDeviceId: String, collection: String,
         baseVersion: Long, currentEpoch: Long, oldKey: ByteArray, newKey: ByteArray,
         oldCiphertextBase64: String, oldCiphertextSha256: String,
+        recoveryPassphrase: CharArray,
     ): JsonObject {
-        require(currentEpoch > 0 && currentEpoch < Long.MAX_VALUE)
+        require(currentEpoch > 0 && currentEpoch < Long.MAX_VALUE && recoveryPassphrase.size >= 16)
+        val nextEpoch = currentEpoch + 1
+        try {
+            val record = DesktopAutomationCrypto.CollectionKeyRecord(
+                collection, nextEpoch, java.util.Base64.getEncoder().encodeToString(newKey),
+            )
+            val backup = DesktopAutomationCrypto.encryptRecoveryArchive(ownerId, listOf(record), recoveryPassphrase)
+            storeAutomationKeyRecoveryBackup(token, senderDeviceId, backup)
+        } finally { recoveryPassphrase.fill(0.toChar()) }
         val existing = runCatching { automationKeyRotationIntent(token, collection) }.getOrNull()
         val prepared = existing?.get("state")?.jsonPrimitive?.content == "prepared" &&
             existing["from_epoch"]?.jsonPrimitive?.longOrNull == currentEpoch
@@ -302,7 +311,6 @@ class AIBrainApiClient(baseUrl: String) {
             oldCiphertextBase64, oldCiphertextSha256, oldKey, ownerId, collection, currentEpoch,
         )
         try {
-            val nextEpoch = currentEpoch + 1
             provisionAutomationCollectionEpoch(token, ownerId, senderDeviceId, collection, nextEpoch, newKey)
             return syncEncryptedAutomationCollection(
                 token, senderDeviceId, ownerId, collection, baseVersion, nextEpoch, newKey, plaintext,
