@@ -442,8 +442,8 @@ class AdvancedAutomationRepository:
             if device is None or device["status"] != "active":
                 raise PermissionError("An active owner device is required")
             row = self.database.connect().execute(
-                "SELECT version FROM automation_sync_state WHERE user_id=? AND device_id=? AND collection=?",
-                (owner_id, device_id, collection),
+                "SELECT version FROM automation_sync_state WHERE user_id=? AND collection=?",
+                (owner_id, collection),
             ).fetchone()
             current = row["version"] if row else 0
             if current != base_version:
@@ -474,6 +474,8 @@ class AdvancedAutomationRepository:
         ).fetchone()
         if device is None or device["status"] != "active":
             raise PermissionError("An active owner device is required")
+        if not isinstance(collection, str) or not re.fullmatch(r"[a-z][a-z0-9_-]{1,63}", collection):
+            raise ValueError("Sync collection name is invalid")
         row = self.database.connect().execute(
             """SELECT version,device_id,ciphertext_b64,ciphertext_sha256,updated_at
                FROM automation_sync_state WHERE user_id=? AND collection=?""",
