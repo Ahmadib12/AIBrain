@@ -102,3 +102,56 @@ async def test_voice_turn_rejects_unknown_provider_without_fallback():
             speech_provider_id="missing",
             core=FakeCore(),
         )
+
+
+
+@pytest.mark.asyncio
+async def test_closing_session_cancels_inflight_speech_recognition():
+    import asyncio
+
+    from backend.app.voice.contracts import VoiceProviderCapabilities
+    from backend.app.voice.registry import VoiceProviderRegistry
+    from backend.app.voice.session import VoiceSessionManager
+    from backend.app.voice.turns import VoiceTurnCoordinator, VoiceTurnError
+
+    started = asyncio.Event()
+
+    class BlockingSpeechProvider:
+        provider_id = "blocking"
+
+        async def transcribe(self, audio_chunks, *, language_code):
+            started.set()
+            await asyncio.Future()
+
+    class UnusedCore:
+        async def process(self, request):
+            raise AssertionError("Core must not run after session cancellation")
+
+    sessions = VoiceSessionManager()
+    session = sessions.create(
+        "owner-1",
+        VoiceSessionCreate(explicit_audio_consent=True),
+    )
+    providers = VoiceProviderRegistry()
+    providers.register(
+        VoiceProviderCapabilities(
+            provider_id="blocking",
+            speech_to_text=True,
+            supported_languages=("en",),
+        ),
+        speech_to_text=BlockingSpeechProvider(),
+    )
+    coordinator = VoiceTurnCoordinator(sessions=sessions, providers=providers)
+    task = asyncio.create_task(
+        coordinator.process(
+            owner_id="owner-1",
+            session_id=session.session_id,
+            audio_chunks=audio_stream(),
+            speech_provider_id="blocking",
+            core=UnusedCore(),
+        )
+    )
+    await started.wait()
+    sessions.close("owner-1", session.session_id)
+    with pytest.raises(VoiceTurnError, match="no longer active"):
+        await task
