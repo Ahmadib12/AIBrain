@@ -49,6 +49,11 @@ class VoiceProviderRegistry:
             if text_to_speech is not None:
                 self._tts[provider_id] = text_to_speech
 
+    def get_capabilities(self, provider_id: str) -> VoiceProviderCapabilities | None:
+        normalized = provider_id.strip().lower()
+        with self._lock:
+            return self._capabilities.get(normalized)
+
     def capabilities(self) -> tuple[VoiceProviderCapabilities, ...]:
         with self._lock:
             return tuple(self._capabilities[key] for key in sorted(self._capabilities))
