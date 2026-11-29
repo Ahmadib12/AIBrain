@@ -126,9 +126,10 @@ class DesktopDeviceIdentityVault(private val file: Path) {
             val encrypted = cipher.doFinal(payload)
             val fileBytes = ByteBuffer.allocate(MAGIC.size + salt.size + nonce.size + encrypted.size)
                 .put(MAGIC).put(salt).put(nonce).put(encrypted).array()
-            Files.createDirectories(file.parent)
-            restrict(file.parent, true)
-            val temporary = Files.createTempFile(file.parent, ".aibrain-device-", ".tmp")
+            val directory = file.toAbsolutePath().parent
+            Files.createDirectories(directory)
+            restrict(directory, true)
+            val temporary = Files.createTempFile(directory, ".aibrain-device-", ".tmp")
             try {
                 Files.write(temporary, fileBytes)
                 restrict(temporary, false)
