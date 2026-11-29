@@ -357,3 +357,36 @@ erasure review, and dedicated acceptance verification remain open.
   recovery/backup, key revocation propagation, conflict merge UX, desktop
   cryptographic parity, and end-to-end verification remain open.
 - No tests or builds were run; the project has deferred verification.
+
+
+### M26E — Coordinated collection-key rotation foundation
+
+- Added an owner-scoped key-rotation readiness endpoint. It reports which
+  active devices with registered encryption identities have a current-key-
+  version envelope for a requested collection epoch.
+- Encrypted sync now requires epoch envelopes for every active registered
+  device, including a self-envelope for the writer. This prevents a writer
+  from advancing the shared collection to an epoch that another registered
+  device cannot decrypt.
+- A collection may remain at its current epoch or advance exactly one epoch;
+  skipped generations and rollback are rejected. Rotation readiness is checked
+  inside the sync write transaction before the collection version advances.
+- Android repository now provisions a fresh collection key as distinct
+  ephemeral-X25519/HKDF/AES-GCM envelopes to each supplied device public key,
+  including the sender's own device, and verifies server readiness.
+- Android repository now offers a guarded rotation operation: it validates
+  and decrypts the previous payload using the old key/epoch, verifies that
+  every active registered device has a new-epoch envelope, encrypts the
+  plaintext under the new key/epoch, and submits the new ciphertext through
+  ordinary version-checked sync.
+- Plaintext buffers are zeroed after the re-encryption operation. Collection
+  keys remain caller-owned byte arrays and must be cleared by the caller when
+  no longer needed.
+- This is a rotation primitive, not a complete recovery/revocation system.
+  Old envelopes and keys are intentionally immutable/retained; devices that
+  previously copied an old key cannot be made to forget it. Revocation requires
+  a new epoch, exclusion of the revoked device from provisioning, and a policy
+  for data that was already decrypted/copied. Concurrent rotation coordination,
+  durable key custody/recovery, key-version replacement recovery, UX, desktop
+  parity, and end-to-end acceptance checks remain open.
+- No tests or builds were run because verification is deferred.
