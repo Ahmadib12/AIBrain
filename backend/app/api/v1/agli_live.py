@@ -402,11 +402,10 @@ async def live_translation_stream(websocket: WebSocket, session_id: UUID) -> Non
                     raise LiveTranslationPipelineError("Session utterance quota or consent is unavailable") from None
                 result = None
                 cancellation = getattr(state, "agli_cancellation", None)
-                cancellation_task = (
-                    await cancellation.register_current_task(session_id)
-                    if cancellation is not None else None
-                )
+                cancellation_task = None
                 try:
+                    if cancellation is not None:
+                        cancellation_task = await cancellation.register_current_task(session_id)
                     result = await coordinator.translate_utterance(
                         user_id=user["id"],
                         session_id=session_id,
