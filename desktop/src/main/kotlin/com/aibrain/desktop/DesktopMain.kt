@@ -373,7 +373,15 @@ private class DesktopWindow : JFrame("AIBrain") {
                 client.cancelMultiAgentPlan(currentToken, planId)
                 SwingUtilities.invokeLater { status.text = "Multi-agent plan cancelled" }
             } catch (error: Throwable) {
-                SwingUtilities.invokeLater { showError(error); status.text = "Plan cancellation failed" }
+                if (error is SessionExpiredException) {
+                    token = null
+                    conversation.clear()
+                    vault.clear()
+                }
+                SwingUtilities.invokeLater {
+                    status.text = if (error is SessionExpiredException) "Session expired; sign in again" else "Plan cancellation failed"
+                    showError(error)
+                }
             }
         }.start()
     }
