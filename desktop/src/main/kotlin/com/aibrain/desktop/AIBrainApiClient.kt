@@ -848,6 +848,9 @@ class AIBrainApiClient(baseUrl: String) {
             buildJsonObject { put("decision", decision); put("reason", "") }, token)
     }
 
+    fun refreshAutomationRun(token: String, runId: String): JsonObject =
+        request("POST", "/api/v1/automation/runs/$runId/refresh", token = token)
+
     fun prepareAutomationRun(token: String, runId: String): JsonObject =
         request("POST", "/api/v1/automation/runs/$runId/prepare", token = token)
 
