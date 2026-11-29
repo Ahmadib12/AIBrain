@@ -819,6 +819,81 @@ class RedisAGLIEventSubscription:
         with suppress(Exception):
             await self._pubsub.aclose()
 
+
+class RedisAGLIWebSocketPeerConnection:
+    """Lease-fenced Redis peer relay binding for one authenticated WebSocket.
+
+    The caller supplies the other participant's authenticated ID from its
+    lifecycle/peer-directory adapter. This object owns the Redis lease and
+    subscription, and exposes explicit acknowledge-after-send semantics.
+    """
+
+    def __init__(self, store: RedisAGLILeaseStore, lease: RedisLease, peer_id: str, subscription):
+        self._store = store
+        self.lease = lease
+        self.peer_id = peer_id
+        self._subscription = subscription
+        self._closed = False
+        self._renew_task: asyncio.Task | None = None
+
+    @classmethod
+    async def open(
+        cls, store: RedisAGLILeaseStore, session_id: UUID,
+        user_id: str, peer_id: str, fencing_token: str,
+    ) -> "RedisAGLIWebSocketPeerConnection":
+        if not peer_id or peer_id == user_id:
+            raise LiveTranslationError("Invalid AGLI peer identity")
+        lease = await store.acquire(session_id, user_id, fencing_token)
+        try:
+            subscription = await store.subscribe_peer_events(
+                session_id, user_id, fencing_token
+            )
+        except Exception:
+            await store.release(lease)
+            raise
+        connection = cls(store, lease, peer_id, subscription)
+        connection._renew_task = asyncio.create_task(connection._renew_loop())
+        return connection
+
+    async def _renew_loop(self) -> None:
+        interval = max(0.25, self._store._lease_ttl_ms / 3000)
+        try:
+            while not self._closed:
+                await asyncio.sleep(interval)
+                await self._store.renew(self.lease)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            self._closed = True
+            raise LiveTranslationError("AGLI shared transport lease renewal failed") from exc
+
+    async def publish(self, event: dict) -> int:
+        if self._closed:
+            raise LiveTranslationError("AGLI shared transport is closed")
+        return await self._store.publish_peer_event(self.lease, self.peer_id, event)
+
+    async def receive(self, timeout: float = 1.0) -> dict | None:
+        if self._closed:
+            raise LiveTranslationError("AGLI shared transport is closed")
+        return await self._subscription.receive(timeout)
+
+    async def acknowledge(self, event_id: str) -> None:
+        if self._closed:
+            raise LiveTranslationError("AGLI shared transport is closed")
+        await self._subscription.acknowledge(event_id)
+
+    async def close(self) -> None:
+        if self._closed and self._renew_task is None:
+            return
+        self._closed = True
+        if self._renew_task is not None:
+            self._renew_task.cancel()
+            await asyncio.gather(self._renew_task, return_exceptions=True)
+            self._renew_task = None
+        await self._subscription.close()
+        await self._store.release(self.lease)
+
+
 class RedisAGLICancellationHub:
     """Worker-local task registry driven by durable Redis terminal state.
 
