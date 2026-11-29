@@ -16,7 +16,7 @@ import re
 import asyncio
 from contextlib import suppress
 from dataclasses import dataclass
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
@@ -660,8 +660,8 @@ class RedisAGLILeaseStore:
         if status != "ok":
             self._raise_status(status)
         sequence = int(result[1])
-        if int(result[2]) != 1:
-            raise LiveTranslationError("Peer transport is not attached to exactly one worker")
+        if int(result[2]) < 1:
+            raise LiveTranslationError("Peer transport is not attached to a worker")
         ack_key = self._event_ack_key(lease.session_id, recipient_key, event_id)
         deadline = asyncio.get_running_loop().time() + ack_timeout
         while asyncio.get_running_loop().time() < deadline:
@@ -673,12 +673,33 @@ class RedisAGLILeaseStore:
             await asyncio.sleep(0.02)
         raise LiveTranslationError("Peer transport did not acknowledge event delivery")
 
-    async def subscribe_peer_events(self, session_id: UUID, participant_id: str):
-        """Create a worker-local Pub/Sub subscription for one authenticated peer."""
+    async def subscribe_peer_events(
+        self, session_id: UUID, participant_id: str, fencing_token: str
+    ):
+        """Subscribe only while holding the current participant transport lease."""
         state = await self.read_session(session_id, participant_id)
         participant_key = self._participant_field_prefix(participant_id)
         if state.get(f"{participant_key}:audio_consent") != "1":
             raise LiveTranslationError("Participant audio consent is required")
+        if not fencing_token or len(fencing_token) > 128:
+            raise LiveTranslationError("Invalid recipient transport fencing token")
+        try:
+            current_token, lease_until = await self._redis.hmget(
+                self._state_key(session_id),
+                f"{participant_key}:lease_token",
+                f"{participant_key}:lease_until_ms",
+            )
+            seconds, microseconds = await self._redis.time()
+        except RedisError:
+            raise LiveTranslationError("AGLI shared event relay is unavailable") from None
+        now_ms = int(seconds) * 1000 + int(microseconds) // 1000
+        if (
+            current_token is None
+            or self._text(current_token) != fencing_token
+            or lease_until is None
+            or int(self._text(lease_until)) <= now_ms
+        ):
+            raise LiveTranslationError("Recipient transport lease is stale")
         pubsub = self._redis.pubsub()
         channel = self._event_channel(session_id, participant_key)
         try:
@@ -689,6 +710,8 @@ class RedisAGLILeaseStore:
             raise LiveTranslationError("AGLI shared event relay is unavailable") from None
         return RedisAGLIEventSubscription(
             redis=self._redis, pubsub=pubsub, channel=channel,
+            state_key=self._state_key(session_id),
+            participant_key=participant_key, fencing_token=fencing_token,
             ack_prefix=f"{self._prefix}:event-ack:{session_id}:{participant_key}:",
         )
 
@@ -714,15 +737,47 @@ class RedisAGLILeaseStore:
 class RedisAGLIEventSubscription:
     """Ephemeral subscriber; acknowledgement follows successful WebSocket send."""
 
-    def __init__(self, *, redis, pubsub, channel: str, ack_prefix: str) -> None:
+    def __init__(
+        self, *, redis, pubsub, channel: str, state_key: str,
+        participant_key: str, fencing_token: str, ack_prefix: str
+    ) -> None:
         self._redis = redis
         self._pubsub = pubsub
         self._channel = channel
+        self._state_key = state_key
+        self._participant_key = participant_key
+        self._fencing_token = fencing_token
         self._ack_prefix = ack_prefix
+
+    async def _assert_current_lease(self) -> None:
+        try:
+            token, lease_until, status, expires_at = await self._redis.hmget(
+                self._state_key,
+                f"{self._participant_key}:lease_token",
+                f"{self._participant_key}:lease_until_ms",
+                "status",
+                "expires_at_ms",
+            )
+            seconds, microseconds = await self._redis.time()
+        except RedisError:
+            raise LiveTranslationError("AGLI shared event relay is unavailable") from None
+        now_ms = int(seconds) * 1000 + int(microseconds) // 1000
+        if (
+            token is None or self._redis_text(token) != self._fencing_token
+            or lease_until is None or int(self._redis_text(lease_until)) <= now_ms
+            or status is None or self._redis_text(status) != "active"
+            or expires_at is None or int(self._redis_text(expires_at)) <= now_ms
+        ):
+            raise LiveTranslationError("Recipient transport lease is stale")
+
+    @staticmethod
+    def _redis_text(value: object) -> str:
+        return value.decode("utf-8") if isinstance(value, bytes) else str(value)
 
     async def receive(self, timeout: float = 1.0) -> dict | None:
         if not 0.05 <= timeout <= 30.0:
             raise LiveTranslationError("AGLI event receive timeout is invalid")
+        await self._assert_current_lease()
         try:
             message = await self._pubsub.get_message(
                 ignore_subscribe_messages=True, timeout=timeout
@@ -731,6 +786,7 @@ class RedisAGLIEventSubscription:
             raise LiveTranslationError("AGLI shared event relay is unavailable") from None
         if message is None:
             return None
+        await self._assert_current_lease()
         try:
             event = json.loads(message["data"])
         except (KeyError, TypeError, ValueError):
@@ -747,6 +803,7 @@ class RedisAGLIEventSubscription:
     async def acknowledge(self, event_id: str) -> None:
         if not isinstance(event_id, str) or len(event_id) != 36:
             raise LiveTranslationError("Invalid AGLI peer event acknowledgement")
+        await self._assert_current_lease()
         try:
             await self._redis.set(self._ack_prefix + event_id, "1", ex=5)
         except RedisError:
