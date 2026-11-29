@@ -9,6 +9,12 @@ on:
       - "desktop/**"
       - ".github/workflows/desktop.yml"
 
+# A push and pull_request can target the same branch commit. Keep only the
+# newest desktop validation queued for this branch to avoid runner starvation.
+concurrency:
+  group: desktop-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
