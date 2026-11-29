@@ -448,6 +448,7 @@ class LiveTranslationSessionManager:
             if user_id not in session.participants:
                 raise LiveTranslationError("Live translation session was not found")
             session.status = LiveTranslationStatus.CLOSED
+            self._cancel_pipeline_tasks_locked(session_id)
             self._revoke_all_consent(session)
             self._notify_closed(session)
             return self._snapshot(session)
