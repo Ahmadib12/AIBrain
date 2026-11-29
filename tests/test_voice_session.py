@@ -65,3 +65,13 @@ def test_voice_session_capacity_is_bounded() -> None:
     manager.create("owner-1", request)
     with pytest.raises(VoiceSessionError, match="capacity"):
         manager.create("owner-2", request)
+
+
+
+def test_closed_sessions_release_registry_capacity() -> None:
+    manager = VoiceSessionManager(max_sessions=1)
+    request = VoiceSessionCreate(explicit_audio_consent=True)
+    first = manager.create("owner-1", request)
+    manager.close("owner-1", first.session_id)
+    second = manager.create("owner-2", request)
+    assert second.status == VoiceSessionStatus.ACTIVE
