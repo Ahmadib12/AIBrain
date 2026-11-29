@@ -363,6 +363,18 @@ async def read_sync_key_envelopes(device_id: str, collection: str,
         raise HTTPException(status_code=400, detail=str(exc)) from None
 
 
+@router.get("/sync/key-rotation/{collection}/{epoch}")
+async def automation_key_rotation_status(
+    collection: str, epoch: int, user: dict = Depends(get_current_user),
+) -> dict:
+    try:
+        return _repo().key_rotation_status(
+            user["id"], collection=collection, epoch=epoch,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+
+
 @router.put("/sync")
 async def sync_encrypted_automation_state(request: EncryptedSyncRequest,
                                           user: dict = Depends(get_current_user)) -> dict:
