@@ -587,6 +587,7 @@ private fun AccountScreen(repository: AIBrainRepository, onUnauthorized: () -> U
     var sessions by remember { mutableStateOf(listOf<Map<String, kotlinx.serialization.json.JsonElement>>()) }
     var events by remember { mutableStateOf(listOf<Map<String, kotlinx.serialization.json.JsonElement>>()) }
     var pendingRevoke by remember { mutableStateOf<String?>(null) }
+    var showClearHistoryDialog by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -637,6 +638,25 @@ private fun AccountScreen(repository: AIBrainRepository, onUnauthorized: () -> U
         }
     }
 
+    if (showClearHistoryDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearHistoryDialog = false },
+            title = { Text("Clear local conversation history?") },
+            text = { Text("This permanently removes the encrypted chat transcript stored on this device. It does not delete server-side data.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    repository.clearConversationHistory()
+                    showClearHistoryDialog = false
+                }) { Text("Clear history") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearHistoryDialog = false }) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
+
     if (pendingRevoke != null) {
         AlertDialog(
             onDismissRequest = { pendingRevoke = null },
@@ -660,6 +680,9 @@ private fun AccountScreen(repository: AIBrainRepository, onUnauthorized: () -> U
         Button(enabled = !loading, onClick = ::refresh) {
             Text(if (loading) "Refreshing..." else "Refresh sessions and security events")
         }
+        TextButton(onClick = { showClearHistoryDialog = true }) {
+            Text("Clear local conversation history")
+        }
         LazyColumn(modifier = Modifier.weight(1f)) {
             item { Text("Active sessions") }
             items(sessions) { session ->
@@ -669,7 +692,8 @@ private fun AccountScreen(repository: AIBrainRepository, onUnauthorized: () -> U
                     Column(modifier = Modifier.padding(12.dp)) {
                         Text(if (current) "This device • current session" else "Signed-in device")
                         Text("Created: ${displayValue(session, "created_at")}")
-                        Text("Last active: ${displayValue(session, "last_seen_at")}")
+                        Text("Authentication: ${displayValue(session, "auth_method")}")
+                        Text("Device reference: ${displayValue(session, "device_id")}")
                         Text("Expires: ${displayValue(session, "expires_at")}")
                         if (!current && ref != "Not available") {
                             TextButton(onClick = { pendingRevoke = ref }) {
