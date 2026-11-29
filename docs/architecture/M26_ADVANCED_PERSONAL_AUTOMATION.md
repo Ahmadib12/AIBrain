@@ -629,3 +629,12 @@ An owner can now explicitly execute a workflow step only after the step has a no
 - Existing external dispatch remains one-shot: the request ID is the stable idempotency key, payload mismatch and concurrent same-key deduplication are required for provider-enforced mode, and transport errors remain `outcome_unknown` with no automatic retry.
 - Production adapter readiness continues to require provider-enforced idempotency, outcome lookup support, and matching trusted conformance evidence. No production adapter or workflow state-changing dispatcher is enabled by this change.
 - Regression coverage is authored for expired and malformed binding timestamps; tests remain intentionally unrun.
+
+### M26B explicit provider-outcome reconciliation
+
+- A provider lookup remains an immutable observation/audit event; it does not itself change the tool request or execution-attempt state.
+- The repository now supports a separate owner-confirmed reconciliation transition. It requires the exact lookup authorization, a still-`outcome_unknown` request and attempt, a definitive `succeeded` or `failed` observation, and a non-empty provider evidence reference.
+- Successful lookup observations retain the bounded provider result for owner review. Only after explicit owner confirmation does one transaction move the tool request to `completed`/`failed`, the authoritative tool attempt to `succeeded`/`failed`, and append an `outcome_reconciled` audit event.
+- An `unknown` lookup, missing evidence, missing success result, mismatched authorization, stale request state, or absent owner confirmation cannot resolve the attempt. No retry, compensation, or external side effect is triggered by reconciliation.
+- Workflow progress continues to consume only the authoritative tool request state. Once the owner confirms a definitive outcome, the existing workflow reconciliation path may project that state onto the workflow step; provider lookup alone cannot complete a workflow.
+- The repository/dispatcher primitive is implemented, but no user-facing API or Android/Desktop review surface is wired yet. Regression coverage is authored and remains unrun.
