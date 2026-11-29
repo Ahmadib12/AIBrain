@@ -44,7 +44,7 @@ object AutomationSyncPayloadCrypto {
         require(collectionKey.size == KEY_BYTES) { "Collection key must be 256 bits" }
         require(plaintext.size <= 240 * 1024) { "Sync plaintext exceeds the permitted size" }
         validateContext(ownerId, deviceId, collection, baseVersion, encryptionEpoch)
-        val aad = associatedData(ownerId, deviceId, collection, encryptionEpoch)
+        val aad = associatedData(ownerId, collection, encryptionEpoch)
         val key = deriveKey(collectionKey, aad)
         try {
             val nonce = ByteArray(NONCE_BYTES).also(random::nextBytes)
@@ -109,7 +109,7 @@ object AutomationSyncPayloadCrypto {
         }
         val nonce = ByteArray(NONCE_BYTES).also(buffer::get)
         val encrypted = ByteArray(buffer.remaining()).also(buffer::get)
-        val aad = associatedData(ownerId, deviceId, collection, encodedEpoch)
+        val aad = associatedData(ownerId, collection, encodedEpoch)
         val key = deriveKey(collectionKey, aad)
         try {
             val cipher = Cipher.getInstance(AES_GCM)
@@ -134,12 +134,10 @@ object AutomationSyncPayloadCrypto {
 
     private fun associatedData(
         ownerId: String,
-        deviceId: String,
         collection: String,
         epoch: Long,
     ): ByteArray {
         val canonical = "{\"collection\":\"${escape(collection)}\","
-            + "\"device_id\":\"${escape(deviceId)}\","
             + "\"encryption_epoch\":$epoch,"
             + "\"owner_id\":\"${escape(ownerId)}\","
             + "\"version\":$FORMAT_VERSION}"
