@@ -26,26 +26,15 @@ class FakeTranslationEngine:
 
 
 def _local_translation_profile(state):
-    profile = next(
-        (
-            item
-            for item in state.agli_engines.list_profiles()
-            if item.capability == LanguageCapability.TEXT_TRANSLATION
-            and item.execution_location == EngineExecutionLocation.LOCAL
-            and {"en", "fr"}.issubset(set(item.supported_languages))
-        ),
-        None,
+    profile = EngineCapabilityProfile(
+        engine_id="agli-test-translator",
+        engine_version="1",
+        capability=LanguageCapability.TEXT_TRANSLATION,
+        state=EngineCapabilityState.AVAILABLE,
+        execution_location=EngineExecutionLocation.LOCAL,
+        supported_languages=("en", "fr"),
     )
-    if profile is None:
-        profile = EngineCapabilityProfile(
-            engine_id="agli-test-translator",
-            engine_version="1",
-            capability=LanguageCapability.TEXT_TRANSLATION,
-            state=EngineCapabilityState.AVAILABLE,
-            execution_location=EngineExecutionLocation.LOCAL,
-            supported_languages=("en", "fr"),
-        )
-        state.agli_engines.register(profile, FakeTranslationEngine())
+    state.agli_engines.register(profile, FakeTranslationEngine())
     return profile
 
 
