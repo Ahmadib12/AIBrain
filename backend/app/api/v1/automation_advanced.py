@@ -1,5 +1,6 @@
 from typing import Literal
 import sqlite3
+import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
@@ -146,10 +147,17 @@ async def create_step_authorization_request(
             request = get_app_state().tool_requests.get(
                 user["id"], step["tool_request_id"]
             )
+            refreshed = _repo().refresh_run_progress(
+                user["id"], run_id, get_app_state().tool_requests
+            )
+            refreshed_step = next(
+                item for item in refreshed["items"] if item["node_id"] == node_id
+            )
             return {
                 "run_id": run_id, "node_id": node_id,
                 "tool_request_id": request["id"],
                 "tool_status": request["status"], "reused": True,
+                "step_status": refreshed_step["status"],
                 "dispatch_started": False,
             }
         if step["status"] not in {"awaiting_authorization", "ready"}:
@@ -166,6 +174,9 @@ async def create_step_authorization_request(
         )
         bound = _repo().bind_step_tool_request(
             user["id"], run_id, node_id, proposal["id"]
+        )
+        bound = _repo().refresh_run_progress(
+            user["id"], run_id, get_app_state().tool_requests
         )
         return {
             "run_id": run_id, "node_id": node_id,
@@ -222,11 +233,38 @@ async def execute_read_only_workflow_step(
             raise PermissionError(
                 "Only read-only steps can execute here; state-changing execution remains disabled"
             )
-        result = _get_tool_gateway().execute(
-            {"id": request["id"], "user_id": user["id"]},
-            user_id=user["id"],
+        worker_id = f"workflow-api-{uuid.uuid4().hex}"
+        lease = _repo().acquire_step_execution_lease(
+            user["id"], run_id, node_id, worker_id,
+            lease_seconds=60,
         )
-        refreshed = _repo().refresh_run_progress(user["id"], run_id, state.tool_requests)
+        if not lease["acquired"]:
+            raise PermissionError("Workflow step is already leased by another execution worker")
+        fencing_token = lease["fencing_token"]
+        try:
+            _repo().renew_step_execution_lease(
+                user["id"], run_id, node_id, worker_id, fencing_token,
+                lease_seconds=60,
+            )
+            result = _get_tool_gateway().execute(
+                {"id": request["id"], "user_id": user["id"]},
+                user_id=user["id"],
+            )
+            _repo().renew_step_execution_lease(
+                user["id"], run_id, node_id, worker_id, fencing_token,
+                lease_seconds=60,
+            )
+            refreshed = _repo().refresh_run_progress(user["id"], run_id, state.tool_requests)
+        finally:
+            try:
+                _repo().release_step_execution_lease(
+                    user["id"], run_id, node_id, worker_id, fencing_token,
+                )
+            except PermissionError:
+                # The lease may have expired or been reclaimed. It must not
+                # permit stale completion reporting; the ledger/recovery worker
+                # remains authoritative.
+                pass
         return {
             "run_id": run_id,
             "node_id": node_id,

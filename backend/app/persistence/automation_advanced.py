@@ -525,6 +525,65 @@ class AdvancedAutomationRepository:
                              "fencing_token": fencing_token}, run_id)
         return {"released": True, "fencing_token": fencing_token}
 
+    def reconcile_expired_step_execution_leases(self, *, limit: int = 100,
+                                                now: datetime | None = None) -> int:
+        """Clear expired step leases without dispatching or changing outcomes."""
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 500:
+            raise ValueError("Lease reconciliation limit must be between 1 and 500")
+        instant = now or datetime.now(timezone.utc)
+        if instant.tzinfo is None or instant.utcoffset() is None:
+            raise ValueError("Lease clock must be timezone-aware")
+        now_text = instant.astimezone(timezone.utc).isoformat()
+        rows = self.database.connect().execute(
+            """SELECT user_id,run_id,node_id,worker_id,fencing_token,lease_until
+               FROM automation_step_execution_leases
+               WHERE worker_id IS NOT NULL AND lease_until <= ?
+               ORDER BY lease_until,rowid LIMIT ?""",
+            (now_text, limit),
+        ).fetchall()
+        reclaimed = 0
+        for row in rows:
+            with self.database.transaction(immediate=True):
+                lease_sql = """SELECT worker_id,fencing_token,lease_until
+                               FROM automation_step_execution_leases
+                               WHERE user_id=? AND run_id=? AND node_id=?"""
+                if getattr(self.database, "dialect", "sqlite") == "postgresql":
+                    lease_sql += " FOR UPDATE"
+                lease = self.database.connect().execute(
+                    lease_sql,
+                    (row["user_id"], row["run_id"], row["node_id"]),
+                ).fetchone()
+                if lease is None:
+                    continue
+                lease_until = lease["lease_until"]
+                if lease_until is None or datetime.fromisoformat(lease_until) > instant:
+                    continue
+                cursor = self.database.connect().execute(
+                    """UPDATE automation_step_execution_leases
+                       SET worker_id=NULL,lease_until=NULL,updated_at=?
+                       WHERE user_id=? AND run_id=? AND node_id=? AND worker_id=?
+                         AND fencing_token=?""",
+                    (now_text, row["user_id"], row["run_id"], row["node_id"],
+                     lease["worker_id"], lease["fencing_token"]),
+                )
+                if cursor.rowcount != 1:
+                    continue
+                run = self.database.connect().execute(
+                    "SELECT workflow_id FROM automation_runs WHERE id=? AND user_id=?",
+                    (row["run_id"], row["user_id"]),
+                ).fetchone()
+                if run is not None:
+                    self._event(
+                        row["user_id"], run["workflow_id"],
+                        "step.execution_lease_expired",
+                        {"node_id": row["node_id"],
+                         "worker_id": lease["worker_id"],
+                         "fencing_token": lease["fencing_token"]},
+                        row["run_id"],
+                    )
+                reclaimed += 1
+        return reclaimed
+
     def reconcile_accepted_runs(self, tool_requests, *, limit: int = 100) -> int:
         """Refresh accepted prepared runs from the authoritative tool ledger.
 

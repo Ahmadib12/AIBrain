@@ -13,6 +13,7 @@ from backend.app.persistence.memory_retention import MemoryRetentionWorker
 from backend.app.persistence.automation_worker import (
     AutomationSchedulerWorker,
     AutomationRunReconciliationWorker,
+    AutomationStepLeaseRecoveryWorker,
 )
 from backend.app.persistence.integration_expiry import IntegrationConnectionExpiryWorker
 from backend.app.persistence.integration_dispatch_recovery import IntegrationDispatchRecoveryWorker
@@ -42,6 +43,10 @@ async def lifespan(app: FastAPI):
     automation_reconciliation_worker = AutomationRunReconciliationWorker(
         state.automation_advanced,
         state.tool_requests,
+        interval_seconds=settings.automation_scheduler_interval_seconds,
+    )
+    automation_lease_recovery_worker = AutomationStepLeaseRecoveryWorker(
+        state.automation_advanced,
         interval_seconds=settings.automation_scheduler_interval_seconds,
     )
     integration_expiry_worker = IntegrationConnectionExpiryWorker(
@@ -77,6 +82,7 @@ async def lifespan(app: FastAPI):
         await memory_retention_worker.start()
         await automation_worker.start()
         await automation_reconciliation_worker.start()
+        await automation_lease_recovery_worker.start()
         await integration_expiry_worker.start()
         await integration_dispatch_recovery_worker.start()
         if worker_supervision is not None:
@@ -106,15 +112,18 @@ async def lifespan(app: FastAPI):
                                 await automation_reconciliation_worker.stop()
                             finally:
                                 try:
-                                    await memory_retention_worker.stop()
+                                    await automation_lease_recovery_worker.stop()
                                 finally:
                                     try:
-                                        await recovery_worker.stop()
+                                        await memory_retention_worker.stop()
                                     finally:
                                         try:
-                                            await state.shutdown()
+                                            await recovery_worker.stop()
                                         finally:
-                                            reset_app_state()
+                                            try:
+                                                await state.shutdown()
+                                            finally:
+                                                reset_app_state()
 
 
 app = FastAPI(

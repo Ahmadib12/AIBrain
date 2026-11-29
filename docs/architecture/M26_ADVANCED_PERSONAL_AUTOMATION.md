@@ -532,6 +532,14 @@ All of this remains M26. Do not start M27 until the remaining implementation and
 
 An owner can now explicitly execute a workflow step only after the step has a normal gateway-created request, the request is approved under the existing policy, and every dependency is definitively completed. The API delegates execution to the existing ToolExecutionGateway and checks the registered tool contract is READ_ONLY. Android and desktop expose an explicit owner action for this path. State-changing and consequential workflow steps remain non-executable until the full human/passkey execution lifecycle and trusted runner/dispatcher are implemented; workflow acceptance never substitutes for those controls.
 
+## M26B follow-through — fenced execution lease recovery
+
+- Explicit owner-triggered read-only workflow execution now acquires a persistent execution lease, renews it around gateway execution, and releases it after completion.
+- Lease ownership is fenced by a monotonic token. A stale worker cannot renew or release a lease after another worker has reclaimed it.
+- A supervised lease-recovery worker clears expired step leases and emits an audit event. It does not dispatch, approve, retry, compensate, or infer provider outcomes.
+- State-changing and consequential workflow dispatch remain disabled. Read-only execution remains inside the existing gateway and tool contract lifecycle.
+- Regression cases cover direct fenced execution and expired-lease reclamation without dispatch.
+
 ## M26 follow-through — trigger proposals and local collection-key custody
 
 - Trigger consent can now be explicitly bound to one owner-activated workflow. The consent record is owner-scoped and source-specific; a paused or archived workflow does not receive new run proposals.

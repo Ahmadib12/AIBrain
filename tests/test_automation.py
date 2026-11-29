@@ -352,3 +352,112 @@ def test_workflow_execution_lease_fencing_rejects_stale_worker(client, auth_head
         now=start + timedelta(seconds=33),
     )
     assert released["released"] is True
+
+
+def test_explicit_read_only_workflow_execution_uses_and_releases_lease(client, auth_headers):
+    state = get_app_state()
+    owner_id = state.identity.resolve_token(
+        auth_headers["Authorization"].removeprefix("Bearer ")
+    )["id"]
+    created = state.automation_advanced.create_graph_workflow(
+        owner_id,
+        name="Fenced read-only execution",
+        description="Executes only through the owner action and gateway",
+        trigger_type="interval",
+        trigger={"interval_seconds": 3600},
+        graph={
+            "version": 1,
+            "nodes": [{
+                "id": "echo-step",
+                "tool_id": "echo",
+                "arguments": {"text": "bounded workflow result"},
+                "depends_on": [],
+            }],
+        },
+    )
+    workflow_id = created["workflow"]["id"]
+    activated = state.automations.activate(owner_id, workflow_id, confirmed=True)
+    due = datetime.fromisoformat(activated["next_run_at"]) + timedelta(seconds=1)
+    assert state.automations.enqueue_due(now=due) == 1
+    run = state.automations.list_runs(owner_id)[0]
+    state.automations.review_run(owner_id, run["id"], decision="accept")
+    state.automation_advanced.prepare_run(owner_id, run["id"])
+
+    authorized = client.post(
+        f"/api/v1/automation/runs/{run['id']}/steps/echo-step/authorization-request",
+        headers=auth_headers,
+    )
+    assert authorized.status_code == 201
+
+    executed = client.post(
+        f"/api/v1/automation/runs/{run['id']}/steps/echo-step/execute",
+        headers=auth_headers,
+    )
+    assert executed.status_code == 200
+    assert executed.json()["status"] == "completed"
+    assert executed.json()["result"]["result"]["text"] == "bounded workflow result"
+
+    lease = state.database.connect().execute(
+        """SELECT worker_id,fencing_token,lease_until
+           FROM automation_step_execution_leases
+           WHERE user_id=? AND run_id=? AND node_id='echo-step'""",
+        (owner_id, run["id"]),
+    ).fetchone()
+    assert lease["worker_id"] is None
+    assert lease["lease_until"] is None
+
+
+def test_expired_workflow_execution_lease_is_reclaimed_without_dispatch(client, auth_headers):
+    state = get_app_state()
+    owner_id = state.identity.resolve_token(
+        auth_headers["Authorization"].removeprefix("Bearer ")
+    )["id"]
+    created = state.automation_advanced.create_graph_workflow(
+        owner_id,
+        name="Expired lease recovery",
+        description="Expired execution leases are cleared safely",
+        trigger_type="interval",
+        trigger={"interval_seconds": 3600},
+        graph={
+            "version": 1,
+            "nodes": [{
+                "id": "recovery-step",
+                "tool_id": "echo",
+                "arguments": {"text": "not automatically dispatched"},
+            }],
+        },
+    )
+    workflow_id = created["workflow"]["id"]
+    activated = state.automations.activate(owner_id, workflow_id, confirmed=True)
+    due = datetime.fromisoformat(activated["next_run_at"]) + timedelta(seconds=1)
+    assert state.automations.enqueue_due(now=due) == 1
+    run = state.automations.list_runs(owner_id)[0]
+    state.automations.review_run(owner_id, run["id"], decision="accept")
+    state.automation_advanced.prepare_run(owner_id, run["id"])
+    with state.database.transaction(immediate=True):
+        state.database.connect().execute(
+            """UPDATE automation_run_steps SET status='ready'
+               WHERE user_id=? AND run_id=? AND node_id='recovery-step'""",
+            (owner_id, run["id"]),
+        )
+
+    start = datetime(2000, 1, 1, tzinfo=timezone.utc)
+    lease = state.automation_advanced.acquire_step_execution_lease(
+        owner_id, run["id"], "recovery-step", "crashed-worker",
+        lease_seconds=30, now=start,
+    )
+    assert lease["acquired"] is True
+
+    reclaimed = state.automation_advanced.reconcile_expired_step_execution_leases(
+        limit=100,
+        now=start + timedelta(seconds=31),
+    )
+    assert reclaimed == 1
+    row = state.database.connect().execute(
+        """SELECT worker_id,lease_until
+           FROM automation_step_execution_leases
+           WHERE user_id=? AND run_id=? AND node_id='recovery-step'""",
+        (owner_id, run["id"]),
+    ).fetchone()
+    assert row["worker_id"] is None
+    assert row["lease_until"] is None
