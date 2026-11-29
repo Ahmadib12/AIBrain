@@ -133,6 +133,13 @@ local old_until = tonumber(redis.call('HGET', KEYS[1], prefix .. ':lease_until_m
 if old_until > now_ms then return {'busy'} end
 local lease_until = now_ms + tonumber(ARGV[3])
 local previous_state = redis.call('HGET', KEYS[1], prefix .. ':transport_state')
+if previous_state == 'connected' and old_until > 0 then
+  previous_state = 'disconnected'
+  redis.call('HSET', KEYS[1],
+    prefix .. ':transport_state', 'disconnected',
+    prefix .. ':transport_disconnect_reason', 'lease_expired',
+    prefix .. ':transport_disconnected_at_ms', tostring(now_ms))
+end
 if previous_state == 'disconnected' then
   redis.call('HINCRBY', KEYS[1], prefix .. ':transport_recovery_generation', 1)
   redis.call('HSET', KEYS[1],
