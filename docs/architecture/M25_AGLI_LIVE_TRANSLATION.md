@@ -3,7 +3,7 @@
 Status: Implementation in progress
 Branch: `feat/m25-agli-live-translation`
 Base: `feat/m24-test-verification`
-Pull request: To be opened as a draft after the implementation workstream is assembled
+Pull request: #25 (open draft; unmerged)
 Verification: Deferred to the dedicated test phase by project direction
 
 ## 1. Objective
@@ -72,7 +72,7 @@ The current AGLI `LIVE_TRANSLATION` capability is metadata only: the engine regi
 - The server replies with the negotiated protocol version and the participant's next expected client sequence, including when the peer is not connected yet.
 - Each binary audio frame begins with an unsigned 64-bit, big-endian sequence number followed by the PCM payload. Sequence numbers start at the server-issued cursor and increase by exactly one.
 - The `utterance.end` JSON control frame also consumes the next sequence number. Missing, duplicate, stale, out-of-order, malformed, or gapped sequences are rejected.
-- The sequence cursor is retained in the live participant session across WebSocket reconnects, so reconnecting does not reset replay protection.
+- The sequence cursor is retained in the live participant session across WebSocket reconnects, so reconnecting does not reset replay protection. Undelivered queued media/control events are discarded on transport detach rather than replayed into a new connection.
 - The server also assigns one strictly increasing outbound sequence across JSON events and binary synthesized-audio frames. Clients reject missing, duplicate, stale, or out-of-order sequenced messages. The reconnect handshake communicates the next expected server event sequence, including after the session has advanced.
 - Terminal close notifications remain sequenceable after consent revocation so clients can receive an ordered final event.
 - These sequence cursors are process-local; multi-worker durable ordering and shared coordination remain outstanding.
@@ -118,8 +118,8 @@ The current M25 branch now contains the first end-to-end implementation slice:
 - Hardened cloud-processing consent: selecting `cloud_allowed` requires separate explicit consent from the creator and the invited participant; the session enforces the participant gate independently of the creator's choice.
 - Added a trusted speech-recognition → exact AGLI translation engine → speech-synthesis coordinator. It reuses the existing M23 voice registry and AGLI engine executor; it does not create a parallel provider stack. Local/cloud policy is checked across all four speech stages and the translation engine, not only the translator.
 - Added composition-time provider-backed AGLI translators for configured non-mock providers. Each adapter calls one exact provider/model with fallback disabled. Local/cloud engine profiles are server-composed; no client can register an engine or provider.
-- Added authenticated engine discovery, live-session create/join/get/close routes, and an authenticated TLS-protected two-party WebSocket transport with bounded audio frames, peer backpressure, event delivery, and periodic authentication revalidation. Client audio frames now carry strictly monotonic 64-bit sequence numbers; the server rejects gaps/replays and preserves each participant's cursor across reconnects. Server JSON events and synthesized-audio frames share a separate monotonic 64-bit sequence; Android and desktop reject gaps/replays and resume from the reconnect cursor. Terminal close events remain sequenceable after consent revocation. The protocol negotiates version 1.
-- Added Android and desktop live-session controls and push-to-talk audio transports. The invitation token is shown once to the session creator and must be shared explicitly. Both clients disclose that this path is microphone-based and does not intercept arbitrary SIM/PSTN calls.
+- Added authenticated engine discovery, live-session create/join/get/close routes, and an authenticated TLS-protected two-party WebSocket transport with bounded audio frames, peer backpressure, event delivery, and periodic authentication revalidation. Client audio frames now carry strictly monotonic 64-bit sequence numbers; the server rejects gaps/replays and preserves each participant's cursor across reconnects. Server JSON events and synthesized-audio frames share a separate monotonic 64-bit sequence; Android and desktop reject gaps/replays and resume from the reconnect cursor. Terminal close events remain sequenceable after consent revocation. The protocol negotiates version 1. On transport detach, stale queued events are discarded while both sequence cursors remain monotonic.
+- Added Android and desktop live-session controls and push-to-talk audio transports. The invitation token is shown once to the session creator and must be shared explicitly. Both clients disclose that this path is microphone-based and does not intercept arbitrary SIM/PSTN calls. Both clients validate one monotonic server event/audio sequence and resume from the server-issued cursor on reconnect.
 - Added a provider-neutral call-audio bridge contract and authenticated capability-discovery endpoint. No call-audio adapter is registered by default.
 - Expanded language metadata to include Hausa, Kanuri, Chinese, Yoruba, Swahili, Hindi, Portuguese, German, and Russian. These catalogue entries remain **registered metadata**, not proof that a configured speech/translation provider supports them.
 
