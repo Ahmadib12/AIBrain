@@ -359,6 +359,10 @@ async def live_translation_stream(websocket: WebSocket, session_id: UUID) -> Non
                     raise WebSocketDisconnect(4401)
                 if current_owner.get("id") != user.get("id"):
                     raise WebSocketDisconnect(4401)
+                try:
+                    state.agli_live_sessions.begin_utterance(user["id"], session_id)
+                except LiveTranslationError:
+                    raise LiveTranslationPipelineError("Session utterance quota is exhausted") from None
                 result = await coordinator.translate_utterance(
                     user_id=user["id"],
                     session_id=session_id,
