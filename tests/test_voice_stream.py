@@ -28,6 +28,8 @@ def test_voice_stream_runs_authenticated_bounded_turn(
             streaming_input=True,
             streaming_output=True,
             supported_languages=("en",),
+            supported_audio_formats=("pcm_s16le_16000_mono",),
+            supported_output_audio_formats=("pcm_s16le_24000_mono",),
         ),
         speech_to_text=provider,
         text_to_speech=output_provider,
