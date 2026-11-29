@@ -349,6 +349,18 @@ class LiveTranslationSessionManager:
             if user_id != session.owner_id:
                 raise LiveTranslationError("Only the session owner may close the session")
             session.status = LiveTranslationStatus.CLOSED
+            self._revoke_all_consent(session)
+            self._notify_closed(session)
+            return self._snapshot(session)
+
+    def leave(self, user_id: str, session_id: UUID) -> LiveTranslationSnapshot:
+        """Any participant can withdraw consent and terminate the shared session."""
+        with self._lock:
+            session = self._active(session_id)
+            if user_id not in session.participants:
+                raise LiveTranslationError("Live translation session was not found")
+            session.status = LiveTranslationStatus.CLOSED
+            self._revoke_all_consent(session)
             self._notify_closed(session)
             return self._snapshot(session)
 
@@ -358,6 +370,7 @@ class LiveTranslationSessionManager:
             for session in self._sessions.values():
                 if session.owner_id == owner_id and session.status == LiveTranslationStatus.ACTIVE:
                     session.status = LiveTranslationStatus.CLOSED
+                    self._revoke_all_consent(session)
                     self._notify_closed(session)
                     closed += 1
         return closed
@@ -368,6 +381,7 @@ class LiveTranslationSessionManager:
             raise LiveTranslationError("Live translation session was not found")
         if session.status == LiveTranslationStatus.ACTIVE and self._clock() >= session.deadline:
             session.status = LiveTranslationStatus.EXPIRED
+            self._revoke_all_consent(session)
             self._notify_closed(session)
         if session.status != LiveTranslationStatus.ACTIVE:
             raise LiveTranslationError("Live translation session is not active")
@@ -377,6 +391,7 @@ class LiveTranslationSessionManager:
         for session in self._sessions.values():
             if session.status == LiveTranslationStatus.ACTIVE and self._clock() >= session.deadline:
                 session.status = LiveTranslationStatus.EXPIRED
+                self._revoke_all_consent(session)
                 self._notify_closed(session)
 
     def _prune_locked(self) -> None:
@@ -385,6 +400,13 @@ class LiveTranslationSessionManager:
             for session_id, session in self._sessions.items()
             if session.status == LiveTranslationStatus.ACTIVE
         }
+
+    @staticmethod
+    def _revoke_all_consent(session: _LiveSession) -> None:
+        for participant in session.participants.values():
+            participant.audio_consent = False
+            participant.cloud_processing_consent = False
+            participant.connected = False
 
     @staticmethod
     def _notify_closed(session: _LiveSession) -> None:
