@@ -645,7 +645,14 @@ async def logout(
                 "message": "A valid bearer token is required",
             },
         )
-    get_app_state().identity.revoke_token(token)
+    state = get_app_state()
+    try:
+        owner = state.identity.resolve_token(token)
+    except LookupError:
+        owner = None
+    if owner is not None:
+        state.voice_sessions.revoke_owner(owner["id"])
+    state.identity.revoke_token(token)
     return {"status": "logged_out"}
 
 
@@ -712,6 +719,9 @@ async def revoke_owned_session(
                 "message": "The requested active session was not found",
             },
         )
+    # Voice sessions are owner-scoped; revoking an account session closes all
+    # active voice sessions so no microphone/audio work outlives authentication.
+    get_app_state().voice_sessions.revoke_owner(user["id"])
     return {"status": "revoked", "session_ref": str(session_ref)}
 
 
@@ -724,5 +734,7 @@ async def me(user: dict = Depends(get_current_user)) -> dict:
 async def delete_account(
     user: dict = Depends(get_current_user),
 ) -> dict:
-    get_app_state().identity.delete_user(user["id"])
+    state = get_app_state()
+    state.voice_sessions.revoke_owner(user["id"])
+    state.identity.delete_user(user["id"])
     return {"deleted": True}
