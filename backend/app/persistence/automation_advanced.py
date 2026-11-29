@@ -264,6 +264,101 @@ class AdvancedAutomationRepository:
                         {"node_id": node_id, "tool_request_id": tool_request_id}, run_id)
         return self.get_run_steps(owner_id, run_id)
 
+    def refresh_run_progress(self, owner_id: str, run_id: str, tool_requests) -> dict:
+        """Project authoritative gateway outcomes onto workflow steps.
+
+        This is reconciliation only: it never dispatches, retries, or resolves
+        an unknown provider outcome. Dependencies advance only on completed.
+        """
+        with self.database.transaction(immediate=True):
+            run = self.database.connect().execute(
+                "SELECT workflow_id,status FROM automation_runs WHERE id=? AND user_id=?",
+                (run_id, owner_id),
+            ).fetchone()
+            if run is None:
+                raise LookupError("Automation run not found")
+            if run["status"] != "accepted":
+                return self.get_run_steps(owner_id, run_id)
+            rows = self.database.connect().execute(
+                """SELECT node_id,dependencies_json,deadline_at,status,tool_request_id
+                   FROM automation_run_steps WHERE run_id=? AND user_id=? ORDER BY rowid""",
+                (run_id, owner_id),
+            ).fetchall()
+            states = {row["node_id"]: row["status"] for row in rows}
+            now = _now()
+            changed = []
+            # First import only definitive/uncertain states from the normal gateway.
+            for row in rows:
+                current = row["status"]
+                request_id = row["tool_request_id"]
+                if not request_id or current in {"cancelled", "blocked"}:
+                    continue
+                try:
+                    request = tool_requests.get(owner_id, request_id)
+                except LookupError:
+                    target = "blocked"
+                else:
+                    target = {
+                        "pending": "awaiting_authorization",
+                        "approved": "ready",
+                        "executing": "running",
+                        "outcome_unknown": "outcome_unknown",
+                        "completed": "completed",
+                        "failed": "failed",
+                    }.get(request["status"], "blocked")
+                if target != current:
+                    self.database.connect().execute(
+                        """UPDATE automation_run_steps SET status=?,updated_at=?
+                           WHERE user_id=? AND run_id=? AND node_id=?""",
+                        (target, now, owner_id, run_id, row["node_id"]),
+                    )
+                    states[row["node_id"]] = target
+                    changed.append((row["node_id"], current, target))
+            # Then advance dependency gates. A dependent step is ready only
+            # after every dependency is definitively completed.
+            for row in rows:
+                node_id = row["node_id"]
+                current = states[node_id]
+                if current in {"completed", "failed", "running", "outcome_unknown", "cancelled"}:
+                    continue
+                if row["deadline_at"] is not None:
+                    try:
+                        if datetime.fromisoformat(row["deadline_at"]) <= datetime.now(timezone.utc):
+                            target = "blocked"
+                        else:
+                            target = None
+                    except ValueError:
+                        target = "blocked"
+                else:
+                    target = None
+                if target is None:
+                    deps = json.loads(row["dependencies_json"])
+                    dep_states = [states.get(dep, "blocked") for dep in deps]
+                    if any(value in {"failed", "cancelled", "blocked"} for value in dep_states):
+                        target = "blocked"
+                    elif all(value == "completed" for value in dep_states):
+                        target = "ready" if row["tool_request_id"] is None else current
+                    else:
+                        target = "blocked"
+                if target is not None and target != current:
+                    self.database.connect().execute(
+                        """UPDATE automation_run_steps SET status=?,updated_at=?
+                           WHERE user_id=? AND run_id=? AND node_id=?""",
+                        (target, now, owner_id, run_id, node_id),
+                    )
+                    states[node_id] = target
+                    changed.append((node_id, current, target))
+            if changed:
+                self._event(
+                    owner_id, run["workflow_id"], "run.progress_reconciled",
+                    {"transitions": [
+                        {"node_id": node, "from": before, "to": after}
+                        for node, before, after in changed
+                    ], "unknown_outcomes_block_dependents": True},
+                    run_id,
+                )
+        return self.get_run_steps(owner_id, run_id)
+
     def cancel_run(self, owner_id: str, run_id: str) -> dict:
         """Cancel unstarted workflow intents; never conceal a possibly-running action."""
         with self.database.transaction(immediate=True):
