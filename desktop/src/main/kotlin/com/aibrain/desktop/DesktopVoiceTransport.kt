@@ -124,7 +124,7 @@ class DesktopVoiceTransport(
                     while (!stopped.get()) {
                         val count = microphone.read(buffer, 0, buffer.size)
                         if (count > 0 && !stopped.get()) {
-                            socket?.sendBinary(java.nio.ByteBuffer.wrap(buffer.copyOf(count)), true)
+                            socket?.sendBinary(java.nio.ByteBuffer.wrap(buffer.copyOf(count)), true)?.join()
                         }
                     }
                 } catch (failure: Throwable) {
