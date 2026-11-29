@@ -13,6 +13,7 @@ import java.nio.ByteBuffer
 import java.time.Duration
 import java.util.concurrent.CompletionStage
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.TimeUnit
 import javax.sound.sampled.AudioFormat
 import javax.sound.sampled.AudioSystem
@@ -38,6 +39,7 @@ class DesktopLiveTranslationTransport(
     private val stopped = AtomicBoolean(false)
     private val ready = AtomicBoolean(false)
     private val capturing = AtomicBoolean(false)
+    private val clientSequence = AtomicLong(1)
     @Volatile private var socket: WebSocket? = null
     @Volatile private var microphone: TargetDataLine? = null
     @Volatile private var captureThread: Thread? = null
@@ -99,7 +101,9 @@ class DesktopLiveTranslationTransport(
                         val count = line.read(buffer, 0, buffer.size)
                         if (count < 0) throw IllegalStateException("Microphone read failed")
                         if (count > 0 && capturing.get() && !stopped.get()) {
-                            socket?.sendBinary(ByteBuffer.wrap(buffer.copyOf(count)), true)
+                            val sequence = clientSequence.getAndIncrement()
+                            val framed = ByteBuffer.allocate(8 + count).putLong(sequence).put(buffer, 0, count).flip() as ByteBuffer
+                            socket?.sendBinary(framed, true)
                                 ?.get(5, TimeUnit.SECONDS)
                         }
                     }
@@ -123,7 +127,8 @@ class DesktopLiveTranslationTransport(
     fun stopUtterance() {
         if (!capturing.compareAndSet(true, false)) return
         stopMicrophone()
-        socket?.sendText("""{"type":"utterance.end"}""", true)
+        val sequence = clientSequence.getAndIncrement()
+        socket?.sendText("""{"type":"utterance.end","sequence":$sequence}""", true)
         onStatus("Translating your utterance…")
     }
 
@@ -202,6 +207,7 @@ class DesktopLiveTranslationTransport(
             val start = buildJsonObject {
                 put("type", "start")
                 put("audio_format", "pcm_s16le_16000_mono")
+                put("protocol_version", 1)
             }
             webSocket.sendText(start.toString(), true)
             webSocket.request(1)
@@ -221,6 +227,7 @@ class DesktopLiveTranslationTransport(
                     incomingText.setLength(0)
                     when (event?.get("type")?.jsonPrimitive?.contentOrNull) {
                         "ready", "participant.connected" -> {
+                            event["next_client_sequence"]?.jsonPrimitive?.contentOrNull?.toLongOrNull()?.let(clientSequence::set)
                             ready.set(true)
                             onStatus("Connected — hold a conversation using Push to talk")
                         }
