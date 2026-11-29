@@ -68,7 +68,15 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 
 @Composable
 fun AIBrainNavigation(
@@ -176,6 +184,9 @@ fun AIBrainNavigation(
                     },
                 )
             }
+            composable("automation") {
+                AutomationScreen(repository, ::navigateToLogin)
+            }
             composable("agents") {
                 AgentsScreen(repository, ::navigateToLogin)
             }
@@ -191,7 +202,7 @@ fun AIBrainNavigation(
         }
         if (loggedIn) {
             NavigationBar {
-                listOf("conversation", "translate", "agents", "memory", "account").forEach { route ->
+                listOf("conversation", "translate", "automation", "agents", "memory", "account").forEach { route ->
                     NavigationBarItem(
                         selected = currentRoute == route,
                         onClick = {
@@ -1586,6 +1597,199 @@ private fun MemoryRecordCard(
                     Text("Save correction")
                 }
                 Button(enabled = enabled, onClick = onDelete) { Text("Delete memory") }
+            }
+        }
+    }
+}
+
+
+@Composable
+private fun AutomationScreen(
+    repository: AIBrainRepository,
+    onUnauthorized: () -> Unit,
+) {
+    var workflows by remember { mutableStateOf(emptyList<JsonObject>()) }
+    var runs by remember { mutableStateOf(emptyList<JsonObject>()) }
+    var runSteps by remember { mutableStateOf<Map<String, List<JsonObject>>>(emptyMap()) }
+    var name by remember { mutableStateOf("") }
+    var toolId by remember { mutableStateOf("") }
+    var argumentsText by remember { mutableStateOf("{}") }
+    var intervalSeconds by remember { mutableStateOf("3600") }
+    var description by remember { mutableStateOf("") }
+    var notice by remember { mutableStateOf<String?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    suspend fun reload() {
+        val workflowResponse = repository.listAutomationWorkflows()
+        val runResponse = repository.listAutomationRuns()
+        workflows = workflowResponse["items"]?.jsonArray?.mapNotNull { it.jsonObject }.orEmpty()
+        runs = runResponse["items"]?.jsonArray?.mapNotNull { it.jsonObject }.orEmpty()
+    }
+
+    LaunchedEffect(repository) {
+        try {
+            reload()
+        } catch (failure: Exception) {
+            if (failure is CancellationException) throw failure
+            if (repository.handleUnauthorizedIfNeeded(failure)) onUnauthorized()
+            else error = "Could not load automation data"
+        }
+    }
+
+    fun perform(action: suspend () -> Unit) {
+        if (busy) return
+        busy = true
+        error = null
+        scope.launch {
+            try {
+                action()
+                reload()
+            } catch (failure: Exception) {
+                if (failure is CancellationException) throw failure
+                if (repository.handleUnauthorizedIfNeeded(failure)) onUnauthorized()
+                else error = failure.message?.take(240) ?: "Automation action failed"
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+        Text("Personal automation")
+        Text("Schedules create review proposals. Accepting a run does not authorize or execute its tools.")
+        error?.let { Text(it) }
+        notice?.let { Text(it) }
+        Card(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+            Column(modifier = Modifier.padding(12.dp)) {
+                Text("Create a draft workflow")
+                OutlinedTextField(value = name, onValueChange = { name = it.take(120) },
+                    label = { Text("Workflow name") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = description, onValueChange = { description = it.take(1000) },
+                    label = { Text("Description") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = toolId, onValueChange = { toolId = it.take(96) },
+                    label = { Text("Registered tool ID") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = argumentsText, onValueChange = { argumentsText = it.take(16000) },
+                    label = { Text("Tool arguments (JSON object)") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = intervalSeconds, onValueChange = { intervalSeconds = it.filter(Char::isDigit).take(7) },
+                    label = { Text("Repeat interval in seconds (60–2592000)") }, modifier = Modifier.fillMaxWidth())
+                Button(
+                    enabled = !busy && name.isNotBlank() && toolId.matches(Regex("[a-z][a-z0-9_.:-]{1,95}")),
+                    onClick = {
+                        perform {
+                            val args = Json.parseToJsonElement(argumentsText).jsonObject
+                            val interval = intervalSeconds.toLongOrNull()
+                                ?: throw IllegalArgumentException("Enter a valid interval")
+                            require(interval in 60L..2_592_000L) { "Interval must be 60 seconds to 30 days" }
+                            val graph = buildJsonObject {
+                                put("version", JsonPrimitive(1))
+                                put("nodes", JsonArray(listOf(buildJsonObject {
+                                    put("id", JsonPrimitive("step1"))
+                                    put("tool_id", JsonPrimitive(toolId))
+                                    put("arguments", args)
+                                    put("depends_on", JsonArray(emptyList()))
+                                })))
+                            }
+                            repository.createAutomationGraphWorkflow(
+                                com.aibrain.data.AutomationGraphWorkflowRequest(
+                                    name = name.trim(),
+                                    description = description,
+                                    trigger_type = "interval",
+                                    trigger = buildJsonObject { put("interval_seconds", JsonPrimitive(interval)) },
+                                    graph = graph,
+                                ),
+                            )
+                            notice = "Draft created. Activate it separately after reviewing its tool and schedule."
+                            name = ""
+                        }
+                    },
+                ) { Text(if (busy) "Working…" else "Create draft") }
+            }
+        }
+
+        Text("Workflows")
+        LazyColumn(modifier = Modifier.weight(1f, fill = true)) {
+            items(workflows, key = { it["id"]?.jsonPrimitive?.contentOrNull ?: it.hashCode().toString() }) { workflow ->
+                val id = workflow["id"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val state = workflow["status"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                Card(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                    Column(modifier = Modifier.padding(10.dp)) {
+                        Text(workflow["name"]?.jsonPrimitive?.contentOrNull ?: "Workflow")
+                        Text("Status: $state")
+                        Text(workflow["description"]?.jsonPrimitive?.contentOrNull.orEmpty())
+                        Row {
+                            if (state == "draft" || state == "paused") {
+                                TextButton(enabled = !busy, onClick = {
+                                    perform {
+                                        repository.activateAutomationWorkflow(id)
+                                        notice = "Workflow activated. Due times will create review proposals only."
+                                    }
+                                }) { Text("Activate") }
+                            }
+                            if (state == "active") {
+                                TextButton(enabled = !busy, onClick = {
+                                    perform { repository.pauseAutomationWorkflow(id) }
+                                }) { Text("Pause") }
+                            }
+                            if (state != "archived") {
+                                TextButton(enabled = !busy, onClick = {
+                                    perform { repository.archiveAutomationWorkflow(id) }
+                                }) { Text("Archive") }
+                            }
+                        }
+                    }
+                }
+            }
+            item { Text("Run proposals") }
+            items(runs, key = { it["id"]?.jsonPrimitive?.contentOrNull ?: it.hashCode().toString() }) { run ->
+                val id = run["id"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val state = run["status"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                Card(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                    Column(modifier = Modifier.padding(10.dp)) {
+                        Text("Run ${id.take(8)} · $state")
+                        Text("Scheduled: ${run["scheduled_for"]?.jsonPrimitive?.contentOrNull.orEmpty()}")
+                        if (state == "pending_review") {
+                            Row {
+                                TextButton(enabled = !busy, onClick = {
+                                    perform {
+                                        repository.reviewAutomationRun(id, "accept")
+                                        notice = "Run accepted for preparation. No tool was authorized or executed."
+                                    }
+                                }) { Text("Accept for preparation") }
+                                TextButton(enabled = !busy, onClick = {
+                                    perform { repository.reviewAutomationRun(id, "reject") }
+                                }) { Text("Reject") }
+                            }
+                        }
+                        if (state == "accepted") {
+                            TextButton(enabled = !busy, onClick = {
+                                perform {
+                                    repository.prepareAutomationRun(id)
+                                    val steps = repository.automationRunSteps(id)["items"]?.jsonArray
+                                        ?.mapNotNull { it.jsonObject }.orEmpty()
+                                    runSteps = runSteps + (id to steps)
+                                    notice = "Step intents prepared. Each step still needs its own gateway authorization."
+                                }
+                            }) { Text("Prepare step intents") }
+                        }
+                        runSteps[id].orEmpty().forEach { step ->
+                            val nodeId = step["node_id"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                            val stepStatus = step["status"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                            Row {
+                                Text("$nodeId · $stepStatus", modifier = Modifier.weight(1f))
+                                if (stepStatus == "awaiting_authorization" || stepStatus == "ready") {
+                                    TextButton(enabled = !busy, onClick = {
+                                        perform {
+                                            repository.requestAutomationStepAuthorization(id, nodeId)
+                                            notice = "Gateway authorization request created. Complete its normal approval/passkey flow before execution."
+                                        }
+                                    }) { Text("Request approval") }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
