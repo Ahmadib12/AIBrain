@@ -365,3 +365,19 @@ data class AutomationKeyEnvelopeRequest(
     val envelope_b64: String,
     val envelope_sha256: String,
 )
+
+@Serializable
+data class AutomationKeyRecoveryBackupRequest(
+    val device_id: String,
+    val kdf_id: String = "argon2id-v1",
+    val salt_b64: String,
+    val nonce_b64: String,
+    val ciphertext_b64: String,
+    val ciphertext_sha256: String,
+)
+
+@Serializable
+data class AutomationKeyRotationIntentRequest(
+    val device_id: String,
+    val from_epoch: Long,
+)
