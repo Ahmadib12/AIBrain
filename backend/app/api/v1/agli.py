@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException
 
 from backend.app.agli.contracts import (
+    EngineCapabilityProfile,
     LanguageDetectionRequest,
     LanguageDetectionResult,
     TranslationRequest,
@@ -21,6 +22,14 @@ from backend.app.concurrency import require_ai_capacity
 
 router = APIRouter(tags=["agli"])
 agli = AGLI(language_registry)
+
+
+@router.get("/engines", response_model=list[EngineCapabilityProfile])
+async def list_language_engines(
+    _user: dict = Depends(get_current_user),
+) -> list[EngineCapabilityProfile]:
+    """List trusted server-composed language engines without exposing secrets."""
+    return list(get_app_state().agli_engines.list_profiles())
 
 
 @router.get("/languages", response_model=list[LanguageEntry])
