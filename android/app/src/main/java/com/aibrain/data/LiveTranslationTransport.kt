@@ -156,7 +156,6 @@ class LiveTranslationTransport(
                     if (capturing.get() && !stopped.get()) fail(failure)
                 } finally {
                     runCatching { audioRecord.stop() }
-                    audioRecord.release()
                 }
             }, "aibrain-agli-capture").apply {
                 isDaemon = true
