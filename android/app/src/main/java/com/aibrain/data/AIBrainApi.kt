@@ -279,6 +279,31 @@ interface AIBrainApi {
         @Body request: AutomationTriggerEventRequest,
     ): JsonObject
 
+    @POST("/api/v1/automation/sync/encryption-key")
+    suspend fun registerAutomationEncryptionKey(
+        @Header("Authorization") authorization: String,
+        @Body request: AutomationEncryptionKeyRequest,
+    ): JsonObject
+
+    @GET("/api/v1/automation/sync/encryption-keys")
+    suspend fun automationEncryptionKeys(
+        @Header("Authorization") authorization: String,
+    ): JsonObject
+
+    @PUT("/api/v1/automation/sync/key-envelope")
+    suspend fun storeAutomationKeyEnvelope(
+        @Header("Authorization") authorization: String,
+        @Body request: AutomationKeyEnvelopeRequest,
+    ): JsonObject
+
+    @GET("/api/v1/automation/sync/key-envelopes/{deviceId}/{collection}")
+    suspend fun automationKeyEnvelopes(
+        @Header("Authorization") authorization: String,
+        @Path("deviceId") deviceId: String,
+        @Path("collection") collection: String,
+        @Query("after_epoch") afterEpoch: Long = 0,
+    ): JsonObject
+
     @PUT("/api/v1/automation/sync")
     suspend fun syncAutomationState(
         @Header("Authorization") authorization: String,
