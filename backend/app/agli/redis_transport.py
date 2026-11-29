@@ -195,9 +195,9 @@ return 1
 """
 
 _REVOKE_OWNER_SESSIONS = """
-local members = redis.call('ZRANGE', KEYS[1], 0, -1)
-redis.call('DEL', KEYS[1])
-return members
+-- Keep entries until each session has been closed and explicitly released.
+-- A retry after worker failure therefore resumes rather than losing the batch.
+return redis.call('ZRANGE', KEYS[1], 0, -1)
 """
 
 @dataclass(frozen=True)
@@ -336,6 +336,21 @@ class RedisAGLILeaseStore:
             return [UUID(self._text(item)) for item in members]
         except (ValueError, TypeError):
             raise LiveTranslationError("AGLI owner session index is malformed") from None
+
+
+    async def release_session_owner_index(self, session_id: UUID) -> None:
+        """Remove a session from its owner's index after terminal transition."""
+        try:
+            owner_key = await self._redis.hget(self._state_key(session_id), "owner_key")
+            if owner_key is None:
+                return
+            owner_key = self._text(owner_key)
+            await self._redis.eval(
+                _RELEASE_OWNER_SESSION, 1,
+                self._owner_index_key(owner_key), str(session_id)
+            )
+        except RedisError:
+            raise LiveTranslationError("AGLI shared coordination is unavailable") from None
 
     async def read_session(self, session_id: UUID, participant_id: str) -> dict[str, str]:
         """Read active session metadata for an authenticated participant."""
@@ -584,23 +599,28 @@ class RedisLiveTranslationLifecycleAdapter(AsyncLiveTranslationLifecycleStore):
         invitation = secrets.token_urlsafe(32)
         now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
         expires_ms = now_ms + request.max_duration_seconds * 1000
-        await self._store.provision_session(
-            session_id=session_id, owner_id=owner_id,
-            source_language=request.source_language,
-            target_language=request.target_language,
-            translation_engine_id=request.translation_engine_id,
-            source_speech_provider_id=request.source_speech_provider_id,
-            target_speech_provider_id=request.target_speech_provider_id,
-            source_synthesis_provider_id=request.source_synthesis_provider_id,
-            target_synthesis_provider_id=request.target_synthesis_provider_id,
-            data_classification=request.data_classification.value,
-            processing_preference=request.processing_preference.value,
-            requires_cloud_consent=request.processing_preference == ProcessingPreference.CLOUD_ALLOWED,
-            explicit_audio_consent=request.explicit_audio_consent,
-            explicit_cloud_processing_consent=request.explicit_cloud_processing_consent,
-            invitation_token=invitation, created_at_ms=now_ms,
-            expires_at_ms=expires_ms,
-        )
+        await self._store.reserve_owner_session(owner_id, session_id, expires_ms)
+        try:
+            await self._store.provision_session(
+                session_id=session_id, owner_id=owner_id,
+                source_language=request.source_language,
+                target_language=request.target_language,
+                translation_engine_id=request.translation_engine_id,
+                source_speech_provider_id=request.source_speech_provider_id,
+                target_speech_provider_id=request.target_speech_provider_id,
+                source_synthesis_provider_id=request.source_synthesis_provider_id,
+                target_synthesis_provider_id=request.target_synthesis_provider_id,
+                data_classification=request.data_classification.value,
+                processing_preference=request.processing_preference.value,
+                requires_cloud_consent=request.processing_preference == ProcessingPreference.CLOUD_ALLOWED,
+                explicit_audio_consent=request.explicit_audio_consent,
+                explicit_cloud_processing_consent=request.explicit_cloud_processing_consent,
+                invitation_token=invitation, created_at_ms=now_ms,
+                expires_at_ms=expires_ms,
+            )
+        except Exception:
+            await self._store.release_owner_session(owner_id, session_id)
+            raise
         state = await self._store.read_session(session_id, owner_id)
         return self._snapshot(state, session_id), invitation
 
@@ -643,17 +663,32 @@ class RedisLiveTranslationLifecycleAdapter(AsyncLiveTranslationLifecycleStore):
     async def close(self, user_id: str, session_id: UUID) -> LiveTranslationSnapshot:
         before = await self.get(user_id, session_id)
         await self._store.transition_session(session_id=session_id, actor_id=user_id, action="owner_close")
+        await self._store.release_session_owner_index(session_id)
         return before.model_copy(update={"status": LiveTranslationStatus.CLOSED})
 
     async def leave(self, user_id: str, session_id: UUID) -> LiveTranslationSnapshot:
         before = await self.get(user_id, session_id)
         await self._store.transition_session(session_id=session_id, actor_id=user_id, action="participant_leave")
+        await self._store.release_session_owner_index(session_id)
         return before.model_copy(update={"status": LiveTranslationStatus.CLOSED})
 
     async def revoke_owner(self, owner_id: str) -> int:
-        raise LiveTranslationError(
-            "Redis owner-wide revocation is unavailable until the shared owner index is implemented"
-        )
+        session_ids = await self._store.begin_owner_revocation(owner_id)
+        revoked = 0
+        for session_id in session_ids:
+            try:
+                await self._store.transition_session(
+                    session_id=session_id, actor_id=owner_id, action="owner_revoke"
+                )
+                revoked += 1
+            except LiveTranslationError as error:
+                # An already closed/expired/missing session is terminal. Other
+                # failures leave the index entry in place for a safe retry.
+                message = str(error).lower()
+                if not any(token in message for token in ("not active", "expired", "not found")):
+                    raise
+            await self._store.release_owner_session(owner_id, session_id)
+        return revoked
 
     async def allocate_server_sequence(
         self, lease: RedisLease, *, terminal: bool = False
