@@ -1,0 +1,108 @@
+from uuid import uuid4
+
+from fastapi.testclient import TestClient
+
+
+def test_voice_session_api_requires_authentication(client: TestClient) -> None:
+    response = client.post(
+        "/api/v1/voice/sessions",
+        json={"explicit_audio_consent": True},
+    )
+    assert response.status_code == 401
+
+
+def test_voice_session_api_requires_explicit_audio_consent(
+    client: TestClient,
+    auth_headers: dict[str, str],
+) -> None:
+    response = client.post(
+        "/api/v1/voice/sessions",
+        headers=auth_headers,
+        json={"explicit_audio_consent": False},
+    )
+    assert response.status_code == 403
+
+
+def test_voice_session_api_enforces_memory_consent(
+    client: TestClient,
+    auth_headers: dict[str, str],
+) -> None:
+    response = client.post(
+        "/api/v1/voice/sessions",
+        headers=auth_headers,
+        json={"explicit_audio_consent": True, "use_memory": True},
+    )
+    assert response.status_code == 403
+    assert response.json()["detail"]["code"] == "VOICE_MEMORY_CONSENT_REQUIRED"
+
+
+def test_voice_session_api_create_get_close(
+    client: TestClient,
+    auth_headers: dict[str, str],
+) -> None:
+    created = client.post(
+        "/api/v1/voice/sessions",
+        headers=auth_headers,
+        json={
+            "explicit_audio_consent": True,
+            "mode": "push_to_talk",
+            "language_code": "en-US",
+        },
+    )
+    assert created.status_code == 201
+    payload = created.json()
+    session_id = payload["session_id"]
+    assert payload["status"] == "active"
+    assert payload["language_code"] == "en-us"
+
+    fetched = client.get(
+        f"/api/v1/voice/sessions/{session_id}",
+        headers=auth_headers,
+    )
+    assert fetched.status_code == 200
+    assert fetched.json()["session_id"] == session_id
+
+    closed = client.delete(
+        f"/api/v1/voice/sessions/{session_id}",
+        headers=auth_headers,
+    )
+    assert closed.status_code == 200
+    assert closed.json()["status"] == "closed"
+
+    inactive = client.get(
+        f"/api/v1/voice/sessions/{session_id}",
+        headers=auth_headers,
+    )
+    assert inactive.status_code == 404
+
+
+def test_voice_session_api_isolated_between_accounts(
+    client: TestClient,
+    auth_headers: dict[str, str],
+) -> None:
+    email = f"voice-other-{uuid4().hex}@example.test"
+    password = "Test-password-32chars!"
+    assert client.post(
+        "/api/v1/auth/register",
+        json={"email": email, "password": password},
+    ).status_code == 200
+    login = client.post(
+        "/api/v1/auth/login",
+        json={"email": email, "password": password},
+    )
+    assert login.status_code == 200
+    other_headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+    created = client.post(
+        "/api/v1/voice/sessions",
+        headers=auth_headers,
+        json={"explicit_audio_consent": True},
+    )
+    assert created.status_code == 201
+    session_id = created.json()["session_id"]
+
+    response = client.get(
+        f"/api/v1/voice/sessions/{session_id}",
+        headers=other_headers,
+    )
+    assert response.status_code == 404
