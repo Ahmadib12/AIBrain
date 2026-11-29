@@ -104,6 +104,12 @@ interface AIBrainApi {
         @Path("sessionId") sessionId: String,
     ): LiveTranslationSession
 
+    @DELETE("/api/v1/agli/live-sessions/{sessionId}/leave")
+    suspend fun leaveLiveTranslation(
+        @Header("Authorization") authorization: String,
+        @Path("sessionId") sessionId: String,
+    ): LiveTranslationSession
+
     @DELETE("/api/v1/agli/live-sessions/{sessionId}")
     suspend fun closeLiveTranslation(
         @Header("Authorization") authorization: String,
