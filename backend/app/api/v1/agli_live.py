@@ -56,20 +56,6 @@ def _validate_pipeline_selection(state, request: LiveTranslationCreate) -> None:
             },
         )
 
-    if profile.execution_location == EngineExecutionLocation.CLOUD:
-        if (
-            request.data_classification.value != "public"
-            or request.processing_preference != ProcessingPreference.CLOUD_ALLOWED
-            or not request.explicit_cloud_processing_consent
-        ):
-            raise HTTPException(
-                status_code=403,
-                detail={
-                    "code": "PROCESSING_POLICY_REJECTED",
-                    "message": "Cloud translation requires public content, cloud-allowed preference, and separate explicit consent",
-                },
-            )
-
     languages = {value.lower() for value in profile.supported_languages}
     source_base = request.source_language.split("-")[0]
     target_base = request.target_language.split("-")[0]
@@ -125,6 +111,41 @@ def _validate_pipeline_selection(state, request: LiveTranslationCreate) -> None:
                 "message": "A selected speech provider does not satisfy the session languages",
             },
         ) from None
+
+    selected_provider_ids = (
+        request.source_speech_provider_id,
+        request.target_speech_provider_id,
+        request.source_synthesis_provider_id,
+        request.target_synthesis_provider_id,
+    )
+    selected_capabilities = [
+        providers.get_capabilities(provider_id)
+        for provider_id in selected_provider_ids
+    ]
+    if any(capability is None for capability in selected_capabilities):
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "SPEECH_PROVIDER_UNAVAILABLE",
+                "message": "A selected speech provider is not registered",
+            },
+        )
+    requires_cloud = (
+        profile.execution_location == EngineExecutionLocation.CLOUD
+        or any(not capability.local_processing for capability in selected_capabilities)
+    )
+    if requires_cloud and (
+        request.data_classification.value != "public"
+        or request.processing_preference != ProcessingPreference.CLOUD_ALLOWED
+        or not request.explicit_cloud_processing_consent
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "PROCESSING_POLICY_REJECTED",
+                "message": "Any cloud speech or translation stage requires public content, cloud-allowed preference, and separate explicit consent",
+            },
+        )
 
     if not providers.supports_audio_format(
         request.source_speech_provider_id, _AUDIO_INPUT_FORMAT
