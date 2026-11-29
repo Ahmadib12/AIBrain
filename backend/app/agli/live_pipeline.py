@@ -11,7 +11,7 @@ from backend.app.agli.execution import (
     LanguageEngineExecutionError,
     LanguageEngineExecutor,
 )
-from backend.app.agli.live_sessions import LiveTranslationSessionManager, LiveTranslationError
+from backend.app.agli.live_sessions import LiveTranslationLifecycleStore, LiveTranslationError
 from backend.app.voice.providers import (
     SpeechRecognitionResult,
     VoiceAudioInputError,
@@ -37,7 +37,7 @@ class LiveTranslationCoordinator:
     def __init__(
         self,
         *,
-        sessions: LiveTranslationSessionManager,
+        sessions: LiveTranslationLifecycleStore,
         voice_providers: VoiceProviderRegistry,
         language_engines: LanguageEngineRegistry,
         max_audio_seconds: int = 45,
