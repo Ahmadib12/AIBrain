@@ -89,7 +89,28 @@ The current AGLI `LIVE_TRANSLATION` capability is metadata only: the engine regi
 - No production claim of real-time latency, language quality, availability, or call compatibility without measured evidence.
 - Multi-worker live-session operation remains blocked until shared session/cancellation coordination or supported sticky routing is implemented.
 
-## 6. Acceptance gates
+## 6. Implementation snapshot
+
+The current M25 branch now contains the first end-to-end implementation slice:
+
+- Added immutable live-session request/snapshot contracts, one-time hashed invitation tokens, two participant roles, independent participant audio consent, separate cloud-processing consent, bounded session capacity/TTL, owner-only close, and logout/session/account revocation.
+- Added a trusted speech-recognition → exact AGLI translation engine → speech-synthesis coordinator. It reuses the existing M23 voice registry and AGLI engine executor; it does not create a parallel provider stack.
+- Added composition-time provider-backed AGLI translators for configured non-mock providers. Each adapter calls one exact provider/model with fallback disabled. Local/cloud engine profiles are server-composed; no client can register an engine or provider.
+- Added authenticated engine discovery, live-session create/join/get/close routes, and an authenticated TLS-protected two-party WebSocket transport with bounded audio frames, peer backpressure, event delivery, and periodic authentication revalidation.
+- Added Android and desktop live-session controls and push-to-talk audio transports. The invitation token is shown once to the session creator and must be shared explicitly.
+- Expanded language metadata to include Hausa, Kanuri, Chinese, Yoruba, Swahili, Hindi, Portuguese, German, and Russian. These catalogue entries remain **registered metadata**, not proof that a configured speech/translation provider supports them.
+
+### Current implementation limitations
+
+- The current pipeline is utterance-based push-to-talk: each bounded utterance is transcribed, translated, and synthesized. It is not yet simultaneous low-latency streaming speech-to-speech.
+- Configured AGLI model adapters currently declare English, Spanish, French, and Arabic. Other catalogue languages remain registered but unavailable for execution until a trusted engine explicitly declares and demonstrates support.
+- Provider profiles represent configured adapters, not measured live health or translation quality. A provider can still fail at runtime; there is no silent fallback.
+- Live session state and peer queues are process-local. Multi-worker deployment is not supported without sticky routing or shared session/cancellation coordination.
+- The call-audio bridge contract and network/VoIP routing integration are still outstanding. Direct arbitrary cellular/SIM call audio is not implemented and cannot be assumed available to an ordinary Android app.
+- Real-time latency, echo cancellation, acoustic feedback, headset/speaker switching, and physical-device behavior have not been measured or accepted.
+- Tests have been authored for session, consent, ownership, API, and pipeline boundaries, but have **not been run**. All CI, emulator, physical-device, and deployment acceptance remains deferred.
+
+## 7. Acceptance gates
 
 - Contracts and lifecycle are bounded, immutable where appropriate, and owner/participant scoped.
 - The translation coordinator uses existing provider-neutral STT/TTS and AGLI engine contracts without duplicating them.
@@ -100,11 +121,11 @@ The current AGLI `LIVE_TRANSLATION` capability is metadata only: the engine regi
 - Supported VoIP/network call bridge behavior is documented and platform-specific SIM limitations are explicit.
 - Automated, emulator, physical-device, network-interruption, and deployment-topology verification are recorded separately during the deferred test phase.
 
-## 7. Verification policy
+## 8. Verification policy
 
 No M25 tests are claimed passed in this implementation phase. Test execution and CI diagnosis are deferred as requested. Tests and acceptance cases may be authored alongside implementation, but they must not be described as passing until run against the exact final commit SHA. Manual microphone/speaker, VoIP routing, cellular/SIM integration, and multi-worker deployment checks require separate evidence.
 
-## 8. Branch and PR discipline
+## 9. Branch and PR discipline
 
 - Branch: `feat/m25-agli-live-translation`
 - Base: `feat/m24-test-verification`
