@@ -1,0 +1,194 @@
+package com.aibrain.data
+
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okio.ByteString
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * Authenticated one-turn PCM voice transport. The caller must obtain explicit
+ * microphone permission and explicit audio consent before constructing/starting.
+ */
+class VoiceTransport(
+    private val client: OkHttpClient,
+    baseUrl: String,
+    private val token: String,
+    private val speechProviderId: String,
+    private val onStatus: (String) -> Unit,
+    private val onTranscript: (String) -> Unit,
+    private val onResponse: (String) -> Unit,
+    private val onError: (String) -> Unit,
+    private val onComplete: () -> Unit,
+) {
+    private val base = baseUrl.trimEnd('/')
+    private val json = Json { ignoreUnknownKeys = true }
+    private val stopped = AtomicBoolean(false)
+    @Volatile private var socket: WebSocket? = null
+    @Volatile private var recorder: AudioRecord? = null
+    @Volatile private var captureThread: Thread? = null
+
+    fun start() {
+        require(token.isNotBlank()) { "An authenticated session is required" }
+        require(speechProviderId.matches(Regex("[a-z0-9_-]{1,80}"))) {
+            "Invalid speech provider selection"
+        }
+        try {
+            val createBody = json.encodeToString(
+                VoiceSessionCreateRequest(
+                    explicit_audio_consent = true,
+                    use_memory = false,
+                ),
+            ).toRequestBody("application/json".toMediaType())
+            val createRequest = Request.Builder()
+                .url("$base/api/v1/voice/sessions")
+                .header("Authorization", "Bearer $token")
+                .post(createBody)
+                .build()
+            val sessionId = client.newCall(createRequest).execute().use { response ->
+                if (!response.isSuccessful) {
+                    throw IllegalStateException("Could not create voice session (HTTP ${response.code})")
+                }
+                val body = response.body?.string() ?: error("Voice session response was empty")
+                Json.parseToJsonElement(body).jsonObject["session_id"]?.jsonPrimitive?.content
+                    ?: error("Voice session response was invalid")
+            }
+            val wsUrl = base.replaceFirst("https://", "wss://")
+                .replaceFirst("http://", "ws://") +
+                "/api/v1/voice/sessions/$sessionId/stream"
+            val request = Request.Builder()
+                .url(wsUrl)
+                .header("Authorization", "Bearer $token")
+                .build()
+            socket = client.newWebSocket(request, object : WebSocketListener() {
+                override fun onOpen(webSocket: WebSocket, response: okhttp3.Response) {
+                    webSocket.send(
+                        """{"type":"start","speech_provider_id":"$speechProviderId","audio_format":"pcm_s16le_16000_mono"}""",
+                    )
+                    onStatus("Connected; waiting for voice server")
+                }
+
+                override fun onMessage(webSocket: WebSocket, text: String) {
+                    val event = runCatching { Json.parseToJsonElement(text).jsonObject }.getOrNull()
+                    when (event?.get("type")?.jsonPrimitive?.content) {
+                        "ready" -> startCapture()
+                        "turn.completed" -> {
+                            event["transcript"]?.jsonObject?.get("text")?.jsonPrimitive?.content?.let(onTranscript)
+                            event["response"]?.jsonObject?.get("content")?.jsonPrimitive?.content?.let(onResponse)
+                        }
+                        "error" -> onError("The voice turn was rejected by the server")
+                        "turn.end" -> {
+                            stopCapture()
+                            socket = null
+                            onStatus("Voice turn complete")
+                            onComplete()
+                        }
+                    }
+                }
+
+                override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                    // TTS playback is not enabled until output format negotiation is implemented.
+                }
+
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: okhttp3.Response?) {
+                    stopCapture()
+                    socket = null
+                    if (!stopped.get()) onError("Voice transport failed")
+                }
+
+                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                    stopCapture()
+                    socket = null
+                    if (!stopped.get() && code != 1000) onError("Voice transport closed")
+                }
+            })
+        } catch (failure: Throwable) {
+            onError(failure.message?.take(240) ?: "Voice session could not start")
+        }
+    }
+
+    fun stop() {
+        if (!stopped.compareAndSet(false, true)) return
+        stopCapture()
+        socket?.send("""{"type":"end"}""")
+        onStatus("Finishing voice turn…")
+    }
+
+    fun cancel() {
+        stopped.set(true)
+        stopCapture()
+        socket?.close(1000, "User cancelled")
+        socket = null
+        onStatus("Voice turn cancelled")
+        onComplete()
+    }
+
+    private fun startCapture() {
+        if (stopped.get()) return
+        val sampleRate = 16_000
+        val channel = AudioFormat.CHANNEL_IN_MONO
+        val encoding = AudioFormat.ENCODING_PCM_16BIT
+        val minimum = AudioRecord.getMinBufferSize(sampleRate, channel, encoding)
+        if (minimum <= 0) {
+            onError("This device does not support 16 kHz microphone capture")
+            cancel()
+            return
+        }
+        try {
+            val audio = AudioRecord(
+                MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                sampleRate,
+                channel,
+                encoding,
+                maxOf(minimum * 2, 8192),
+            )
+            check(audio.state == AudioRecord.STATE_INITIALIZED) {
+                "Microphone could not be initialized"
+            }
+            recorder = audio
+            audio.startRecording()
+            captureThread = Thread({
+                val buffer = ByteArray(4096)
+                try {
+                    while (!stopped.get()) {
+                        val count = audio.read(buffer, 0, buffer.size)
+                        if (count > 0 && !stopped.get()) {
+                            socket?.send(ByteString.of(*buffer.copyOf(count)))
+                        }
+                    }
+                } catch (failure: Throwable) {
+                    if (!stopped.get()) onError("Microphone capture stopped unexpectedly")
+                } finally {
+                    runCatching { audio.stop() }
+                    audio.release()
+                }
+            }, "aibrain-voice-capture").apply {
+                isDaemon = true
+                start()
+            }
+            onStatus("Listening — tap Stop when finished")
+        } catch (failure: Throwable) {
+            onError(failure.message?.take(240) ?: "Microphone capture failed")
+            cancel()
+        }
+    }
+
+    private fun stopCapture() {
+        val active = recorder
+        recorder = null
+        runCatching { active?.stop() }
+        runCatching { active?.release() }
+        captureThread?.interrupt()
+        captureThread = null
+    }
+}
