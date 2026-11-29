@@ -85,3 +85,13 @@ def test_voice_session_enforces_per_owner_capacity() -> None:
     manager.create("owner-2", request)
     with pytest.raises(VoiceSessionError, match="Per-owner"):
         manager.create("owner-1", request)
+
+
+def test_continuous_voice_mode_is_rejected_until_supported() -> None:
+    manager = VoiceSessionManager()
+    request = VoiceSessionCreate(
+        explicit_audio_consent=True,
+        mode="continuous",
+    )
+    with pytest.raises(VoiceSessionError, match="Continuous voice sessions are not available"):
+        manager.create("owner-1", request)
