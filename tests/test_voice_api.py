@@ -106,3 +106,26 @@ def test_voice_session_api_isolated_between_accounts(
         headers=other_headers,
     )
     assert response.status_code == 404
+
+
+
+def test_logout_revokes_active_voice_sessions(
+    client: TestClient,
+    auth_headers: dict[str, str],
+) -> None:
+    created = client.post(
+        "/api/v1/voice/sessions",
+        headers=auth_headers,
+        json={"explicit_audio_consent": True},
+    )
+    assert created.status_code == 201
+    session_id = created.json()["session_id"]
+
+    logout = client.post("/api/v1/auth/logout", headers=auth_headers)
+    assert logout.status_code == 200
+
+    after_logout = client.get(
+        f"/api/v1/voice/sessions/{session_id}",
+        headers=auth_headers,
+    )
+    assert after_logout.status_code == 401
