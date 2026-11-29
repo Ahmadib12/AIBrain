@@ -656,7 +656,6 @@ private fun AccountScreen(
         scope.launch {
             try {
                 profile = repository.accountProfile()
-                profile = repository.accountProfile()
                 sessions = repository.sessions()
                 events = repository.sessionSecurityEvents()
                 error = null
