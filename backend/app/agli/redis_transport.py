@@ -30,6 +30,7 @@ if expires_at <= now_ms then return {'expired'} end
 local prefix = ARGV[1]
 if redis.call('HGET', KEYS[1], prefix .. ':participant') ~= '1' then return {'forbidden'} end
 if redis.call('HGET', KEYS[1], prefix .. ':audio_consent') ~= '1' then return {'consent'} end
+if redis.call('HGET', KEYS[1], 'requires_cloud_consent') == '1' and redis.call('HGET', KEYS[1], prefix .. ':cloud_consent') ~= '1' then return {'consent'} end
 local old_until = tonumber(redis.call('HGET', KEYS[1], prefix .. ':lease_until_ms') or '0')
 if old_until > now_ms then return {'busy'} end
 local lease_until = now_ms + tonumber(ARGV[3])
@@ -50,6 +51,7 @@ if tonumber(redis.call('HGET', KEYS[1], 'expires_at_ms') or '0') <= now_ms then 
 if redis.call('HGET', KEYS[1], prefix .. ':lease_token') ~= ARGV[2] then return {'stale'} end
 if tonumber(redis.call('HGET', KEYS[1], prefix .. ':lease_until_ms') or '0') <= now_ms then return {'stale'} end
 if redis.call('HGET', KEYS[1], prefix .. ':audio_consent') ~= '1' then return {'consent'} end
+if redis.call('HGET', KEYS[1], 'requires_cloud_consent') == '1' and redis.call('HGET', KEYS[1], prefix .. ':cloud_consent') ~= '1' then return {'consent'} end
 local lease_until = math.min(now_ms + tonumber(ARGV[3]), tonumber(redis.call('HGET', KEYS[1], 'expires_at_ms')))
 redis.call('HSET', KEYS[1], prefix .. ':lease_until_ms', tostring(lease_until))
 return {'ok', tostring(lease_until)}
@@ -73,6 +75,7 @@ if tonumber(redis.call('HGET', KEYS[1], 'expires_at_ms') or '0') <= now_ms then 
 if redis.call('HGET', KEYS[1], prefix .. ':lease_token') ~= ARGV[2] then return {'stale'} end
 if tonumber(redis.call('HGET', KEYS[1], prefix .. ':lease_until_ms') or '0') <= now_ms then return {'stale'} end
 if redis.call('HGET', KEYS[1], prefix .. ':audio_consent') ~= '1' then return {'consent'} end
+if redis.call('HGET', KEYS[1], 'requires_cloud_consent') == '1' and redis.call('HGET', KEYS[1], prefix .. ':cloud_consent') ~= '1' then return {'consent'} end
 local current = tonumber(redis.call('HGET', KEYS[1], prefix .. ':client_sequence') or '0')
 local requested = tonumber(ARGV[3])
 if not requested or requested ~= current + 1 then return {'sequence'} end
@@ -90,6 +93,7 @@ if ARGV[3] ~= '1' then
   if redis.call('HGET', KEYS[1], 'status') ~= 'active' then return {'inactive'} end
   if tonumber(redis.call('HGET', KEYS[1], 'expires_at_ms') or '0') <= now_ms then return {'expired'} end
   if redis.call('HGET', KEYS[1], prefix .. ':audio_consent') ~= '1' then return {'consent'} end
+  if redis.call('HGET', KEYS[1], 'requires_cloud_consent') == '1' and redis.call('HGET', KEYS[1], prefix .. ':cloud_consent') ~= '1' then return {'consent'} end
 end
 local next_value = redis.call('HINCRBY', KEYS[1], prefix .. ':server_sequence', 1)
 return {'ok', tostring(next_value)}
@@ -156,7 +160,11 @@ class RedisAGLILeaseStore:
         }
         raise LiveTranslationError(messages.get(status, "AGLI shared coordination rejected the operation"))
 
-    async def _eval(self, script: str, session_id: UUID, *args: object) -> list:
+    @staticmethod
+    def _text(value: object) -> str:
+        return value.decode("utf-8") if isinstance(value, bytes) else str(value)
+
+    async def _eval(self, script: str, session_id: UUID, *args: object) -> list | int:
         try:
             return await self._redis.eval(script, 1, self._state_key(session_id), *args)
         except RedisError:
@@ -172,7 +180,7 @@ class RedisAGLILeaseStore:
         result = await self._eval(
             _ACQUIRE, session_id, prefix, fencing_token, self._lease_ttl_ms
         )
-        status = result[0]
+        status = self._text(result[0])
         if status != "ok":
             self._raise_status(status)
         return RedisLease(
@@ -193,8 +201,8 @@ class RedisAGLILeaseStore:
             lease.fencing_token,
             self._lease_ttl_ms,
         )
-        if result[0] != "ok":
-            self._raise_status(result[0])
+        if self._text(result[0]) != "ok":
+            self._raise_status(self._text(result[0]))
         return int(result[1])
 
     async def release(self, lease: RedisLease) -> bool:
