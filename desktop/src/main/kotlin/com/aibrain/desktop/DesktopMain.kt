@@ -228,6 +228,7 @@ private class DesktopWindow : JFrame("AIBrain") {
         if (currentToken == null || client == null) {
             showError(IllegalStateException("Sign in before creating a multi-agent plan")); return
         }
+        val requestEpoch = sessionEpoch
         status.text = "Loading specialist roles…"
         Thread {
             try {
@@ -237,7 +238,9 @@ private class DesktopWindow : JFrame("AIBrain") {
                     if (id == null || name == null) null else AgentRole(id, name)
                 }
                 if (roles.isEmpty()) throw IllegalStateException("The backend returned no available specialist roles")
-                SwingUtilities.invokeLater { showMultiAgentPlanForm(client, currentToken, roles) }
+                SwingUtilities.invokeLater {
+                    if (isCurrentSession(currentToken, requestEpoch)) showMultiAgentPlanForm(client, currentToken, roles)
+                }
             } catch (error: Throwable) {
                 if (error is SessionExpiredException) {
                     invalidateExpiredSession(currentToken)
@@ -254,6 +257,7 @@ private class DesktopWindow : JFrame("AIBrain") {
         if (currentToken == null || client == null) {
             showError(IllegalStateException("Sign in before viewing multi-agent plans")); return
         }
+        val requestEpoch = sessionEpoch
         status.text = "Loading saved multi-agent plans…"
         Thread {
             try {
@@ -265,6 +269,7 @@ private class DesktopWindow : JFrame("AIBrain") {
                     PlanRow(plan, id.take(8) + " · " + state + " · " + request.take(70))
                 }
                 SwingUtilities.invokeLater {
+                    if (!isCurrentSession(currentToken, requestEpoch)) return@invokeLater
                     status.text = "Saved multi-agent plans: " + rows.size
                     if (rows.isEmpty()) {
                         JOptionPane.showMessageDialog(this, "No saved multi-agent plans yet.")
@@ -334,11 +339,14 @@ private class DesktopWindow : JFrame("AIBrain") {
             showError(IllegalArgumentException("Task titles are limited to 160 characters and goals to 4,000"))
             return
         }
+        val requestEpoch = sessionEpoch
         status.text = "Creating multi-agent plan…"
         Thread {
             try {
                 val plan = client.createMultiAgentPlan(currentToken, overallText, tasks)
-                SwingUtilities.invokeLater { reviewMultiAgentPlan(plan, client, currentToken) }
+                SwingUtilities.invokeLater {
+                    if (isCurrentSession(currentToken, requestEpoch)) reviewMultiAgentPlan(plan, client, currentToken)
+                }
             } catch (error: Throwable) {
                 SwingUtilities.invokeLater { showError(error); status.text = "Plan creation failed" }
             }
@@ -383,6 +391,7 @@ private class DesktopWindow : JFrame("AIBrain") {
     }
 
     private fun executeMultiAgentPlan(client: AIBrainApiClient, currentToken: String, planId: String) {
+        val requestEpoch = sessionEpoch
         status.text = "Executing multi-agent plan…"
         Thread {
             try {
@@ -391,6 +400,7 @@ private class DesktopWindow : JFrame("AIBrain") {
                 val summary = result["result"]?.jsonObject?.get("summary")?.jsonPrimitive?.contentOrNull
                     ?: "Plan finished with status: " + state
                 SwingUtilities.invokeLater {
+                    if (!isCurrentSession(currentToken, requestEpoch)) return@invokeLater
                     status.text = "Multi-agent plan: " + state
                     JOptionPane.showMessageDialog(this, summary, "Multi-agent result", JOptionPane.INFORMATION_MESSAGE)
                 }
@@ -405,11 +415,14 @@ private class DesktopWindow : JFrame("AIBrain") {
     }
 
     private fun cancelMultiAgentPlan(client: AIBrainApiClient, currentToken: String, planId: String) {
+        val requestEpoch = sessionEpoch
         status.text = "Cancelling multi-agent plan…"
         Thread {
             try {
                 client.cancelMultiAgentPlan(currentToken, planId)
-                SwingUtilities.invokeLater { status.text = "Multi-agent plan cancelled" }
+                SwingUtilities.invokeLater {
+                    if (isCurrentSession(currentToken, requestEpoch)) status.text = "Multi-agent plan cancelled"
+                }
             } catch (error: Throwable) {
                 if (error is SessionExpiredException) {
                     invalidateExpiredSession(currentToken)
@@ -428,13 +441,16 @@ private class DesktopWindow : JFrame("AIBrain") {
         if (currentToken == null || client == null) {
             showError(IllegalStateException("Sign in before reviewing account security")); return
         }
+        val requestEpoch = sessionEpoch
         status.text = "Loading passkeys and security events…"
         Thread {
             try {
                 val keys = client.passkeys(currentToken)
                 val recovery = client.passkeyRecoveryStatus(currentToken)
                 val events = client.securityEvents(currentToken)
-                SwingUtilities.invokeLater { showSecurityManager(client, currentToken, keys, recovery, events) }
+                SwingUtilities.invokeLater {
+                    if (isCurrentSession(currentToken, requestEpoch)) showSecurityManager(client, currentToken, keys, recovery, events)
+                }
             } catch (error: Throwable) {
                 if (error is SessionExpiredException) {
                     invalidateExpiredSession(currentToken)
@@ -500,11 +516,13 @@ private class DesktopWindow : JFrame("AIBrain") {
                 "Re-enter account password", JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE)
             if (entered != JOptionPane.OK_OPTION) return
             val password = passwordField.password
+            val requestEpoch = sessionEpoch
             status.text = "Reauthenticating and revoking passkey…"
             Thread {
                 try {
                     client.revokePasskey(currentToken, rows[selected].id, password)
                     SwingUtilities.invokeLater {
+                        if (!isCurrentSession(currentToken, requestEpoch)) return@invokeLater
                         status.text = "Passkey revoked"
                         JOptionPane.showMessageDialog(this, "The selected passkey was revoked.")
                         manageSecurity()
@@ -528,12 +546,15 @@ private class DesktopWindow : JFrame("AIBrain") {
         if (currentToken == null || client == null) {
             showError(IllegalStateException("Sign in before managing personal memory")); return
         }
+        val requestEpoch = sessionEpoch
         status.text = "Loading personal-memory consent and records…"
         Thread {
             try {
                 val consent = client.memoryConsent(currentToken)
                 val records = client.listMemories(currentToken)
-                SwingUtilities.invokeLater { showPersonalMemoryManager(client, currentToken, consent, records) }
+                SwingUtilities.invokeLater {
+                    if (isCurrentSession(currentToken, requestEpoch)) showPersonalMemoryManager(client, currentToken, consent, records)
+                }
             } catch (error: Throwable) {
                 if (error is SessionExpiredException) {
                     invalidateExpiredSession(currentToken)
@@ -682,11 +703,13 @@ private class DesktopWindow : JFrame("AIBrain") {
         refresh: Boolean = true,
         action: () -> Any,
     ) {
+        val requestEpoch = sessionEpoch
         status.text = progress
         Thread {
             try {
                 action()
                 SwingUtilities.invokeLater {
+                    if (!isCurrentSession(currentToken, requestEpoch)) return@invokeLater
                     status.text = "Personal-memory action completed"
                     if (refresh) managePersonalMemory()
                 }
@@ -706,6 +729,7 @@ private class DesktopWindow : JFrame("AIBrain") {
         if (currentToken == null || client == null) {
             showError(IllegalStateException("Sign in before managing your account")); return
         }
+        val requestEpoch = sessionEpoch
         status.text = "Loading account and active sessions…"
         Thread {
             try {
@@ -724,6 +748,7 @@ private class DesktopWindow : JFrame("AIBrain") {
                     SessionRow(ref, current, "$authMethod · created $created · expires $expires$suffix")
                 }
                 SwingUtilities.invokeLater {
+                    if (!isCurrentSession(currentToken, requestEpoch)) return@invokeLater
                     status.text = "Account and sessions loaded"
                     val summary = JTextArea("Email: $emailValue\nName: $displayValue\nAccount ID: $userId\n\nActive sessions: ${sessionLines.size}\nSelect a non-current session below to revoke it.")
                     summary.isEditable = false
@@ -761,11 +786,13 @@ private class DesktopWindow : JFrame("AIBrain") {
     }
 
     private fun revokeSession(currentToken: String, client: AIBrainApiClient, sessionRef: String) {
+        val requestEpoch = sessionEpoch
         status.text = "Revoking selected session…"
         Thread {
             try {
                 client.revokeSession(currentToken, sessionRef)
                 SwingUtilities.invokeLater {
+                    if (!isCurrentSession(currentToken, requestEpoch)) return@invokeLater
                     status.text = "Selected session revoked"
                     JOptionPane.showMessageDialog(this, "The selected session was revoked successfully.")
                     manageAccount()
