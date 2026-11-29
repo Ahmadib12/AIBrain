@@ -601,6 +601,40 @@ class AIBrainApiClient(baseUrl: String) {
         return request("PUT", "/api/v1/automation/sync", body, token)
     }
 
+    fun syncAutomationCollectionFromLocalVault(
+        token: String, ownerId: String, deviceId: String, collection: String,
+        baseVersion: Long, epoch: Long, plaintext: ByteArray,
+        keyStore: DesktopAutomationCollectionKeyStore, recoveryPassphrase: CharArray,
+    ): JsonObject {
+        val key = keyStore.get(ownerId, collection, epoch, recoveryPassphrase)
+            ?: error("No local key exists for this collection epoch")
+        return try {
+            syncEncryptedAutomationCollection(
+                token, deviceId, ownerId, collection, baseVersion, epoch, key, plaintext,
+            )
+        } finally {
+            key.fill(0); plaintext.fill(0); recoveryPassphrase.fill(0.toChar())
+        }
+    }
+
+    fun decryptAutomationCollectionFromLocalVault(
+        token: String, ownerId: String, deviceId: String, collection: String,
+        keyStore: DesktopAutomationCollectionKeyStore, recoveryPassphrase: CharArray,
+    ): AutomationSyncConflictSnapshot {
+        val remote = readEncryptedAutomationCollection(token, deviceId, collection)
+        val version = remote["version"]?.jsonPrimitive?.longOrNull
+            ?: error("Remote sync version is missing")
+        val epoch = remote["encryption_epoch"]?.jsonPrimitive?.longOrNull
+            ?: error("Remote sync epoch is missing")
+        val key = keyStore.get(ownerId, collection, epoch, recoveryPassphrase)
+            ?: error("No local key exists for the remote collection epoch")
+        return try {
+            loadAutomationSyncConflictForReview(token, ownerId, deviceId, collection, key)
+        } finally {
+            key.fill(0); recoveryPassphrase.fill(0.toChar())
+        }
+    }
+
     data class AutomationSyncConflictSnapshot(
         val version: Long, val encryptionEpoch: Long, val plaintext: ByteArray,
     )
