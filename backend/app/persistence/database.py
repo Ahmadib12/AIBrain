@@ -4264,6 +4264,18 @@ created_at TEXT NOT NULL,
                 CREATE TRIGGER prevent_automation_sync_event_mutation
                 BEFORE UPDATE ON automation_sync_events
                 BEGIN SELECT RAISE(ABORT,'automation sync events are immutable'); END;
+                CREATE TRIGGER prevent_automation_sync_event_delete
+                BEFORE DELETE ON automation_sync_events
+                WHEN EXISTS (SELECT 1 FROM users u WHERE u.id=OLD.user_id AND u.deleted_at IS NULL)
+                BEGIN SELECT RAISE(ABORT,'automation sync events may only be erased with account deletion'); END;
+                CREATE TRIGGER prevent_automation_trigger_event_delete
+                BEFORE DELETE ON automation_trigger_events
+                WHEN EXISTS (SELECT 1 FROM users u WHERE u.id=OLD.user_id AND u.deleted_at IS NULL)
+                BEGIN SELECT RAISE(ABORT,'automation trigger events may only be erased with account deletion'); END;
+                CREATE TRIGGER prevent_automation_run_step_delete
+                BEFORE DELETE ON automation_run_steps
+                WHEN EXISTS (SELECT 1 FROM users u WHERE u.id=OLD.user_id AND u.deleted_at IS NULL)
+                BEGIN SELECT RAISE(ABORT,'automation run steps may only be erased with account deletion'); END;
                 """
             ),
         )
