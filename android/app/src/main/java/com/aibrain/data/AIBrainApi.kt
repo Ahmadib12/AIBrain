@@ -39,6 +39,9 @@ interface AIBrainApi {
         @Body request: PasskeyAuthenticationVerifyRequest,
     ): AuthResponse
 
+    @GET("/api/v1/auth/me")
+    suspend fun me(@Header("Authorization") authorization: String): Map<String, JsonElement>
+
     @POST("/api/v1/auth/logout")
     suspend fun logout(@Header("Authorization") authorization: String)
 
