@@ -842,6 +842,9 @@ class AIBrainApiClient(baseUrl: String) {
             buildJsonObject { put("decision", decision); put("reason", "") }, token)
     }
 
+    fun executeAutomationStep(token: String, runId: String, nodeId: String): JsonObject =
+        request("POST", "/api/v1/automation/runs/$runId/steps/$nodeId/execute", token = token)
+
     fun refreshAutomationRun(token: String, runId: String): JsonObject =
         request("POST", "/api/v1/automation/runs/$runId/refresh", token = token)
 
