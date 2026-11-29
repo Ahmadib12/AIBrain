@@ -4417,8 +4417,8 @@ created_at TEXT NOT NULL,
                     run_id TEXT NOT NULL UNIQUE
                         REFERENCES automation_runs(id) ON DELETE CASCADE,
                     created_at TEXT NOT NULL,
-                    FOREIGN KEY(workflow_id,user_id)
-                        REFERENCES automation_workflows(id,user_id) ON DELETE CASCADE
+                    FOREIGN KEY(user_id,workflow_id)
+                        REFERENCES automation_workflows(user_id,id) ON DELETE CASCADE
                 );
                 CREATE INDEX idx_automation_trigger_run_links_owner
                     ON automation_trigger_run_links(user_id,workflow_id,created_at);
