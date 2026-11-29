@@ -689,7 +689,7 @@ class AdvancedAutomationRepository:
         now = _now()
         with self.database.transaction(immediate=True):
             consent = self.database.connect().execute(
-                "SELECT scopes_json,status FROM automation_trigger_consents WHERE id=? AND user_id=?",
+                "SELECT scopes_json,status,workflow_id FROM automation_trigger_consents WHERE id=? AND user_id=?",
                 (consent_id, owner_id),
             ).fetchone()
             if consent is None or consent["status"] != "active" or scope not in json.loads(consent["scopes_json"]):
