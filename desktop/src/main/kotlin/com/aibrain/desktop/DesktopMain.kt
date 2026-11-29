@@ -97,7 +97,10 @@ private class DesktopWindow : JFrame("AIBrain") {
         transcript.font = Font(Font.SANS_SERIF, Font.PLAIN, 15)
         add(JScrollPane(transcript), BorderLayout.CENTER)
         val controls = JPanel(BorderLayout(8, 8))
-        controls.add(provider, BorderLayout.WEST)
+        val leftActions = JPanel()
+        leftActions.add(provider)
+        leftActions.add(JButton("Multi-agent").apply { addActionListener { createMultiAgentPlan() } })
+        controls.add(leftActions, BorderLayout.WEST)
         controls.add(composer, BorderLayout.CENTER)
         controls.add(JButton("Send").apply { addActionListener { sendMessage() } }, BorderLayout.EAST)
         composer.addActionListener { sendMessage() }
@@ -167,6 +170,106 @@ private class DesktopWindow : JFrame("AIBrain") {
                     SwingUtilities.invokeLater { status.text = "Session expired; sign in again" }
                 }
                 SwingUtilities.invokeLater { showError(error) }
+            }
+        }.start()
+    }
+
+    private fun createMultiAgentPlan() {
+        val currentToken = token
+        val client = api
+        if (currentToken == null || client == null) {
+            showError(IllegalStateException("Sign in before creating a multi-agent plan")); return
+        }
+        val requestText = JOptionPane.showInputDialog(this,
+            "Describe the task to coordinate across AIBrain specialist roles (maximum 4,000 characters):",
+            "New multi-agent plan", JOptionPane.QUESTION_MESSAGE)?.trim() ?: return
+        if (requestText.isBlank()) return
+        if (requestText.length > 4_000) {
+            showError(IllegalArgumentException("The plan request must be 4,000 characters or fewer")); return
+        }
+        status.text = "Creating owner-scoped multi-agent plan…"
+        Thread {
+            try {
+                val plan = client.createMultiAgentPlan(currentToken, requestText)
+                SwingUtilities.invokeLater { reviewMultiAgentPlan(plan, client, currentToken) }
+            } catch (error: Throwable) {
+                if (error is SessionExpiredException) {
+                    token = null
+                    conversation.clear()
+                    vault.clear()
+                    SwingUtilities.invokeLater { status.text = "Session expired; sign in again" }
+                }
+                SwingUtilities.invokeLater { showError(error) }
+            }
+        }.start()
+    }
+
+    private fun reviewMultiAgentPlan(plan: JsonObject, client: AIBrainApiClient, currentToken: String) {
+        val planId = plan["id"]?.jsonPrimitive?.contentOrNull ?: return
+        val planStatus = plan["status"]?.jsonPrimitive?.contentOrNull ?: "unknown"
+        val subtasks = plan["subtasks"]?.jsonArray.orEmpty()
+        val details = subtasks.mapIndexed { index, element ->
+            val item = element.jsonObject
+            val title = item["title"]?.jsonPrimitive?.contentOrNull ?: "Untitled task"
+            val role = item["role_id"]?.jsonPrimitive?.contentOrNull ?: "unassigned"
+            val state = item["status"]?.jsonPrimitive?.contentOrNull ?: "pending"
+            (index + 1).toString() + ". " + title + " — " + role + " [" + state + "]"
+        }.joinToString("\n")
+        val summary = "Plan: " + planId + "\nStatus: " + planStatus + "\n\n" + details +
+            "\n\nExecution uses backend-managed specialist roles and provider responses. " +
+            "It does not grant tools or authorize consequential actions."
+        val options = arrayOf("Execute plan", "Keep proposed", "Cancel plan")
+        val choice = JOptionPane.showOptionDialog(this, summary, "Review multi-agent plan",
+            JOptionPane.DEFAULT_OPTION, JOptionPane.INFORMATION_MESSAGE, null, options, options[1])
+        when (choice) {
+            0 -> {
+                val confirm = JOptionPane.showConfirmDialog(this,
+                    "Start the specialist tasks now? This will send the task goals to the configured AI providers.",
+                    "Confirm multi-agent execution", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE)
+                if (confirm == JOptionPane.YES_OPTION) executeMultiAgentPlan(client, currentToken, planId)
+            }
+            2 -> {
+                val confirm = JOptionPane.showConfirmDialog(this,
+                    "Cancel this proposed plan?", "Confirm plan cancellation",
+                    JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE)
+                if (confirm == JOptionPane.YES_OPTION) cancelMultiAgentPlan(client, currentToken, planId)
+            }
+            else -> status.text = "Plan saved as proposed"
+        }
+    }
+
+    private fun executeMultiAgentPlan(client: AIBrainApiClient, currentToken: String, planId: String) {
+        status.text = "Executing multi-agent plan…"
+        Thread {
+            try {
+                val result = client.executeMultiAgentPlan(currentToken, planId)
+                val state = result["status"]?.jsonPrimitive?.contentOrNull ?: "unknown"
+                val summary = result["result"]?.jsonObject?.get("summary")?.jsonPrimitive?.contentOrNull
+                    ?: "Plan finished with status: " + state
+                SwingUtilities.invokeLater {
+                    status.text = "Multi-agent plan: " + state
+                    JOptionPane.showMessageDialog(this, summary, "Multi-agent result", JOptionPane.INFORMATION_MESSAGE)
+                }
+            } catch (error: Throwable) {
+                if (error is SessionExpiredException) {
+                    token = null
+                    conversation.clear()
+                    vault.clear()
+                    SwingUtilities.invokeLater { status.text = "Session expired; sign in again" }
+                }
+                SwingUtilities.invokeLater { showError(error) }
+            }
+        }.start()
+    }
+
+    private fun cancelMultiAgentPlan(client: AIBrainApiClient, currentToken: String, planId: String) {
+        status.text = "Cancelling multi-agent plan…"
+        Thread {
+            try {
+                client.cancelMultiAgentPlan(currentToken, planId)
+                SwingUtilities.invokeLater { status.text = "Multi-agent plan cancelled" }
+            } catch (error: Throwable) {
+                SwingUtilities.invokeLater { showError(error); status.text = "Plan cancellation failed" }
             }
         }.start()
     }
