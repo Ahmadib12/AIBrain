@@ -82,10 +82,15 @@ fun LiveTranslationScreen(
             engines = repository.agliEngines().filter {
                 it.capability == "text_translation" && it.state in setOf("available", "verified")
             }
-            providers = repository.voiceProviders()
+            val discoveredProviders = repository.voiceProviders()
+            providers = discoveredProviders
             selectedEngine = engines.firstOrNull { it.execution_location == "local" }?.engine_id
                 ?: engines.firstOrNull()?.engine_id.orEmpty()
-            selectedProvider = compatibleProviders.firstOrNull()?.provider_id.orEmpty()
+            selectedProvider = discoveredProviders.firstOrNull {
+                it.speech_to_text && it.text_to_speech &&
+                    "pcm_s16le_16000_mono" in it.supported_audio_formats &&
+                    "pcm_s16le_24000_mono" in it.supported_output_audio_formats
+            }?.provider_id.orEmpty()
             status = if (engines.isEmpty() || compatibleProviders.isEmpty()) {
                 "A trusted translation engine and a speech provider supporting input and output are required"
             } else {
@@ -129,6 +134,7 @@ fun LiveTranslationScreen(
                 mainHandler.post {
                     connected = false
                     speaking = false
+                    transport = null
                     status = "Live translation unavailable"
                     translatedText = message
                 }
