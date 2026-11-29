@@ -404,3 +404,19 @@ data class AutomationDevicePublicKeyRequest(val public_key_b64: String)
 
 @Serializable
 data class AutomationDeviceProofRequest(val nonce: String, val signature_b64: String)
+
+
+@kotlinx.serialization.Serializable
+data class AutomationCoordinatorProposalRequest(
+    val name: String,
+    val description: String = "",
+    val trigger_type: String,
+    val trigger: kotlinx.serialization.json.JsonObject,
+    val graph: kotlinx.serialization.json.JsonObject,
+)
+
+@kotlinx.serialization.Serializable
+data class AutomationAgentProposalReviewRequest(
+    val decision: String,
+    val confirmed: Boolean,
+)
