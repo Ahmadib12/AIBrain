@@ -306,6 +306,8 @@ def test_real_postgres_identity_and_authorization_migrations_are_idempotent():
             (47, "safe_worker_reconciliation_evidence"),
             (48, "m19_multi_agent_coordination"),
             (49, "m20_memory_intelligence_and_sync"),
+            (50, "m26_workflow_core_and_execution_leases"),
+            (51, "m26_workflow_execution_attempt_recovery"),
         ]
 
 
