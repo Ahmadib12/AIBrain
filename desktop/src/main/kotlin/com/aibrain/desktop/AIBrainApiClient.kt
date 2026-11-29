@@ -183,6 +183,50 @@ class AIBrainApiClient(baseUrl: String) {
         request("DELETE", "/api/v1/auth/sessions/$sessionRef", token = token)
     }
 
+    fun passkeyRegistrationOptions(token: String, password: CharArray): JsonObject {
+        require(password.isNotEmpty()) { "Account password is required for passkey registration" }
+        val body = buildJsonObject { put("password", String(password)) }
+        return request("POST", "/api/v1/auth/passkeys/registration/options", body, token)
+    }
+
+    fun verifyPasskeyRegistration(
+        token: String,
+        challengeRecordId: String,
+        credential: JsonObject,
+        name: String? = null,
+    ): JsonObject {
+        require(challengeRecordId.isNotBlank() && challengeRecordId.length <= 128)
+        val body = buildJsonObject {
+            put("challenge_record_id", challengeRecordId)
+            put("credential", credential)
+            if (!name.isNullOrBlank()) put("name", name.take(128))
+        }
+        return request("POST", "/api/v1/auth/passkeys/registration/verify", body, token)
+    }
+
+    fun passkeyAuthenticationOptions(email: String): JsonObject {
+        require(email.isNotBlank() && email.length <= 320)
+        val body = buildJsonObject { put("email", email.trim()) }
+        return request("POST", "/api/v1/auth/passkeys/authentication/options", body)
+    }
+
+    fun verifyPasskeyAuthentication(
+        email: String,
+        challengeRecordId: String,
+        assertion: JsonObject,
+    ): String {
+        require(email.isNotBlank() && email.length <= 320)
+        require(challengeRecordId.isNotBlank() && challengeRecordId.length <= 128)
+        val body = buildJsonObject {
+            put("email", email.trim())
+            put("challenge_record_id", challengeRecordId)
+            put("assertion", assertion)
+        }
+        val response = request("POST", "/api/v1/auth/passkeys/authentication/verify", body)
+        return response["access_token"]?.jsonPrimitive?.content
+            ?.takeIf { it.isNotBlank() } ?: error("Passkey sign-in response did not contain a session token")
+    }
+
     fun passkeys(token: String): List<JsonObject> =
         requestArray("GET", "/api/v1/auth/passkeys", token).map { it.jsonObject }
 
