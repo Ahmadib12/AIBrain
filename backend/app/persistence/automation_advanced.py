@@ -100,9 +100,10 @@ def validate_action_graph(graph: dict[str, Any]) -> dict[str, Any]:
 class AdvancedAutomationRepository:
     """M26B-E persistence. This layer never dispatches a tool or trusts a trigger payload."""
 
-    def __init__(self, database: DatabaseProtocol, automations) -> None:
+    def __init__(self, database: DatabaseProtocol, automations, *, trigger_event_verifier=None) -> None:
         self.database = database
         self.automations = automations
+        self.trigger_event_verifier = trigger_event_verifier
 
     def _event(self, owner_id: str, workflow_id: str, event_type: str,
                details: dict[str, Any], run_id: str | None = None) -> None:
@@ -339,10 +340,16 @@ class AdvancedAutomationRepository:
 
     def record_verified_trigger_event(self, owner_id: str, consent_id: str, *,
                                       scope: str, source_event_id: str,
-                                      provenance: dict, authenticity_verified: bool) -> dict:
-        """Internal adapter hook. Public routes never set authenticity_verified."""
-        if authenticity_verified is not True:
-            raise PermissionError("Trigger source authenticity has not been verified")
+                                      provenance: dict, signed_event: dict) -> dict:
+        """Internal adapter hook; requires a configured cryptographic source verifier."""
+        if self.trigger_event_verifier is None:
+            raise PermissionError("No trusted trigger-source verifier is configured")
+        if not self.trigger_event_verifier(
+            owner_id=owner_id, consent_id=consent_id, scope=scope,
+            source_event_id=source_event_id, provenance=provenance,
+            signed_event=signed_event,
+        ):
+            raise PermissionError("Trigger source authenticity verification failed")
         if not isinstance(provenance, dict) or len(_json(provenance).encode()) > 4096:
             raise ValueError("Trigger provenance is invalid")
         if not isinstance(source_event_id, str) or not 1 <= len(source_event_id) <= 200:
