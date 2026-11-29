@@ -3983,6 +3983,69 @@ created_at TEXT NOT NULL,
                 """
             ),
             (
+                59,
+                """
+                CREATE TABLE automation_workflows (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 120),
+                    description TEXT NOT NULL DEFAULT '',
+                    trigger_type TEXT NOT NULL CHECK (trigger_type IN ('interval','once')),
+                    trigger_json TEXT NOT NULL CHECK (json_valid(trigger_json)),
+                    steps_json TEXT NOT NULL CHECK (json_valid(steps_json)),
+                    status TEXT NOT NULL CHECK (status IN ('draft','active','paused','archived')),
+                    next_run_at TEXT,
+                    last_run_at TEXT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE(id, user_id)
+                );
+                CREATE INDEX idx_automation_workflows_due
+                    ON automation_workflows(status, next_run_at);
+                CREATE INDEX idx_automation_workflows_owner
+                    ON automation_workflows(user_id, created_at, id);
+                CREATE TABLE automation_runs (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    workflow_id TEXT NOT NULL,
+                    scheduled_for TEXT NOT NULL,
+                    steps_snapshot_json TEXT NOT NULL CHECK (json_valid(steps_snapshot_json)),
+                    status TEXT NOT NULL CHECK (status IN
+                        ('pending_review','accepted','rejected','cancelled')),
+                    review_reason TEXT,
+                    created_at TEXT NOT NULL,
+                    reviewed_at TEXT,
+                    FOREIGN KEY(user_id, workflow_id)
+                        REFERENCES automation_workflows(user_id, id) ON DELETE CASCADE,
+                    UNIQUE(workflow_id, scheduled_for)
+                );
+                CREATE INDEX idx_automation_runs_owner
+                    ON automation_runs(user_id, status, created_at, id);
+                CREATE TABLE automation_events (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    workflow_id TEXT NOT NULL,
+                    run_id TEXT,
+                    event_type TEXT NOT NULL,
+                    details_json TEXT NOT NULL CHECK (json_valid(details_json)),
+                    created_at TEXT NOT NULL,
+                    FOREIGN KEY(user_id, workflow_id)
+                        REFERENCES automation_workflows(user_id, id) ON DELETE CASCADE,
+                    FOREIGN KEY(run_id) REFERENCES automation_runs(id) ON DELETE CASCADE
+                );
+                CREATE INDEX idx_automation_events_owner
+                    ON automation_events(user_id, workflow_id, created_at, id);
+                CREATE TRIGGER prevent_automation_event_mutation
+                BEFORE UPDATE ON automation_events
+                BEGIN SELECT RAISE(ABORT, 'automation events are immutable'); END;
+                CREATE TRIGGER prevent_automation_event_delete
+                BEFORE DELETE ON automation_events
+                WHEN EXISTS (SELECT 1 FROM users u
+                    WHERE u.id=OLD.user_id AND u.deleted_at IS NULL)
+                BEGIN SELECT RAISE(ABORT, 'automation events may only be erased with account deletion'); END;
+                """
+            ),
+            (
                 58,
                 """
                 ALTER TABLE memory_items ADD COLUMN provenance_json TEXT
