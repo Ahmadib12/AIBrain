@@ -47,8 +47,6 @@ session. Protect the OS user account and home directory; the vault is not a
 substitute for full-disk encryption. On Windows, file ACLs are inherited from
 the user profile directory. Do not use an untrusted shared workstation.
 
-This first M22 slice is not feature parity with Android yet. SSE streaming,
-native OS keychain/credential-manager integration, passkey UX, multi-agent and
-advanced memory editing/history and candidate-review screens, file attachments, offline queues, auto-updates,
+This M22 client is not feature parity with Android yet. Native OS keychain/credential-manager integration, passkey UX, advanced multi-agent live progress/retry/dependency editing, advanced memory record editing/history and candidate-review screens, file attachments, offline queues, auto-updates,
 signed installers, and hardware/device acceptance remain open M22 work or
 release gates. The desktop client does not claim these capabilities are done.
