@@ -552,6 +552,45 @@ class AIBrainRepository(
         }
     }
 
+    suspend fun encryptAndSyncAutomationState(
+        ownerId: String,
+        deviceId: String,
+        collection: String,
+        baseVersion: Long,
+        encryptionEpoch: Long,
+        collectionKey: ByteArray,
+        plaintext: ByteArray,
+    ): kotlinx.serialization.json.JsonObject {
+        val encrypted = AutomationSyncPayloadCrypto.encrypt(
+            plaintext = plaintext,
+            collectionKey = collectionKey,
+            ownerId = ownerId,
+            deviceId = deviceId,
+            collection = collection,
+            baseVersion = baseVersion,
+            encryptionEpoch = encryptionEpoch,
+        )
+        return syncAutomationState(encrypted.request)
+    }
+
+    fun decryptAutomationSyncState(
+        ciphertextBase64: String,
+        ciphertextSha256: String,
+        ownerId: String,
+        deviceId: String,
+        collection: String,
+        encryptionEpoch: Long,
+        collectionKey: ByteArray,
+    ): ByteArray = AutomationSyncPayloadCrypto.decrypt(
+        ciphertextBase64 = ciphertextBase64,
+        expectedSha256 = ciphertextSha256,
+        collectionKey = collectionKey,
+        ownerId = ownerId,
+        deviceId = deviceId,
+        collection = collection,
+        expectedEpoch = encryptionEpoch,
+    )
+
     suspend fun syncAutomationState(
         request: AutomationEncryptedSyncRequest,
     ): kotlinx.serialization.json.JsonObject {
