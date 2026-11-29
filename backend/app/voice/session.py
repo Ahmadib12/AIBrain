@@ -56,6 +56,8 @@ class VoiceSessionManager:
             raise VoiceSessionError("A valid authenticated owner is required")
         if not request.explicit_audio_consent:
             raise VoiceSessionError("Explicit audio consent is required")
+        if request.mode != VoiceSessionMode.PUSH_TO_TALK:
+            raise VoiceSessionError("Continuous voice sessions are not available")
         now = datetime.now(timezone.utc)
         with self._lock:
             self._expire_locked()
