@@ -396,3 +396,75 @@ async def test_redis_cancellation_watcher_detects_terminal_state_before_subscrib
     await asyncio.wait_for(hub.watch_session(session_id, asyncio.Event()), timeout=1.0)
     with pytest.raises(asyncio.CancelledError):
         await asyncio.wait_for(worker, timeout=1.0)
+
+
+@pytest.mark.asyncio
+async def test_ephemeral_peer_relay_delivers_and_acknowledges_without_persisting_content(redis_store):
+    redis, store, _, _, _ = redis_store
+    session_id = uuid4()
+    invitation = "ephemeral-peer-relay-invitation-token-123"
+    await provision(redis, store, session_id, invitation)
+    await store.redeem_invitation(
+        session_id=session_id,
+        participant_id="relay-guest",
+        invitation_token=invitation,
+        explicit_audio_consent=True,
+        explicit_cloud_processing_consent=False,
+        consented_at_ms=1_700_000_001_000,
+    )
+    owner_lease = await store.acquire(session_id, "owner", "owner-relay-lease")
+    guest_lease = await store.acquire(session_id, "relay-guest", "guest-relay-lease")
+    subscription = await store.subscribe_peer_events(session_id, "relay-guest")
+    try:
+        publisher = asyncio.create_task(
+            store.publish_peer_event(
+                owner_lease,
+                "relay-guest",
+                {"type": "utterance.translated", "translated_text": "bonjour"},
+            )
+        )
+        event = await asyncio.wait_for(subscription.receive(timeout=1.0), timeout=1.5)
+        assert event["type"] == "utterance.translated"
+        assert event["translated_text"] == "bonjour"
+        assert event["event_sequence"] == 1
+        await subscription.acknowledge(event["event_id"])
+        assert await asyncio.wait_for(publisher, timeout=1.0) == 1
+
+        # The payload was transported over Pub/Sub, not written into Redis keys.
+        keys = await redis.keys("*")
+        stored_values = []
+        for key in keys:
+            stored_values.extend(await redis.hvals(key) if await redis.type(key) == "hash" else [])
+            value = await redis.get(key)
+            if value is not None:
+                stored_values.append(value)
+        assert not any("bonjour" in str(value) for value in stored_values)
+    finally:
+        await subscription.close()
+        await store.release(owner_lease)
+        await store.release(guest_lease)
+
+
+@pytest.mark.asyncio
+async def test_ephemeral_peer_relay_rejects_missing_recipient_worker(redis_store):
+    redis, store, _, _, _ = redis_store
+    session_id = uuid4()
+    invitation = "no-subscriber-relay-invitation-token-123"
+    await provision(redis, store, session_id, invitation)
+    await store.redeem_invitation(
+        session_id=session_id,
+        participant_id="offline-guest",
+        invitation_token=invitation,
+        explicit_audio_consent=True,
+        explicit_cloud_processing_consent=False,
+        consented_at_ms=1_700_000_001_000,
+    )
+    owner_lease = await store.acquire(session_id, "owner", "owner-no-subscriber")
+    try:
+        with pytest.raises(LiveTranslationError, match="not attached"):
+            await store.publish_peer_event(
+                owner_lease, "offline-guest",
+                {"type": "utterance.translated", "translated_text": "must-not-be-stored"},
+            )
+    finally:
+        await store.release(owner_lease)
