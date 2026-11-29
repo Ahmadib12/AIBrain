@@ -229,6 +229,41 @@ class AdvancedAutomationRepository:
                 "items": items}
 
 
+    def bind_step_tool_request(self, owner_id: str, run_id: str, node_id: str,
+                               tool_request_id: str) -> dict:
+        """Bind one gateway-created request to an immutable workflow step intent."""
+        if not isinstance(tool_request_id, str) or not tool_request_id:
+            raise ValueError("Tool request ID is invalid")
+        with self.database.transaction(immediate=True):
+            row = self.database.connect().execute(
+                """SELECT status,tool_request_id FROM automation_run_steps
+                   WHERE user_id=? AND run_id=? AND node_id=?""",
+                (owner_id, run_id, node_id),
+            ).fetchone()
+            if row is None:
+                raise LookupError("Automation step not found")
+            if row["status"] != "awaiting_authorization":
+                raise PermissionError("Step is not awaiting authorization")
+            if row["tool_request_id"] is not None:
+                if row["tool_request_id"] == tool_request_id:
+                    return self.get_run_steps(owner_id, run_id)
+                raise PermissionError("Step already has a bound tool request")
+            self.database.connect().execute(
+                """UPDATE automation_run_steps SET tool_request_id=?,updated_at=?
+                   WHERE user_id=? AND run_id=? AND node_id=?
+                     AND status='awaiting_authorization' AND tool_request_id IS NULL""",
+                (tool_request_id, _now(), owner_id, run_id, node_id),
+            )
+            run = self.database.connect().execute(
+                "SELECT workflow_id FROM automation_runs WHERE id=? AND user_id=?",
+                (run_id, owner_id),
+            ).fetchone()
+            if run is None:
+                raise LookupError("Automation run not found")
+            self._event(owner_id, run["workflow_id"], "step.tool_request_bound",
+                        {"node_id": node_id, "tool_request_id": tool_request_id}, run_id)
+        return self.get_run_steps(owner_id, run_id)
+
     def cancel_run(self, owner_id: str, run_id: str) -> dict:
         """Cancel unstarted workflow intents; never conceal a possibly-running action."""
         with self.database.transaction(immediate=True):
