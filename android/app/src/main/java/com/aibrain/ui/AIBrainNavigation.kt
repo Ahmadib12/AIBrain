@@ -393,8 +393,10 @@ private fun ConversationScreen(
             },
             onResponse = { response ->
                 mainHandler.post {
-                    repository.appendConversationTurn("assistant", response)
-                    lastResponseText = response
+                    if (response.isNotBlank()) {
+                        repository.appendConversationTurn("assistant", response)
+                        lastResponseText = response
+                    }
                 }
             },
             onError = { message ->
