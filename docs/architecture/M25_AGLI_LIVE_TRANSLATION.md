@@ -124,6 +124,8 @@ The current M25 branch now contains the first end-to-end implementation slice:
 
 - Redis owner quota reservations are owner-scoped and expiry-bounded; owner-wide revocation closes indexed sessions and is retryable after partial failure. These lifecycle features are implemented as opt-in primitives/adapters only. They do not cancel provider tasks on remote workers, and no Redis-backed WebSocket coordinator is enabled.
 
+
+- Added an acknowledged ephemeral Redis Pub/Sub peer-event relay primitive. It allocates the recipient's server sequence atomically with sender/recipient consent and lease checks, caps payloads at 256 KiB, and stores no audio/transcript content in Redis keys or streams. Receiver subscriptions are fenced and acknowledgements contain only short-lived markers. The relay is not yet wired into the WebSocket transport coordinator; there is no offline replay, so multi-worker delivery is not yet production-ready.
 - Successful Redis close/leave/revoke transitions now publish a content-free cancellation generation. Each worker's injected `RedisAGLICancellationHub` checks authoritative status/expiry and cancels its local provider tasks; the WebSocket route has an optional hook for this hub. It is not yet instantiated by AppState, so this is implementation foundation rather than active deployment capability.
 - Real-time latency, echo cancellation, acoustic feedback, headset/speaker switching, and physical-device behavior have not been measured or accepted.
 - Tests have been authored for session, consent, ownership, API, and pipeline boundaries, but have **not been run**. All CI, emulator, physical-device, and deployment acceptance remains deferred.
