@@ -53,6 +53,6 @@ session. Protect the OS user account and home directory; the vault is not a
 substitute for full-disk encryption. On Windows, file ACLs are inherited from
 the user profile directory. Do not use an untrusted shared workstation.
 
-This M22 client is not feature parity with Android yet. Native OS keychain/credential-manager integration, passkey enrollment/authentication ceremonies, advanced multi-agent live progress/retry/dependency editing, advanced memory record editing/history and candidate-review screens, file attachments, offline queues, auto-updates,
+This M22 client is not feature parity with Android yet. The desktop API client now models the backend WebAuthn registration/authentication options and verification contracts with request-shape tests, but the Swing UI does not yet perform the browser/system-authenticator ceremony or expose passkey enrollment/sign-in. Native OS keychain/credential-manager integration, advanced multi-agent live progress/retry/dependency editing, advanced memory record editing/history and candidate-review screens, file attachments, offline queues, auto-updates,
 signed installers, and hardware/device acceptance remain open M22 work or
 release gates. CI app-images are unsigned and are not installation packages. The desktop client does not claim these capabilities are done.
