@@ -344,7 +344,7 @@ class AdvancedAutomationRepository:
                     trigger_type=proposal["trigger_type"], trigger=proposal["trigger"],
                     graph=proposal["graph"],
                 )
-            except BaseException:
+            except Exception:
                 # Capacity/database failures must not strand a proposal in an
                 # approved state when no corresponding workflow was created.
                 with self.database.transaction(immediate=True):
