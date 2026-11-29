@@ -123,9 +123,13 @@ private class DesktopWindow : JFrame("AIBrain") {
         val accountPassword = password.password
         val vaultPassword = vaultPassphrase.password
         if (email.text.isBlank() || accountPassword.isEmpty()) {
+            accountPassword.fill('\u0000')
+            vaultPassword.fill('\u0000')
             showError(IllegalArgumentException("Email and account password are required")); return
         }
         if (vaultPassword.size < 12) {
+            accountPassword.fill('\u0000')
+            vaultPassword.fill('\u0000')
             showError(IllegalArgumentException("Use a separate vault passphrase of at least 12 characters")); return
         }
         busy(true)
