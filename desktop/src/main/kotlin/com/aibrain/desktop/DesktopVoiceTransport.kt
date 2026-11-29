@@ -46,6 +46,9 @@ class DesktopVoiceTransport(
         require(base.scheme.equals("https", true) || base.host in setOf("localhost", "127.0.0.1", "::1")) {
             "Voice transport requires HTTPS outside loopback"
         }
+        require(base.path.isNullOrEmpty() || base.path == "/") {
+            "Voice API base URL must be an origin only"
+        }
         require(base.userInfo == null && base.query == null && base.fragment == null) {
             "Voice API base URL must not contain credentials, query, or fragment"
         }
@@ -138,6 +141,7 @@ class DesktopVoiceTransport(
                 try {
                     while (!stopped.get()) {
                         val count = microphone.read(buffer, 0, buffer.size)
+                        if (count < 0) throw IllegalStateException("Microphone read failed")
                         if (count > 0 && !stopped.get()) {
                             socket?.sendBinary(java.nio.ByteBuffer.wrap(buffer.copyOf(count)), true)?.join()
                         }
@@ -254,7 +258,12 @@ class DesktopVoiceTransport(
                 }
                 val bytes = ByteArray(data.remaining())
                 data.get(bytes)
-                output.write(bytes, 0, bytes.size)
+                var offset = 0
+                while (offset < bytes.size) {
+                    val written = output.write(bytes, offset, bytes.size - offset)
+                    check(written > 0) { "Audio output stopped accepting data" }
+                    offset += written
+                }
             } catch (failure: Throwable) {
                 onError("Could not play the assistant voice response")
                 stopPlayback()
