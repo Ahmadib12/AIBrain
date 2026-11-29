@@ -275,6 +275,120 @@ class AIBrainRepositoryTest {
     }
 
     @Test
+    fun local_conversation_history_is_bounded_and_clearable() {
+        repository.appendConversationTurn("user", "hello")
+        repository.appendConversationTurn("assistant", "welcome")
+        assertEquals(2, repository.conversationHistory().size)
+        assertEquals("hello", repository.conversationHistory().first().content)
+        repository.clearConversationHistory()
+        assertTrue(repository.conversationHistory().isEmpty())
+        assertTrue(repository.conversationHistoryState.value.isEmpty())
+    }
+
+    @Test
+    fun account_session_endpoints_use_owner_bearer_contract() = runBlocking {
+        server.enqueue(
+            MockResponse().setBody(
+                """[{"session_ref":"session-2","device_id":"device-2","auth_method":"account","created_at":"2026-01-01T00:00:00+00:00","expires_at":"2026-01-02T00:00:00+00:00","is_current":false}]""",
+            ),
+        )
+        server.enqueue(MockResponse().setBody("""{"status":"revoked","session_ref":"session-2"}"""))
+        server.enqueue(
+            MockResponse().setBody(
+                """[{"event_id":"event-1","event_type":"session_revoked","occurred_at":"2026-01-01T00:00:00+00:00"}]""",
+            ),
+        )
+
+        val sessions = repository.sessions()
+        val revoked = repository.revokeSession("session-2")
+        val events = repository.sessionSecurityEvents()
+
+        assertEquals(1, sessions.size)
+        assertEquals("session-2", sessions.single()["session_ref"]?.toString()?.trim('"'))
+        assertEquals("revoked", revoked["status"]?.toString()?.trim('"'))
+        assertEquals(1, events.size)
+        assertEquals("/api/v1/auth/sessions", server.takeRequest().path)
+        val revokeRequest = server.takeRequest()
+        assertEquals("DELETE", revokeRequest.method)
+        assertEquals("/api/v1/auth/sessions/session-2", revokeRequest.path)
+        assertEquals("Bearer session-token", revokeRequest.getHeader("Authorization"))
+        val eventRequest = server.takeRequest()
+        assertEquals("/api/v1/auth/security-events?limit=50", eventRequest.path)
+    }
+
+    @Test
+    fun passkey_registration_endpoints_use_reauthenticated_owner_contract() = runBlocking {
+        server.enqueue(
+            MockResponse().setBody(
+                """{"challenge_record_id":"registration-1","options":{"challenge":"challenge","rp":{"id":"example.com","name":"AIBrain"},"user":{"id":"user","name":"owner@example.com","displayName":"Owner"},"pubKeyCredParams":[]}}""",
+            ),
+        )
+        server.enqueue(
+            MockResponse().setBody(
+                """{"passkey":{"id":"passkey-1","name":"Phone","device_type":"single_device","backed_up":false,"created_at":"2026-01-01T00:00:00+00:00","transports":["internal"]}}""",
+            ),
+        )
+
+        val api = Retrofit.Builder()
+            .baseUrl(server.url("/"))
+            .addConverterFactory(
+                Json { ignoreUnknownKeys = true }.asConverterFactory(
+                    "application/json".toMediaType(),
+                ),
+            )
+            .build()
+            .create(AIBrainApi::class.java)
+        val options = api.passkeyRegistrationOptions(
+            "Bearer session-token",
+            PasskeyRegistrationOptionsRequest("correct-horse-battery"),
+        )
+        val credential = Json.parseToJsonElement(
+            """{"id":"credential-id","type":"public-key","response":{"clientDataJSON":"encoded","attestationObject":"encoded"}}""",
+        ).jsonObject
+        val verified = api.verifyPasskeyRegistration(
+            "Bearer session-token",
+            PasskeyRegistrationVerifyRequest(
+                challenge_record_id = options.challenge_record_id,
+                credential = credential,
+                name = "Phone",
+            ),
+        )
+
+        assertEquals("registration-1", options.challenge_record_id)
+        assertEquals("passkey-1", verified["passkey"]?.jsonObject?.get("id")?.jsonPrimitive?.content)
+        val optionsRequest = server.takeRequest()
+        assertEquals("/api/v1/auth/passkeys/registration/options", optionsRequest.path)
+        assertEquals("Bearer session-token", optionsRequest.getHeader("Authorization"))
+        assertTrue(optionsRequest.body.readUtf8().contains("correct-horse-battery"))
+        val verifyRequest = server.takeRequest()
+        assertEquals("/api/v1/auth/passkeys/registration/verify", verifyRequest.path)
+        assertTrue(verifyRequest.body.readUtf8().contains("\"challenge_record_id\":\"registration-1\""))
+    }
+
+    @Test
+    fun account_registration_creates_account_then_stores_only_login_token() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(201).setBody("""{"user":{"id":"user-1","email":"owner@example.com"}}"""))
+        server.enqueue(
+            MockResponse().setBody(
+                """{"access_token":"new-session","user":{"id":"user-1","email":"owner@example.com"}}""",
+            ),
+        )
+
+        val token = repository.registerAndLogin(
+            "owner@example.com",
+            "strong-password",
+            "Owner",
+        )
+
+        assertEquals("new-session", token)
+        assertEquals("new-session", storage.token())
+        val registration = server.takeRequest()
+        assertEquals("/api/v1/auth/register", registration.path)
+        val login = server.takeRequest()
+        assertEquals("/api/v1/auth/login", login.path)
+    }
+
+    @Test
     fun memory_correction_deletion_and_consent_revocation_use_actual_routes() = runBlocking {
         server.enqueue(
             MockResponse().setBody(
