@@ -242,16 +242,18 @@ class AdvancedAutomationRepository:
             ).fetchone()
             if row is None:
                 raise LookupError("Automation step not found")
-            if row["status"] != "awaiting_authorization":
-                raise PermissionError("Step is not awaiting authorization")
+            if row["status"] not in {"awaiting_authorization", "ready"}:
+                raise PermissionError("Step is not eligible for authorization binding")
             if row["tool_request_id"] is not None:
                 if row["tool_request_id"] == tool_request_id:
                     return self.get_run_steps(owner_id, run_id)
                 raise PermissionError("Step already has a bound tool request")
             self.database.connect().execute(
-                """UPDATE automation_run_steps SET tool_request_id=?,updated_at=?
+                """UPDATE automation_run_steps
+                   SET tool_request_id=?,status='awaiting_authorization',updated_at=?
                    WHERE user_id=? AND run_id=? AND node_id=?
-                     AND status='awaiting_authorization' AND tool_request_id IS NULL""",
+                     AND status IN ('awaiting_authorization','ready')
+                     AND tool_request_id IS NULL""",
                 (tool_request_id, _now(), owner_id, run_id, node_id),
             )
             run = self.database.connect().execute(
