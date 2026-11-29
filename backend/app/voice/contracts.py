@@ -99,8 +99,8 @@ class VoiceProviderCapabilities(BaseModel):
     interruption: bool = False
     local_processing: bool = False
     supported_languages: tuple[str, ...] = Field(default_factory=tuple, max_length=100)
-    supported_audio_formats: tuple[str, ...] = Field(default=("pcm_s16le_16000_mono",), max_length=16)
-    supported_output_audio_formats: tuple[str, ...] = Field(default=("pcm_s16le_24000_mono",), max_length=16)
+    supported_audio_formats: tuple[str, ...] = Field(default_factory=tuple, max_length=16)
+    supported_output_audio_formats: tuple[str, ...] = Field(default_factory=tuple, max_length=16)
 
     @field_validator("provider_id")
     @classmethod
