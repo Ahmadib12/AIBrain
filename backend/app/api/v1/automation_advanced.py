@@ -1,4 +1,5 @@
 from typing import Literal
+import sqlite3
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
@@ -34,6 +35,15 @@ class TriggerConsentRequest(BaseModel):
     source_id: str = Field(min_length=1, max_length=128)
     scopes: list[str] = Field(min_length=1, max_length=20)
     consent_version: str = Field(min_length=1, max_length=64)
+
+
+class TriggerEventRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    consent_id: str = Field(min_length=1, max_length=128)
+    scope: str = Field(min_length=2, max_length=96)
+    source_event_id: str = Field(min_length=20, max_length=128)
+    provenance: dict = Field(max_length=20)
+    signed_event: dict = Field(max_length=8)
 
 
 class EncryptedSyncRequest(BaseModel):
@@ -209,6 +219,29 @@ async def revoke_trigger_consent(consent_id: str,
         return _repo().revoke_trigger_consent(user["id"], consent_id)
     except LookupError:
         raise HTTPException(status_code=404, detail="Trigger consent not found") from None
+
+
+@router.post("/trigger-events", status_code=201)
+async def ingest_device_trigger_event(
+    request: TriggerEventRequest, user: dict = Depends(get_current_user)
+) -> dict:
+    """Accept only an event signed by the active device bound to its consent."""
+    try:
+        return _repo().record_verified_trigger_event(
+            user["id"], request.consent_id, scope=request.scope,
+            source_event_id=request.source_event_id,
+            provenance=request.provenance, signed_event=request.signed_event,
+        )
+    except LookupError:
+        raise HTTPException(status_code=404, detail="Trigger consent not found") from None
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from None
+    except sqlite3.IntegrityError:
+        raise HTTPException(
+            status_code=409, detail="Trigger event was already received"
+        ) from None
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
 
 
 @router.put("/sync")
