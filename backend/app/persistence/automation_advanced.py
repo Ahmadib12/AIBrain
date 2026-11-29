@@ -275,9 +275,23 @@ class AdvancedAutomationRepository:
         now = _now()
         payload = {"name": name, "description": description, "trigger_type": trigger_type,
                    "trigger": trigger, "graph": normalized, "planner_label": planner_label}
-        # Validate schedule and text constraints without activating or saving a workflow.
+        # Validate and normalize schedule data before the proposal can be reviewed.
         if trigger_type not in {"interval", "once"} or not isinstance(trigger, dict):
             raise ValueError("Unsupported proposal trigger")
+        if trigger_type == "interval":
+            seconds = trigger.get("interval_seconds")
+            if set(trigger) != {"interval_seconds"} or isinstance(seconds, bool) or not isinstance(seconds, int) or not 60 <= seconds <= 2_592_000:
+                raise ValueError("Interval must be between 60 seconds and 30 days")
+            trigger = {"interval_seconds": seconds}
+        else:
+            run_at = trigger.get("run_at")
+            try:
+                parsed = datetime.fromisoformat(run_at)
+                if set(trigger) != {"run_at"} or parsed.tzinfo is None or parsed <= datetime.now(timezone.utc):
+                    raise ValueError
+                trigger = {"run_at": parsed.astimezone(timezone.utc).isoformat()}
+            except (TypeError, ValueError):
+                raise ValueError("One-time run_at must be a future timezone-aware ISO timestamp") from None
         if not isinstance(name, str) or not 1 <= len(name.strip()) <= 120:
             raise ValueError("Workflow name must contain 1 to 120 characters")
         if not isinstance(description, str) or len(description) > 1000:
@@ -324,11 +338,23 @@ class AdvancedAutomationRepository:
                 (status, _now(), proposal_id, owner_id),
             )
         if decision == "approve":
-            return self.create_graph_workflow(
-                owner_id, name=proposal["name"], description=proposal["description"],
-                trigger_type=proposal["trigger_type"], trigger=proposal["trigger"],
-                graph=proposal["graph"],
-            )
+            try:
+                return self.create_graph_workflow(
+                    owner_id, name=proposal["name"], description=proposal["description"],
+                    trigger_type=proposal["trigger_type"], trigger=proposal["trigger"],
+                    graph=proposal["graph"],
+                )
+            except BaseException:
+                # Capacity/database failures must not strand a proposal in an
+                # approved state when no corresponding workflow was created.
+                with self.database.transaction(immediate=True):
+                    self.database.connect().execute(
+                        """UPDATE automation_agent_proposals
+                           SET status='pending_owner_review',reviewed_at=NULL
+                           WHERE id=? AND user_id=? AND status='approved'""",
+                        (proposal_id, owner_id),
+                    )
+                raise
         return self.get_agent_proposal(owner_id, proposal_id)
 
     def grant_trigger_consent(self, owner_id: str, *, source_type: str,
