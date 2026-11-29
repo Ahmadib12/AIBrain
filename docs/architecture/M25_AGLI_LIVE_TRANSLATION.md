@@ -75,7 +75,7 @@ The current AGLI `LIVE_TRANSLATION` capability is metadata only: the engine regi
 7. Translation is informational. It does not authorize tools, payments, calls, account changes, or other consequential actions.
 8. Session creation, joining, provider selection, and language selection are not proof of consent by themselves.
 9. All provider outputs are untrusted and validated against the exact session language pair and engine identity.
-10. Cancellation, disconnect, logout, expiry, and revocation stop all in-flight STT, translation, and TTS work.
+10. Cancellation, disconnect, logout, expiry, and revocation stop all in-flight STT, translation, and TTS work. Either participant can withdraw consent and end the shared session.
 11. Use a modular monolith and narrow replaceable interfaces; do not introduce microservices without demonstrated need.
 12. Keep M23 and M24 pull requests open, draft, and unmerged. M25 is based on the M24 branch and does not merge prior milestones.
 
@@ -94,7 +94,7 @@ The current AGLI `LIVE_TRANSLATION` capability is metadata only: the engine regi
 The current M25 branch now contains the first end-to-end implementation slice:
 
 - Added immutable live-session request/snapshot contracts, one-time hashed invitation tokens, two participant roles, independently timestamped audio/cloud consent, bounded session capacity/TTL, participant-initiated consent withdrawal, owner close, and logout/session/account revocation.
-- Added a trusted speech-recognition → exact AGLI translation engine → speech-synthesis coordinator. It reuses the existing M23 voice registry and AGLI engine executor; it does not create a parallel provider stack.
+- Added a trusted speech-recognition → exact AGLI translation engine → speech-synthesis coordinator. It reuses the existing M23 voice registry and AGLI engine executor; it does not create a parallel provider stack. Local/cloud policy is checked across all four speech stages and the translation engine, not only the translator.
 - Added composition-time provider-backed AGLI translators for configured non-mock providers. Each adapter calls one exact provider/model with fallback disabled. Local/cloud engine profiles are server-composed; no client can register an engine or provider.
 - Added authenticated engine discovery, live-session create/join/get/close routes, and an authenticated TLS-protected two-party WebSocket transport with bounded audio frames, peer backpressure, event delivery, and periodic authentication revalidation.
 - Added Android and desktop live-session controls and push-to-talk audio transports. The invitation token is shown once to the session creator and must be shared explicitly. Both clients disclose that this path is microphone-based and does not intercept arbitrary SIM/PSTN calls.
