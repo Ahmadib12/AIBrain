@@ -4140,6 +4140,130 @@ created_at TEXT NOT NULL,
                 BEGIN SELECT RAISE(ABORT, 'automation events may only be erased with account deletion'); END;
                 """
             ),
+
+            (
+                60,
+                """
+                CREATE TABLE automation_workflow_graphs (
+                    workflow_id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL,
+                    graph_json TEXT NOT NULL CHECK (json_valid(graph_json)),
+                    graph_digest TEXT NOT NULL CHECK (length(graph_digest)=64),
+                    created_at TEXT NOT NULL,
+                    FOREIGN KEY(user_id,workflow_id)
+                        REFERENCES automation_workflows(user_id,id) ON DELETE CASCADE
+                );
+                CREATE TRIGGER prevent_automation_graph_mutation
+                BEFORE UPDATE ON automation_workflow_graphs
+                BEGIN SELECT RAISE(ABORT,'automation action graphs are immutable'); END;
+                CREATE TRIGGER prevent_automation_graph_delete
+                BEFORE DELETE ON automation_workflow_graphs
+                WHEN EXISTS (SELECT 1 FROM users u WHERE u.id=OLD.user_id AND u.deleted_at IS NULL)
+                BEGIN SELECT RAISE(ABORT,'automation graphs may only be erased with account deletion'); END;
+
+                CREATE TABLE automation_run_steps (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL,
+                    run_id TEXT NOT NULL,
+                    node_id TEXT NOT NULL,
+                    tool_id TEXT NOT NULL,
+                    arguments_json TEXT NOT NULL CHECK (json_valid(arguments_json)),
+                    dependencies_json TEXT NOT NULL CHECK (json_valid(dependencies_json)),
+                    idempotency_key TEXT NOT NULL UNIQUE,
+                    timeout_seconds INTEGER NOT NULL CHECK (timeout_seconds BETWEEN 1 AND 3600),
+                    deadline_at TEXT,
+                    compensation_json TEXT CHECK (compensation_json IS NULL OR json_valid(compensation_json)),
+                    status TEXT NOT NULL CHECK (status IN
+                      ('awaiting_authorization','ready','running','outcome_unknown','completed','failed','cancelled','blocked')),
+                    tool_request_id TEXT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    FOREIGN KEY(user_id,run_id) REFERENCES automation_runs(user_id,id) ON DELETE CASCADE,
+                    UNIQUE(run_id,node_id)
+                );
+                CREATE INDEX idx_automation_run_steps_owner_run
+                    ON automation_run_steps(user_id,run_id,created_at);
+                CREATE TRIGGER prevent_automation_run_step_definition_mutation
+                BEFORE UPDATE OF id,user_id,run_id,node_id,tool_id,arguments_json,
+                  dependencies_json,idempotency_key,timeout_seconds,deadline_at,
+                  compensation_json,created_at ON automation_run_steps
+                BEGIN SELECT RAISE(ABORT,'automation run step definitions are immutable'); END;
+
+                CREATE TABLE automation_agent_proposals (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    proposal_json TEXT NOT NULL CHECK (json_valid(proposal_json)),
+                    status TEXT NOT NULL CHECK (status IN
+                      ('pending_owner_review','approved','rejected')),
+                    created_at TEXT NOT NULL,
+                    reviewed_at TEXT
+                );
+                CREATE INDEX idx_automation_agent_proposals_owner
+                    ON automation_agent_proposals(user_id,status,created_at);
+                CREATE TRIGGER prevent_automation_agent_proposal_content_mutation
+                BEFORE UPDATE OF id,user_id,proposal_json,created_at ON automation_agent_proposals
+                BEGIN SELECT RAISE(ABORT,'agent proposal content is immutable'); END;
+
+                CREATE TABLE automation_trigger_consents (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    source_type TEXT NOT NULL CHECK (source_type IN
+                      ('device','calendar','memory','integration','internal')),
+                    source_id TEXT NOT NULL,
+                    scopes_json TEXT NOT NULL CHECK (json_valid(scopes_json)),
+                    consent_version TEXT NOT NULL,
+                    status TEXT NOT NULL CHECK (status IN ('active','revoked')),
+                    consented_at TEXT NOT NULL,
+                    revoked_at TEXT,
+                    UNIQUE(id,user_id)
+                );
+                CREATE INDEX idx_automation_trigger_consents_owner
+                    ON automation_trigger_consents(user_id,status,source_type);
+                CREATE TABLE automation_trigger_events (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    consent_id TEXT NOT NULL,
+                    scope TEXT NOT NULL,
+                    source_event_id TEXT NOT NULL,
+                    provenance_json TEXT NOT NULL CHECK (json_valid(provenance_json)),
+                    status TEXT NOT NULL CHECK (status IN ('accepted','rejected')),
+                    created_at TEXT NOT NULL,
+                    FOREIGN KEY(consent_id,user_id)
+                      REFERENCES automation_trigger_consents(id,user_id) ON DELETE CASCADE,
+                    UNIQUE(consent_id,source_event_id)
+                );
+                CREATE TRIGGER prevent_automation_trigger_event_mutation
+                BEFORE UPDATE ON automation_trigger_events
+                BEGIN SELECT RAISE(ABORT,'automation trigger events are immutable'); END;
+
+                CREATE TABLE automation_sync_state (
+                    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    device_id TEXT NOT NULL,
+                    collection TEXT NOT NULL,
+                    version INTEGER NOT NULL CHECK (version >= 1),
+                    ciphertext_b64 TEXT NOT NULL,
+                    ciphertext_sha256 TEXT NOT NULL CHECK (length(ciphertext_sha256)=64),
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY(user_id,device_id,collection),
+                    FOREIGN KEY(device_id,user_id) REFERENCES devices(id,user_id) ON DELETE CASCADE
+                );
+                CREATE TABLE automation_sync_events (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    device_id TEXT NOT NULL,
+                    collection TEXT NOT NULL,
+                    version INTEGER NOT NULL CHECK (version >= 1),
+                    ciphertext_sha256 TEXT NOT NULL CHECK (length(ciphertext_sha256)=64),
+                    created_at TEXT NOT NULL,
+                    FOREIGN KEY(device_id,user_id) REFERENCES devices(id,user_id) ON DELETE CASCADE
+                );
+                CREATE INDEX idx_automation_sync_events_owner
+                    ON automation_sync_events(user_id,device_id,collection,version);
+                CREATE TRIGGER prevent_automation_sync_event_mutation
+                BEFORE UPDATE ON automation_sync_events
+                BEGIN SELECT RAISE(ABORT,'automation sync events are immutable'); END;
+                """
+            ),
         )
 
         with self._lock:
