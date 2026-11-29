@@ -394,44 +394,57 @@ async def live_translation_stream(websocket: WebSocket, session_id: UUID) -> Non
                     raise WebSocketDisconnect(4401)
                 try:
                     state.agli_live_sessions.begin_utterance(user["id"], session_id)
+                    pipeline_task = state.agli_live_sessions.register_pipeline_task(
+                        user["id"], session_id
+                    )
                 except LiveTranslationError:
-                    raise LiveTranslationPipelineError("Session utterance quota is exhausted") from None
-                result = await coordinator.translate_utterance(
-                    user_id=user["id"],
-                    session_id=session_id,
-                    audio_chunks=_utterance_audio(
-                        websocket, sessions=state.agli_live_sessions,
-                        user_id=user["id"], session_id=session_id,
-                    ),
-                )
-                await state.agli_live_sessions.publish_to_peer(
-                    user["id"],
-                    session_id,
-                    {
-                        "type": "utterance.translated",
-                        "translated_text": result.translation.translated_text,
-                        "source_language": result.translation.source_language,
-                        "target_language": result.translation.target_language,
-                        "engine_id": result.translation.engine_id,
-                        "engine_version": result.translation.engine_version,
-                        "audio_format": _AUDIO_OUTPUT_FORMAT,
-                    },
-                )
-                audio_stream = result.audio_chunks
+                    raise LiveTranslationPipelineError("Session utterance quota or consent is unavailable") from None
+                result = None
                 try:
-                    async for chunk in audio_stream:
-                        await state.agli_live_sessions.publish_to_peer(
-                            user["id"],
-                            session_id,
-                            {"type": "audio.chunk", "bytes": chunk},
-                        )
+                    result = await coordinator.translate_utterance(
+                        user_id=user["id"],
+                        session_id=session_id,
+                        audio_chunks=_utterance_audio(
+                            websocket, sessions=state.agli_live_sessions,
+                            user_id=user["id"], session_id=session_id,
+                        ),
+                    )
+                    await state.agli_live_sessions.publish_to_peer(
+                        user["id"],
+                        session_id,
+                        {
+                            "type": "utterance.translated",
+                            "translated_text": result.translation.translated_text,
+                            "source_language": result.translation.source_language,
+                            "target_language": result.translation.target_language,
+                            "engine_id": result.translation.engine_id,
+                            "engine_version": result.translation.engine_version,
+                            "audio_format": _AUDIO_OUTPUT_FORMAT,
+                        },
+                    )
+                    audio_stream = result.audio_chunks
+                    try:
+                        async for chunk in audio_stream:
+                            await state.agli_live_sessions.publish_to_peer(
+                                user["id"],
+                                session_id,
+                                {"type": "audio.chunk", "bytes": chunk},
+                            )
+                    finally:
+                        close_audio = getattr(audio_stream, "aclose", None)
+                        if close_audio is not None:
+                            await close_audio()
+                    await state.agli_live_sessions.publish_to_peer(
+                        user["id"], session_id, {"type": "utterance.end"}
+                    )
                 finally:
-                    close_audio = getattr(audio_stream, "aclose", None)
-                    if close_audio is not None:
-                        await close_audio()
-                await state.agli_live_sessions.publish_to_peer(
-                    user["id"], session_id, {"type": "utterance.end"}
-                )
+                    if result is not None:
+                        close_audio = getattr(result.audio_chunks, "aclose", None)
+                        if close_audio is not None:
+                            await close_audio()
+                    state.agli_live_sessions.unregister_pipeline_task(
+                        user["id"], session_id, pipeline_task
+                    )
 
         async def send_loop():
             while True:
