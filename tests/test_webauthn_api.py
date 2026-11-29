@@ -52,7 +52,7 @@ def test_passkey_registration_endpoints_require_authentication(client):
         },
     )
     inventory = client.get("/api/v1/auth/passkeys")
-    revoke = client.delete(
+    revoke = client.request("DELETE",
         f"/api/v1/auth/passkeys/{uuid.uuid4()}",
         json={"password": "safe-password-123"},
     )
@@ -561,7 +561,7 @@ def test_owner_passkey_revocation_is_scoped_and_returns_safe_metadata(
 
     monkeypatch.setattr(state.webauthn, "revoke_credential", fake_revoke_credential)
     record_id = str(uuid.uuid4())
-    response = client.delete(
+    response = client.request("DELETE",
         f"/api/v1/auth/passkeys/{record_id}",
         headers=headers(token),
         json={"password": "safe-password-123"},
@@ -590,7 +590,7 @@ def test_owner_passkey_revocation_requires_password_reauthentication(
         raise AssertionError("Passkey must not be revoked without password reauthentication")
 
     monkeypatch.setattr(state.webauthn, "revoke_credential", unexpected_revoke)
-    response = client.delete(
+    response = client.request("DELETE",
         f"/api/v1/auth/passkeys/{uuid.uuid4()}",
         headers=headers(token),
         json={"password": "incorrect-password"},
@@ -612,7 +612,7 @@ def test_owner_passkey_revocation_returns_not_found_for_unknown_record(
         raise LookupError("Credential not found")
 
     monkeypatch.setattr(state.webauthn, "revoke_credential", missing_record)
-    response = client.delete(
+    response = client.request("DELETE",
         f"/api/v1/auth/passkeys/{uuid.uuid4()}",
         headers=headers(token),
         json={"password": "safe-password-123"},
