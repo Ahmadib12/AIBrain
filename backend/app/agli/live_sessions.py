@@ -116,6 +116,9 @@ class _Participant:
     user_id: str
     role: LiveParticipantRole
     audio_consent: bool
+    audio_consent_at: datetime
+    cloud_processing_consent: bool
+    cloud_processing_consent_at: datetime | None
     outbound: asyncio.Queue = field(default_factory=lambda: asyncio.Queue(maxsize=16))
     connected: bool = False
     utterances: int = 0
@@ -202,7 +205,14 @@ class LiveTranslationSessionManager:
                 deadline=self._clock() + request.max_duration_seconds,
                 status=LiveTranslationStatus.ACTIVE,
                 participants={
-                    owner: _Participant(owner, LiveParticipantRole.SOURCE, True)
+                    owner: _Participant(
+                        user_id=owner,
+                        role=LiveParticipantRole.SOURCE,
+                        audio_consent=True,
+                        audio_consent_at=now,
+                        cloud_processing_consent=request.explicit_cloud_processing_consent,
+                        cloud_processing_consent_at=now if request.explicit_cloud_processing_consent else None,
+                    )
                 },
             )
             self._sessions[session_id] = session
@@ -228,7 +238,17 @@ class LiveTranslationSessionManager:
             if session.requires_cloud_consent and not request.explicit_cloud_processing_consent:
                 raise LiveTranslationError("Each participant must explicitly consent to cloud processing")
             session.invitation_digest = b""
-            session.participants[user] = _Participant(user, LiveParticipantRole.TARGET, True)
+            consented_at = datetime.now(timezone.utc)
+            session.participants[user] = _Participant(
+                user_id=user,
+                role=LiveParticipantRole.TARGET,
+                audio_consent=True,
+                audio_consent_at=consented_at,
+                cloud_processing_consent=request.explicit_cloud_processing_consent,
+                cloud_processing_consent_at=(
+                    consented_at if request.explicit_cloud_processing_consent else None
+                ),
+            )
             return self._snapshot(session)
 
     def get(self, user_id: str, session_id: UUID) -> LiveTranslationSnapshot:
@@ -245,6 +265,8 @@ class LiveTranslationSessionManager:
             participant = session.participants.get(user_id)
             if participant is None or not participant.audio_consent:
                 raise LiveTranslationError("Participant audio consent is required")
+            if session.requires_cloud_consent and not participant.cloud_processing_consent:
+                raise LiveTranslationError("Participant cloud-processing consent is required")
             if participant.role == LiveParticipantRole.SOURCE:
                 return LiveTranslationRuntime(
                     role=participant.role,
