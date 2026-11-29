@@ -64,6 +64,9 @@ Migration 59 adds owner-scoped workflow definitions, immutable workflow events, 
 - Each step begins in `awaiting_authorization`; workflow approval is not tool
   authorization and does not grant permissions.
 - Prepared steps are inspectable through authenticated owner-scoped APIs.
+- Expired step deadlines are materialized as blocked intents. Owners can cancel an
+  accepted run while all steps are unstarted; cancellation refuses to conceal a
+  running or uncertain action.
 - **Dispatch remains disabled.** The existing external dispatcher is not wired
   into the application gateway. No workflow code calls it or bypasses tool
   contracts, conformance certification, passkey authorization, execution
@@ -115,6 +118,7 @@ Migration 59 adds owner-scoped workflow definitions, immutable workflow events, 
 - `POST /api/v1/automation/graphs/workflows` — create a typed-graph workflow draft.
 - `GET /api/v1/automation/graphs/workflows/{workflow_id}` — inspect the graph and digest.
 - `POST /api/v1/automation/runs/{run_id}/prepare` — materialize step intents after owner review.
+- `POST /api/v1/automation/runs/{run_id}/cancel` — cancel unstarted intents.
 - `GET /api/v1/automation/runs/{run_id}/steps` — inspect step authorization states.
 - `POST /api/v1/automation/agent-proposals` — submit a planner proposal.
 - `GET /api/v1/automation/agent-proposals/{proposal_id}` — inspect a proposal.
