@@ -67,19 +67,24 @@ class LiveTranslationCoordinator:
                 max_chunk_bytes=65_536,
                 max_total_bytes=self._max_audio_bytes,
             )
-            transcript = await asyncio.wait_for(
-                provider.transcribe(
-                    bounded,
-                    language_code=runtime.source_language,
-                ),
-                timeout=35.0,
-            )
+            try:
+                transcript = await asyncio.wait_for(
+                    provider.transcribe(
+                        bounded,
+                        language_code=runtime.source_language,
+                    ),
+                    timeout=35.0,
+                )
+            finally:
+                close_input = getattr(bounded, "aclose", None)
+                if close_input is not None:
+                    await close_input()
             transcript = SpeechRecognitionResult.model_validate(
                 transcript.model_dump()
             )
             if not transcript.is_final:
                 raise LiveTranslationPipelineError("A final utterance transcript is required")
-            if transcript.language_code != runtime.source_language:
+            if transcript.language_code.split("-")[0] != runtime.source_language.split("-")[0]:
                 raise LiveTranslationPipelineError("Speech language does not match the participant's session language")
 
             translation = await asyncio.wait_for(
