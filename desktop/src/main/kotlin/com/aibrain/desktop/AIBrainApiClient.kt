@@ -803,6 +803,63 @@ class AIBrainApiClient(baseUrl: String) {
     fun requestAutomationStepAuthorization(token: String, runId: String, nodeId: String): JsonObject =
         request("POST", "/api/v1/automation/runs/$runId/steps/$nodeId/authorization-request", token = token)
 
+    fun automationAgentProposals(token: String, status: String? = "pending_owner_review"): List<JsonObject> {
+        require(status == null || status in setOf("pending_owner_review", "approved", "rejected"))
+        val suffix = status?.let { "?status=$it" } ?: ""
+        return request("GET", "/api/v1/automation/agent-proposals$suffix", token = token)["items"]
+            ?.jsonArray?.map { it.jsonObject }.orEmpty()
+    }
+
+    fun createCoordinatorAutomationProposal(
+        token: String, planId: String, name: String, description: String,
+        intervalSeconds: Long, toolId: String, arguments: JsonObject,
+    ): JsonObject {
+        require(planId.isNotBlank() && name.isNotBlank() && name.length <= 120)
+        require(description.length <= 1000 && intervalSeconds in 60L..2_592_000L)
+        require(toolId.matches(Regex("[a-z][a-z0-9_.:-]{1,95}")))
+        val graph = buildJsonObject {
+            put("version", 1)
+            put("nodes", buildJsonArray {
+                add(buildJsonObject {
+                    put("id", "step1")
+                    put("tool_id", toolId)
+                    put("arguments", arguments)
+                    put("depends_on", buildJsonArray { })
+                })
+            })
+        }
+        val body = buildJsonObject {
+            put("name", name.trim())
+            put("description", description)
+            put("trigger_type", "interval")
+            put("trigger", buildJsonObject { put("interval_seconds", intervalSeconds) })
+            put("graph", graph)
+        }
+        return request("POST", "/api/v1/automation/agent-proposals/from-coordination/$planId", body, token)
+    }
+
+    fun reviewAutomationAgentProposal(
+        token: String, proposalId: String, decision: String,
+    ): JsonObject {
+        require(proposalId.isNotBlank() && decision in setOf("approve", "reject"))
+        return request(
+            "POST", "/api/v1/automation/agent-proposals/$proposalId/review",
+            buildJsonObject { put("decision", decision); put("confirmed", true) }, token,
+        )
+    }
+
+    fun automationTriggerConsents(token: String, status: String? = "active"): List<JsonObject> {
+        require(status == null || status in setOf("active", "revoked"))
+        val suffix = status?.let { "?status=$it" } ?: ""
+        return request("GET", "/api/v1/automation/trigger-consents$suffix", token = token)["items"]
+            ?.jsonArray?.map { it.jsonObject }.orEmpty()
+    }
+
+    fun revokeAutomationTriggerConsent(token: String, consentId: String): JsonObject {
+        require(consentId.isNotBlank())
+        return request("POST", "/api/v1/automation/trigger-consents/$consentId/revoke", token = token)
+    }
+
     fun logout(token: String) {
         request("POST", "/api/v1/auth/logout", token = token)
     }
