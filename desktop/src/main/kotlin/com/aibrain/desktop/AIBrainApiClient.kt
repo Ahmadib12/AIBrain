@@ -246,6 +246,7 @@ class AIBrainApiClient(baseUrl: String) {
         appVersion: String,
         displayName: String?,
         identity: DesktopDeviceIdentityVault.Identity,
+        onDeviceIdCreated: (String) -> Unit = {},
     ): DesktopDeviceSession {
         require(platform in setOf("windows", "macos", "linux"))
         require(appVersion.isNotBlank() && appVersion.length <= 50)
@@ -257,6 +258,7 @@ class AIBrainApiClient(baseUrl: String) {
         val created = request("POST", "/api/v1/devices", enrollment, accountToken)
         val deviceId = created["device_id"]?.jsonPrimitive?.content
             ?: error("Device enrollment response did not contain an ID")
+        onDeviceIdCreated(deviceId)
         val publicKeyBody = buildJsonObject {
             put("public_key_b64", identity.signingPublicKeyBase64)
         }
@@ -315,6 +317,30 @@ class AIBrainApiClient(baseUrl: String) {
             put("signature_b64", signature)
         }
         return request("POST", "/api/v1/automation/sync/encryption-key", body, token)
+    }
+
+    fun resumeDesktopDeviceEnrollment(
+        accountToken: String,
+        deviceId: String,
+        identity: DesktopDeviceIdentityVault.Identity,
+    ): DesktopDeviceSession {
+        require(deviceId.matches(Regex("[0-9a-fA-F-]{36}")))
+        request(
+            "PUT", "/api/v1/devices/$deviceId/key",
+            buildJsonObject { put("public_key_b64", identity.signingPublicKeyBase64) },
+            accountToken,
+        )
+        val challenge = request("POST", "/api/v1/devices/$deviceId/challenge", token = accountToken)
+        val challengeId = challenge["challenge_id"]?.jsonPrimitive?.content
+            ?: error("Device enrollment challenge is incomplete")
+        val nonce = challenge["nonce"]?.jsonPrimitive?.content
+            ?: error("Device enrollment nonce is missing")
+        val message = challenge["message_b64"]?.jsonPrimitive?.content
+            ?: error("Device enrollment message is missing")
+        val signature = Base64.getEncoder().encodeToString(identity.sign(Base64.getDecoder().decode(message)))
+        val proof = buildJsonObject { put("nonce", nonce); put("signature_b64", signature) }
+        request("POST", "/api/v1/devices/$deviceId/verify?challenge_id=$challengeId", proof, accountToken)
+        return createDesktopDeviceSession(accountToken, deviceId, identity)
     }
 
     fun createDesktopDeviceSession(
