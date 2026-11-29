@@ -71,7 +71,7 @@ The first implementation seam now exists as `LiveTranslationLifecycleStore` in `
 
 This is deliberately a narrow first seam, not a Redis implementation. The WebSocket transport still uses the in-memory manager's participant handles, queues, sequence cursors, and worker-local task registry. Those transport operations are not falsely included in the lifecycle protocol because their current return types and semantics are process-local. The next integration step must introduce a separate transport-coordination contract with lease-fenced attach/detach, shared sequence allocation, and cross-worker event delivery before any Redis implementation can safely replace the manager.
 
-## 7. Application integration requirements (remaining)\n
+## 7. Remaining application integration requirements
 - Keep the existing process-local manager for development and explicitly single-worker deployments.
 - Introduce a narrow session-coordination interface and make the API/WebSocket layer depend on that interface, not on Redis implementation details.
 - Select the shared implementation only through explicit deployment configuration. Validate all required Redis settings at startup.
