@@ -182,7 +182,7 @@ async def create_live_translation(
     state = get_app_state()
     _validate_pipeline_selection(state, request)
     try:
-        session, invitation = state.agli_live_sessions.create(user["id"], request)
+        session, invitation = await state.agli_live_lifecycle.create(user["id"], request)
     except LiveTranslationError as error:
         raise HTTPException(
             status_code=409,
@@ -201,7 +201,7 @@ async def join_live_translation(
     user: dict = Depends(get_current_user),
 ) -> LiveTranslationSnapshot:
     try:
-        return get_app_state().agli_live_sessions.join(
+        return await get_app_state().agli_live_lifecycle.join(
             user["id"], session_id, request
         )
     except LiveTranslationError:
@@ -220,7 +220,7 @@ async def leave_live_translation(
     user: dict = Depends(get_current_user),
 ) -> LiveTranslationSnapshot:
     try:
-        return get_app_state().agli_live_sessions.leave(user["id"], session_id)
+        return await get_app_state().agli_live_lifecycle.leave(user["id"], session_id)
     except LiveTranslationError:
         raise HTTPException(
             status_code=404,
@@ -234,7 +234,7 @@ async def get_live_translation(
     user: dict = Depends(get_current_user),
 ) -> LiveTranslationSnapshot:
     try:
-        return get_app_state().agli_live_sessions.get(user["id"], session_id)
+        return await get_app_state().agli_live_lifecycle.get(user["id"], session_id)
     except LiveTranslationError:
         raise HTTPException(
             status_code=404,
@@ -248,7 +248,7 @@ async def close_live_translation(
     user: dict = Depends(get_current_user),
 ) -> LiveTranslationSnapshot:
     try:
-        return get_app_state().agli_live_sessions.close(user["id"], session_id)
+        return await get_app_state().agli_live_lifecycle.close(user["id"], session_id)
     except LiveTranslationError:
         raise HTTPException(
             status_code=404,
@@ -380,7 +380,7 @@ async def live_translation_stream(websocket: WebSocket, session_id: UUID) -> Non
         })
 
         coordinator = LiveTranslationCoordinator(
-            sessions=state.agli_live_sessions,
+            sessions=state.agli_live_lifecycle,
             voice_providers=state.voice_providers,
             language_engines=state.agli_engines,
         )
@@ -459,7 +459,7 @@ async def live_translation_stream(websocket: WebSocket, session_id: UUID) -> Non
                     )
                 except asyncio.TimeoutError:
                     try:
-                        state.agli_live_sessions.get(user["id"], session_id)
+                        await state.agli_live_lifecycle.get(user["id"], session_id)
                     except LiveTranslationError:
                         await websocket.close(code=4404, reason="Live session expired or closed")
                         return
