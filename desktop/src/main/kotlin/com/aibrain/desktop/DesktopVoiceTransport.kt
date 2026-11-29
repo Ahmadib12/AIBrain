@@ -117,14 +117,6 @@ class DesktopVoiceTransport(
             microphone.open(format, 16_384)
             microphone.start()
             line = microphone
-            socket?.sendText(
-                buildJsonObject {
-                    put("type", "start")
-                    put("speech_provider_id", speechProviderId)
-                    put("audio_format", "pcm_s16le_16000_mono")
-                }.toString(),
-                true,
-            )
             captureThread = Thread({
                 val buffer = ByteArray(4096)
                 try {
@@ -170,6 +162,14 @@ class DesktopVoiceTransport(
 
         override fun onOpen(webSocket: WebSocket) {
             socket = webSocket
+            webSocket.sendText(
+                buildJsonObject {
+                    put("type", "start")
+                    put("speech_provider_id", speechProviderId)
+                    put("audio_format", "pcm_s16le_16000_mono")
+                }.toString(),
+                true,
+            )
             webSocket.request(1)
             onStatus("Voice transport connected")
         }
