@@ -501,7 +501,6 @@ private class DesktopWindow : JFrame("AIBrain") {
     private fun endLiveTranslation() {
         val transport = liveTransport
         val sessionId = liveSessionId
-        val owner = liveSessionOwner
         val currentToken = token
         val client = api
         liveTransport = null
@@ -514,10 +513,19 @@ private class DesktopWindow : JFrame("AIBrain") {
         liveEndButton.isEnabled = false
         liveTranslateButton.text = "Live translate"
         liveTranslateButton.isEnabled = currentToken != null
-        if (owner && sessionId != null && currentToken != null && client != null) {
+        if (sessionId != null && currentToken != null && client != null) {
             Thread({
-                runCatching { client.closeLiveTranslation(currentToken, sessionId) }
-            }, "aibrain-agli-close").apply { isDaemon = true; start() }
+                val revoked = runCatching {
+                    client.leaveLiveTranslation(currentToken, sessionId)
+                }.isSuccess
+                SwingUtilities.invokeLater {
+                    status.text = if (revoked) {
+                        "Session ended; participant consent revoked"
+                    } else {
+                        "Disconnected locally; server-side consent revocation could not be confirmed"
+                    }
+                }
+            }, "aibrain-agli-leave").apply { isDaemon = true; start() }
         }
         status.text = "Live translation ended"
     }
