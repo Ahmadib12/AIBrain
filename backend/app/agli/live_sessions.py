@@ -226,9 +226,6 @@ class LiveTranslationTransportCoordinator(Protocol):
         self, user_id: str, session_id: UUID, event: dict, connection_token: str
     ) -> None: ...
 
-    def detach_transport(self, user_id: str, session_id: UUID, connection_token: str) -> None:
-        self.detach(user_id, session_id, connection_token)
-
     async def receive_event(
         self, user_id: str, session_id: UUID, connection_token: str, timeout: float
     ) -> dict: ...
@@ -418,6 +415,9 @@ class LiveTranslationSessionManager:
             next_client_sequence=participant.last_client_sequence + 1,
             next_server_event_sequence=participant.last_server_sequence + 1,
         )
+
+    def detach_transport(self, user_id: str, session_id: UUID, connection_token: str) -> None:
+        self.detach(user_id, session_id, connection_token)
 
     async def receive_event(
         self, user_id: str, session_id: UUID, connection_token: str, timeout: float
