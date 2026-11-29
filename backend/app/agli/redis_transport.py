@@ -86,6 +86,25 @@ if tonumber(redis.call('HGET', KEYS[1], 'expires_at_ms') or '0') <= now_ms and s
   status = 'expired'
 end
 if status ~= 'active' then return {status} end
+-- Persist worker-crash lease expiry on an authenticated lifecycle read.
+-- Removing the expired token fences the old worker before any replacement
+-- connection is issued.
+local fields = redis.call('HKEYS', KEYS[1])
+for _, field in ipairs(fields) do
+  if string.sub(field, -15) == ':lease_until_ms' then
+    local until_ms = tonumber(redis.call('HGET', KEYS[1], field) or '0')
+    if until_ms > 0 and until_ms <= now_ms then
+      local participant = string.sub(field, 1, string.len(field) - 15)
+      if redis.call('HGET', KEYS[1], participant .. ':lease_token') then
+        redis.call('HDEL', KEYS[1], participant .. ':lease_token')
+        redis.call('HSET', KEYS[1],
+          participant .. ':transport_state', 'disconnected',
+          participant .. ':transport_disconnect_reason', 'lease_expired',
+          participant .. ':transport_disconnected_at_ms', tostring(now_ms))
+      end
+    end
+  end
+end
 local prefix = ARGV[1]
 if redis.call('HGET', KEYS[1], prefix .. ':participant') ~= '1' then return {'forbidden'} end
 local values = redis.call('HGETALL', KEYS[1])
