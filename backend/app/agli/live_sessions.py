@@ -368,7 +368,10 @@ class LiveTranslationSessionManager:
             participant = session.participants.get(user_id) if session is not None else None
             if participant is None:
                 raise LiveTranslationError("Live translation session was not found")
-            if connection_token is not None and not self._owns_connection(participant, connection_token):
+            if connection_token is not None and (
+                participant.connection_token is None
+                or not secrets.compare_digest(participant.connection_token, connection_token)
+            ):
                 raise LiveTranslationError("Transport attachment is stale")
             participant.last_server_sequence += 1
             return participant.last_server_sequence
@@ -389,7 +392,7 @@ class LiveTranslationSessionManager:
             participant.last_client_sequence = sequence
             return sequence + 1
 
-    def register_pipeline_task(self, user_id: str, session_id: UUID) -> asyncio.Task:
+    def register_pipeline_task(self, user_id: str, session_id: UUID, connection_token: str | None = None) -> asyncio.Task:
         """Register the current utterance task so lifecycle changes can cancel providers."""
         task = asyncio.current_task()
         if task is None:
@@ -399,6 +402,8 @@ class LiveTranslationSessionManager:
             participant = session.participants.get(user_id)
             if participant is None or not participant.audio_consent:
                 raise LiveTranslationError("Participant audio consent is required")
+            if connection_token is not None and not self._owns_connection(participant, connection_token):
+                raise LiveTranslationError("Transport attachment is stale")
             self._pipeline_tasks.setdefault((session_id, user_id), set()).add(task)
         return task
 
