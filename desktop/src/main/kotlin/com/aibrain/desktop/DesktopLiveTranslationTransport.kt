@@ -321,7 +321,7 @@ class DesktopLiveTranslationTransport(
                         }
                         "session.ping" -> Unit
                         "utterance.translated" -> {
-                            event["translated_text"]?.jsonPrimitive?.contentOrNull?.let(onTranslatedText)
+                            event?.get("translated_text")?.jsonPrimitive?.contentOrNull?.let(onTranslatedText)
                             onStatus("Translated audio is being delivered to the other participant")
                         }
                         "utterance.end" -> onStatus("Ready for the next utterance")
