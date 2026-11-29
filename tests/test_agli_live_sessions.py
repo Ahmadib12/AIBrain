@@ -410,3 +410,52 @@ def test_logout_revocation_cancels_registered_provider_pipeline_tasks():
         assert isinstance(result, asyncio.CancelledError)
 
     asyncio.run(scenario())
+
+
+
+def test_peer_publish_rejects_when_recipient_detaches():
+    manager = LiveTranslationSessionManager()
+    snapshot, invitation = manager.create("owner", create_request())
+    manager.join(
+        "guest",
+        snapshot.session_id,
+        LiveTranslationJoin(
+            invitation_token=invitation,
+            explicit_audio_consent=True,
+        ),
+    )
+    manager.attach("owner", snapshot.session_id)
+    manager.attach("guest", snapshot.session_id)
+    manager.detach("guest", snapshot.session_id)
+
+    with pytest.raises(LiveTranslationError, match="not connected"):
+        asyncio.run(
+            manager.publish_to_peer(
+                "owner", snapshot.session_id, {"type": "audio.chunk", "bytes": b"audio"}
+            )
+        )
+
+
+def test_peer_publish_fails_closed_when_bounded_queue_is_full():
+    manager = LiveTranslationSessionManager()
+    snapshot, invitation = manager.create("owner", create_request())
+    manager.join(
+        "guest",
+        snapshot.session_id,
+        LiveTranslationJoin(
+            invitation_token=invitation,
+            explicit_audio_consent=True,
+        ),
+    )
+    manager.attach("owner", snapshot.session_id)
+    guest, _ = manager.attach("guest", snapshot.session_id)
+    while not guest.outbound.full():
+        guest.outbound.put_nowait({"type": "queued"})
+    
+    with pytest.raises(LiveTranslationError, match="queue remained full"):
+        asyncio.run(
+            manager.publish_to_peer(
+                "owner", snapshot.session_id, {"type": "audio.chunk", "bytes": b"audio"}
+            )
+        )
+    assert guest.outbound.qsize() == 16
