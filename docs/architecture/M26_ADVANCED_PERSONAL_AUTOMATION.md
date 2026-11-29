@@ -110,6 +110,31 @@ Migration 59 adds owner-scoped workflow definitions, immutable workflow events, 
   alone never authenticates a producer. Revocation prevents subsequent accepted
   events.
 
+#### Device trigger signing contract
+
+The device signs UTF-8 bytes of canonical JSON (sorted keys, compact separators,
+no NaN values) with its enrolled Ed25519 private key. The signed object is:
+
+```json
+{
+  "version": 1,
+  "owner_id": "<authenticated owner id>",
+  "consent_id": "<active device consent id>",
+  "device_id": "<active enrolled device id>",
+  "scope": "<consented trigger scope>",
+  "source_event_id": "<unique 20-128 character nonce>",
+  "issued_at": "<UTC ISO-8601 timestamp>",
+  "provenance": {}
+}
+```
+
+The API request carries `consent_id`, `scope`, `source_event_id`,
+`provenance`, and `signed_event` with `device_id`, `issued_at`,
+`nonce` (equal to `source_event_id`), and base64 `signature_b64`.
+The verifier accepts timestamps within five minutes and requires the consent's
+source ID to equal the signing device. A duplicate event ID under the same
+consent is rejected by the database uniqueness constraint.
+
 ### M26E — Cross-device encrypted continuity foundation
 
 - Added opaque ciphertext synchronization for device-bound sessions only.
