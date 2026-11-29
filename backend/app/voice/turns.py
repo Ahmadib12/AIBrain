@@ -2,6 +2,7 @@
 import asyncio
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
+from uuid import UUID
 
 from backend.app.intelligence.core import CentralIntelligenceCore
 from backend.app.intelligence.memory_context import MemoryContextAssembler
@@ -52,7 +53,7 @@ class VoiceTurnCoordinator:
         self,
         *,
         owner_id: str,
-        session_id,
+        session_id: UUID,
         audio_chunks: AsyncIterator[bytes],
         speech_provider_id: str,
         core: CentralIntelligenceCore,
@@ -65,9 +66,12 @@ class VoiceTurnCoordinator:
                 language_code=session.language_code,
             )
             bounded_input = bounded_audio_chunks(audio_chunks)
-            transcript = await speech_provider.transcribe(
-                bounded_input,
-                language_code=session.language_code,
+            transcript = await asyncio.wait_for(
+                speech_provider.transcribe(
+                    bounded_input,
+                    language_code=session.language_code,
+                ),
+                timeout=30.0,
             )
             # A provider result is untrusted even when its adapter is registered.
             transcript = SpeechRecognitionResult.model_validate(
@@ -101,7 +105,9 @@ class VoiceTurnCoordinator:
                 # The existing orchestration core owns how approved memory is
                 # passed to providers. Other core implementations fail closed.
                 from backend.app.intelligence.core import OrchestrationCore
-                if not isinstance(core, OrchestrationCore):
+                if not transcript.is_final:
+                raise VoiceTurnError("A final speech transcript is required")
+            if not isinstance(core, OrchestrationCore):
                     raise VoiceTurnError("Approved memory context is unavailable")
                 response = await core.process(request, memory_context=memory_context)
 
@@ -113,10 +119,28 @@ class VoiceTurnCoordinator:
                     speech_output_provider_id,
                     language_code=session.language_code,
                 )
-                audio_output = output_provider.synthesize(
+                generated_audio = output_provider.synthesize(
                     response.content,
                     language_code=session.language_code,
                 )
+
+                async def guarded_audio_output():
+                    try:
+                        async for chunk in bounded_audio_chunks(generated_audio):
+                            # Revalidate ownership and lifecycle for every output
+                            # chunk so logout/close interrupts a slow TTS stream.
+                            self._sessions.get(owner_id, session_id)
+                            yield chunk
+                    except VoiceSessionError:
+                        raise VoiceTurnError(
+                            "Voice session is no longer active"
+                        ) from None
+                    except Exception:
+                        raise VoiceTurnError(
+                            "Speech output could not be completed"
+                        ) from None
+
+                audio_output = guarded_audio_output()
             # Re-check after slow provider/core work. A logout, close, or TTL
             # expiry during the turn prevents stale output from being delivered.
             self._sessions.get(owner_id, session_id)
