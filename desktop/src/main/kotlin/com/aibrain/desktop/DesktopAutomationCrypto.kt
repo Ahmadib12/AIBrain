@@ -148,6 +148,7 @@ object DesktopAutomationCrypto {
     fun encryptRecoveryArchive(ownerId: String, records: List<CollectionKeyRecord>, passphrase: CharArray): RecoveryBackup {
         require(ownerId.isNotBlank() && passphrase.size >= 16 && records.isNotEmpty() && records.size <= 100)
         records.forEach { require(it.epoch > 0 && it.collection.matches(Regex("[a-z][a-z0-9_-]{1,63}")) && un64(it.key_b64).size == KEY_BYTES) }
+        require(records.map { it.collection }.distinct().size == records.size)
         val salt = ByteArray(SALT_BYTES).also(random::nextBytes)
         val nonce = ByteArray(NONCE_BYTES).also(random::nextBytes)
         val plaintext = json.encodeToString(RecoveryArchive(collections = records)).toByteArray(StandardCharsets.UTF_8)
@@ -179,6 +180,11 @@ object DesktopAutomationCrypto {
         return try {
             val archive = json.decodeFromString<RecoveryArchive>(plaintext.toString(StandardCharsets.UTF_8))
             require(archive.version == VERSION && archive.collections.size in 1..100)
+            require(archive.collections.map { it.collection }.distinct().size == archive.collections.size)
+            archive.collections.forEach {
+                require(it.epoch > 0 && it.collection.matches(Regex("[a-z][a-z0-9_-]{1,63}")) &&
+                    un64(it.key_b64).size == KEY_BYTES)
+            }
             archive.collections
         } finally { plaintext.fill(0); salt.fill(0); nonce.fill(0) }
     }
