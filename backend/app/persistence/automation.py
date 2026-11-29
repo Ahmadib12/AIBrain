@@ -199,11 +199,16 @@ class AutomationRepository:
             raise ValueError("A timezone-aware clock and bounded limit are required")
         created = 0
         with self.database.transaction(immediate=True):
+            claim_sql = """SELECT * FROM automation_workflows
+                WHERE status='active' AND next_run_at IS NOT NULL AND next_run_at<=?
+                ORDER BY next_run_at,id LIMIT ?"""
+            # SQLite's immediate transaction already serializes this scan.
+            # PostgreSQL workers must lock distinct due rows so multiple API
+            # replicas cannot race the same schedule cursor.
+            if getattr(self.database, "dialect", "sqlite") == "postgresql":
+                claim_sql += " FOR UPDATE SKIP LOCKED"
             rows = self.database.connect().execute(
-                """SELECT * FROM automation_workflows
-                   WHERE status='active' AND next_run_at IS NOT NULL AND next_run_at<=?
-                   ORDER BY next_run_at,id LIMIT ?""",
-                (_stamp(instant), limit),
+                claim_sql, (_stamp(instant), limit),
             ).fetchall()
             for row in rows:
                 workflow = self._workflow(row)
