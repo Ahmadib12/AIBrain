@@ -918,7 +918,8 @@ private class DesktopWindow : JFrame("AIBrain") {
         val identityPath = Path.of(System.getProperty("user.home"), ".aibrain", "device-identity.enc")
         val identityVault = DesktopDeviceIdentityVault(identityPath)
         val preferences = java.util.prefs.Preferences.userNodeForPackage(DesktopWindow::class.java)
-        val storedDeviceId = preferences.get("device_id", null)
+        val storedDeviceId = if (Files.exists(identityPath)) preferences.get("device_id", null)
+            else null.also { preferences.remove("device_id") }
         status.text = "Preparing secure desktop device…"
         Thread {
             var identity: DesktopDeviceIdentityVault.Identity? = null
