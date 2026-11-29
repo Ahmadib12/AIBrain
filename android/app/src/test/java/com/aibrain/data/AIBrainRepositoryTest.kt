@@ -306,6 +306,34 @@ class AIBrainRepositoryTest {
     }
 
     @Test
+    fun passkey_inventory_and_revocation_use_owner_bearer_contract() = runBlocking {
+        server.enqueue(
+            MockResponse().setBody(
+                """[{"id":"passkey-1","name":"Phone","device_type":"single_device","backed_up":false,"created_at":"2026-01-01T00:00:00+00:00","last_used_at":null,"revoked_at":null,"transports":["internal"]}]""",
+            ),
+        )
+        server.enqueue(
+            MockResponse().setBody(
+                """{"status":"revoked","passkey":{"id":"passkey-1","name":"Phone","revoked_at":"2026-01-02T00:00:00+00:00"}}""",
+            ),
+        )
+
+        val passkeys = repository.passkeys()
+        val revoked = repository.revokePasskey("passkey-1")
+
+        assertEquals(1, passkeys.size)
+        assertEquals("passkey-1", passkeys.single()["id"]?.toString()?.trim('"'))
+        assertEquals("revoked", revoked["status"]?.toString()?.trim('"'))
+        val listRequest = server.takeRequest()
+        assertEquals("/api/v1/auth/passkeys", listRequest.path)
+        assertEquals("Bearer session-token", listRequest.getHeader("Authorization"))
+        val revokeRequest = server.takeRequest()
+        assertEquals("DELETE", revokeRequest.method)
+        assertEquals("/api/v1/auth/passkeys/passkey-1", revokeRequest.path)
+        assertEquals("Bearer session-token", revokeRequest.getHeader("Authorization"))
+    }
+
+    @Test
     fun account_session_endpoints_use_owner_bearer_contract() = runBlocking {
         server.enqueue(
             MockResponse().setBody(
