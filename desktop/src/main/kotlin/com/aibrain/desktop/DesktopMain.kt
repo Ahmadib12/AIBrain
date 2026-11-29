@@ -857,25 +857,24 @@ private class DesktopWindow : JFrame("AIBrain") {
                 client.streamChat(currentToken, requestMessages, selectedProvider) { chunk ->
                     answer.append(chunk)
                     SwingUtilities.invokeLater {
-                        if (sessionEpoch == requestEpoch && token == currentToken) transcript.append(chunk)
+                        if (isCurrentSession(currentToken, requestEpoch)) transcript.append(chunk)
                     }
                 }
                 if (answer.isEmpty()) throw IllegalStateException("The AI stream completed without a response")
-                if (sessionEpoch == requestEpoch && token == currentToken) {
-                    conversation.clear()
-                    conversation.addAll(requestMessages)
-                    conversation.add("assistant" to answer.toString())
-                    while (conversation.size > 12) conversation.removeAt(0)
-                    SwingUtilities.invokeLater { if (sessionEpoch == requestEpoch) transcript.append("\n") }
+                SwingUtilities.invokeLater {
+                    if (isCurrentSession(currentToken, requestEpoch)) {
+                        conversation.clear()
+                        conversation.addAll(requestMessages)
+                        conversation.add("assistant" to answer.toString())
+                        while (conversation.size > 12) conversation.removeAt(0)
+                        transcript.append("\\n")
+                    }
                 }
             } catch (error: Throwable) {
-                if (error is SessionExpiredException) {
-                    invalidateExpiredSession(currentToken, requestEpoch)
-                    SwingUtilities.invokeLater { status.text = "Session expired; sign in again" }
-                }
+                if (error is SessionExpiredException) invalidateExpiredSession(currentToken, requestEpoch)
                 SwingUtilities.invokeLater {
-                    if (sessionEpoch == requestEpoch) {
-                        transcript.append("\n[Response interrupted; this turn was not saved to conversation context.]\n")
+                    if (isCurrentSession(currentToken, requestEpoch)) {
+                        transcript.append("\\n[Response interrupted; this turn was not saved to conversation context.]\\n")
                         showError(error)
                     }
                 }
