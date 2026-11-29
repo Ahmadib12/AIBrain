@@ -30,7 +30,8 @@ class ProviderTranslationEngine:
         self._model_id = model_id
 
     async def translate(self, request: TranslationRequest) -> TranslationResult:
-        source = request.source_language or "the detected source language"
+        source = request.source_language or "und"
+        source_label = source if source != "und" else "auto-detect the source language"
         messages = [
             ChatMessage(
                 role="system",
@@ -65,7 +66,7 @@ class ProviderTranslationEngine:
         translated = response.content.strip()
         return TranslationResult(
             translated_text=translated,
-            source_language=request.source_language or source,
+            source_language=source,
             target_language=request.target_language,
             confidence=None,
             engine_id=self.engine_id,
