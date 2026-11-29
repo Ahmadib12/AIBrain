@@ -235,6 +235,46 @@ class LiveTranslationTransportCoordinator(Protocol):
     ) -> dict: ...
 
 
+class AsyncLiveTranslationLifecycleStore(Protocol):
+    """Async lifecycle API shared by local and remote persistence adapters."""
+
+    async def create(self, owner_id: str, request: LiveTranslationCreate) -> tuple[LiveTranslationSnapshot, str]: ...
+    async def join(self, user_id: str, session_id: UUID, request: LiveTranslationJoin) -> LiveTranslationSnapshot: ...
+    async def get(self, user_id: str, session_id: UUID) -> LiveTranslationSnapshot: ...
+    async def runtime(self, user_id: str, session_id: UUID) -> LiveTranslationRuntime: ...
+    async def close(self, user_id: str, session_id: UUID) -> LiveTranslationSnapshot: ...
+    async def leave(self, user_id: str, session_id: UUID) -> LiveTranslationSnapshot: ...
+    async def revoke_owner(self, owner_id: str) -> int: ...
+
+
+class InMemoryAsyncLiveTranslationLifecycleAdapter:
+    """Async facade over the existing process-local lifecycle manager."""
+
+    def __init__(self, manager: "LiveTranslationSessionManager") -> None:
+        self._manager = manager
+
+    async def create(self, owner_id: str, request: LiveTranslationCreate):
+        return self._manager.create(owner_id, request)
+
+    async def join(self, user_id: str, session_id: UUID, request: LiveTranslationJoin):
+        return self._manager.join(user_id, session_id, request)
+
+    async def get(self, user_id: str, session_id: UUID):
+        return self._manager.get(user_id, session_id)
+
+    async def runtime(self, user_id: str, session_id: UUID):
+        return self._manager.runtime(user_id, session_id)
+
+    async def close(self, user_id: str, session_id: UUID):
+        return self._manager.close(user_id, session_id)
+
+    async def leave(self, user_id: str, session_id: UUID):
+        return self._manager.leave(user_id, session_id)
+
+    async def revoke_owner(self, owner_id: str):
+        return self._manager.revoke_owner(owner_id)
+
+
 class LiveTranslationSessionManager:
     """Two-party, invitation-based session registry with bounded resources."""
 
