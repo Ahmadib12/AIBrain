@@ -227,6 +227,15 @@ if subscribers < 1 then
 end
 return {'ok', tostring(sequence), tostring(subscribers)}
 """
+_FAIL_PEER_DELIVERY = """
+if redis.call('HGET', KEYS[1], 'status') ~= 'active' then return {'inactive'} end
+local generation = redis.call('HINCRBY', KEYS[1], 'cancellation_generation', 1)
+redis.call('HSET', KEYS[1], 'status', 'closed', 'closed_at_ms', ARGV[2], 'close_reason', 'peer_delivery_unacknowledged')
+redis.call('HDEL', KEYS[1], 'invitation_digest')
+redis.call('PUBLISH', ARGV[1], tostring(generation))
+return {'ok'}
+"""
+
 _ALLOCATE_SERVER = """
 local prefix = ARGV[1]
 if redis.call('HGET', KEYS[1], prefix .. ':lease_token') ~= ARGV[2] then return {'stale'} end
@@ -784,7 +793,29 @@ class RedisAGLILeaseStore:
             except RedisError:
                 raise LiveTranslationError("AGLI peer acknowledgement is unavailable") from None
             await asyncio.sleep(0.02)
-        raise LiveTranslationError("Peer transport did not acknowledge event delivery")
+        # Pub/Sub is intentionally ephemeral. Once a sequence is allocated,
+        # continuing after an unacknowledged event would let later events create
+        # an unrecoverable sequence gap. Close the shared session atomically and
+        # notify every worker instead of silently continuing with partial audio.
+        try:
+            seconds, microseconds = await self._redis.time()
+            closed_at_ms = int(seconds) * 1000 + int(microseconds) // 1000
+            failure = await self._redis.eval(
+                _FAIL_PEER_DELIVERY, 1, self._state_key(lease.session_id),
+                self._cancellation_channel(lease.session_id), closed_at_ms,
+            )
+        except RedisError:
+            raise LiveTranslationError(
+                "Peer delivery acknowledgement failed; session state is uncertain"
+            ) from None
+        if self._text(failure[0]) == "ok":
+            with suppress(LiveTranslationError):
+                await self.release_session_owner_index(lease.session_id)
+            with suppress(LiveTranslationError):
+                await self.release_global_session(lease.session_id)
+        raise LiveTranslationError(
+            "Peer delivery was not acknowledged; the live session was closed"
+        )
 
     async def subscribe_peer_events(
         self, session_id: UUID, participant_id: str, fencing_token: str
