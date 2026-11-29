@@ -99,11 +99,19 @@ Migration 59 adds owner-scoped workflow definitions, immutable workflow events, 
 - Proposal graphs pass the same typed DAG validation as owner-authored graphs.
 - Explicit owner approval is required before a proposal can create a workflow.
 - The created workflow remains a draft and still requires explicit activation.
-- The planner label is caller-supplied metadata, not an authenticated agent identity.
-  Generated plan content and prior approval do not grant tool capabilities or
-  passkey approval.
-- The proposal API accepts a plan from the existing planner boundary; it does
-  not claim autonomous coordinator-to-automation execution is connected.
+- The original planner label remains caller-supplied metadata and is not an authenticated identity.
+- Added `POST /api/v1/automation/agent-proposals/from-coordination/{plan_id}`.
+  The server fetches the coordinator plan under the authenticated owner, requires
+  an eligible coordinator status, and records a SHA-256 digest, source identifier,
+  plan status, and subtask IDs as provenance in the immutable proposal payload.
+- The caller supplies a bounded typed action graph mapping the plan into registered
+  tool intents; coordinator text/subtasks are never interpreted as executable code
+  or tool arguments. The proposal still requires explicit owner review, then
+  creates only a draft workflow. Activation and every tool authorization remain
+  separate actions.
+- This authenticates the source coordinator record and owner scope, not the
+  identity of an external model or specialist provider. No provider attestation
+  or autonomous execution is implied.
 
 ### M26D — Personal trigger consent foundation
 
@@ -176,7 +184,8 @@ consent is rejected by the database uniqueness constraint.
 - `POST /api/v1/automation/runs/{run_id}/steps/{node_id}/authorization-request` — create/bind a standard tool-gateway request without dispatch.
 - `POST /api/v1/automation/runs/{run_id}/cancel` — cancel unstarted intents.
 - `GET /api/v1/automation/runs/{run_id}/steps` — inspect step authorization states.
-- `POST /api/v1/automation/agent-proposals` — submit a planner proposal.
+- `POST /api/v1/automation/agent-proposals` — submit a caller-supplied planner proposal.
+- `POST /api/v1/automation/agent-proposals/from-coordination/{plan_id}` — create a review-only proposal with server-fetched, owner-scoped coordinator provenance.
 - `GET /api/v1/automation/agent-proposals/{proposal_id}` — inspect a proposal.
 - `POST /api/v1/automation/agent-proposals/{proposal_id}/review` — approve or reject a proposal.
 - `POST /api/v1/automation/trigger-consents` — grant source-specific consent.
