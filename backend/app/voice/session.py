@@ -1,7 +1,7 @@
 """Bounded, process-local voice-session lifecycle; metadata only."""
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from threading import RLock
+from threading import Event, RLock
 from time import monotonic
 from uuid import UUID, uuid4
 
@@ -23,6 +23,7 @@ class _Session:
     expires_at: datetime
     deadline: float
     status: VoiceSessionStatus
+    cancellation: Event
 
 
 class VoiceSessionManager:
@@ -77,7 +78,9 @@ class VoiceSessionManager:
                 session_id=uuid4(), owner_id=owner, mode=request.mode,
                 language_code=request.language_code, use_memory=request.use_memory,
                 created_at=now, expires_at=now + timedelta(seconds=self._ttl_seconds),
-                deadline=self._clock() + self._ttl_seconds, status=VoiceSessionStatus.ACTIVE,
+                deadline=self._clock() + self._ttl_seconds,
+                status=VoiceSessionStatus.ACTIVE,
+                cancellation=Event(),
             )
             self._sessions[session.session_id] = session
             return self._snapshot(session)
@@ -96,6 +99,7 @@ class VoiceSessionManager:
             self._expire_one_locked(session)
             if session.status == VoiceSessionStatus.ACTIVE:
                 session.status = VoiceSessionStatus.CLOSED
+                session.cancellation.set()
             return self._snapshot(session)
 
     def revoke_owner(self, owner_id: str) -> int:
@@ -105,8 +109,18 @@ class VoiceSessionManager:
             for session in self._sessions.values():
                 if session.owner_id == owner_id and session.status == VoiceSessionStatus.ACTIVE:
                     session.status = VoiceSessionStatus.CLOSED
+                    session.cancellation.set()
                     closed += 1
         return closed
+
+    def cancellation_event(self, owner_id: str, session_id: UUID) -> Event:
+        """Return the cancellation signal for an active owner-scoped session."""
+        with self._lock:
+            session = self._owned_session(owner_id, session_id)
+            self._expire_one_locked(session)
+            if session.status != VoiceSessionStatus.ACTIVE:
+                raise VoiceSessionError("Voice session is not active")
+            return session.cancellation
 
     def _owned_session(self, owner_id: str, session_id: UUID) -> _Session:
         session = self._sessions.get(session_id)
@@ -121,6 +135,7 @@ class VoiceSessionManager:
     def _expire_one_locked(self, session: _Session) -> None:
         if session.status == VoiceSessionStatus.ACTIVE and self._clock() >= session.deadline:
             session.status = VoiceSessionStatus.EXPIRED
+            session.cancellation.set()
 
     @staticmethod
     def _snapshot(session: _Session) -> VoiceSessionSnapshot:
