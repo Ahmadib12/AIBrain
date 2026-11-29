@@ -1,7 +1,5 @@
 """Strict, single-provider AGLI translation adapter over AIBrain providers."""
 from backend.app.agli.contracts import (
-    LanguageDetectionRequest,
-    LanguageDetectionResult,
     TranslationRequest,
     TranslationResult,
 )
@@ -72,6 +70,3 @@ class ProviderTranslationEngine:
             engine_id=self.engine_id,
             engine_version=self.engine_version,
         )
-
-    async def detect(self, request: LanguageDetectionRequest) -> LanguageDetectionResult:
-        raise NotImplementedError("This adapter is registered only for text translation")
