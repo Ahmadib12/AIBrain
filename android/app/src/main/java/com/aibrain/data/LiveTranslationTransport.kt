@@ -154,7 +154,7 @@ class LiveTranslationTransport(
             }
 
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-                if (socket !== webSocket || stopped.get()) return
+                if (generation != connectionGeneration.get() || socket !== webSocket || stopped.get()) return
                 val framed = bytes.toByteArray()
                 if (framed.size <= 8) {
                     fail(IllegalStateException("Invalid sequenced audio event"))
