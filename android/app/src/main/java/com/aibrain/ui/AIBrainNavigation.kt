@@ -47,6 +47,7 @@ import androidx.navigation.compose.rememberNavController
 import com.aibrain.data.AIBrainRepository
 import com.aibrain.data.AgentRole
 import com.aibrain.data.CoordinationPlan
+import com.aibrain.data.ConversationTurn
 import com.aibrain.data.DigitalTwinRecord
 import com.aibrain.data.MemoryCandidate
 import com.aibrain.data.MemoryHistoryEntry
@@ -274,6 +275,8 @@ private fun ConversationScreen(
 ) {
     var message by remember { mutableStateOf(repository.sessionStore.draft()) }
     var responseText by remember { mutableStateOf("") }
+    var lastResponseText by remember { mutableStateOf("") }
+    var history by remember { mutableStateOf(repository.conversationHistory()) }
     var responseProvider by remember { mutableStateOf<String?>(null) }
     var responseModel by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -340,25 +343,32 @@ private fun ConversationScreen(
             }
         }
         LazyColumn(modifier = Modifier.weight(1f)) {
+            items(history, key = { it.id }) { turn ->
+                Card(modifier = Modifier.fillMaxWidth().padding(8.dp)) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text(if (turn.role == "user") "You" else "AIBrain")
+                        Text(turn.content)
+                    }
+                }
+            }
             item {
-                if (responseText.isNotBlank()) {
+                if (sending && responseText.isNotBlank()) {
                     Card(modifier = Modifier.fillMaxWidth().padding(8.dp)) {
                         Column(modifier = Modifier.padding(12.dp)) {
+                            Text("AIBrain • responding")
                             Text(responseText)
-                            if (responseProvider != null || responseModel != null) {
-                                Text(
-                                    listOfNotNull(responseProvider, responseModel)
-                                        .joinToString(" • "),
-                                )
-                            }
-                            Row {
-                                Button(onClick = { voice.speak(responseText) }) {
-                                    Text("Speak response")
-                                }
-                                Button(onClick = { voice.stopSpeaking() }) {
-                                    Text("Stop speaking")
-                                }
-                            }
+                        }
+                    }
+                }
+            }
+            item {
+                if (lastResponseText.isNotBlank()) {
+                    Row {
+                        Button(onClick = { voice.speak(lastResponseText) }) {
+                            Text("Speak response")
+                        }
+                        Button(onClick = { voice.stopSpeaking() }) {
+                            Text("Stop speaking")
                         }
                     }
                 }
@@ -385,7 +395,10 @@ private fun ConversationScreen(
                     responseModel = null
                     error = null
                     sending = true
+                    history = repository.appendConversationTurn("user", submitted)
+                    lastResponseText = ""
                     streamJob = scope.launch {
+                        var streamCompleted = false
                         try {
                             repository.chatStream(submitted, null, null)
                                 .catch { failure ->
@@ -400,7 +413,13 @@ private fun ConversationScreen(
                                     responseText += event.content
                                     if (event.providerId != null) responseProvider = event.providerId
                                     if (event.modelId != null) responseModel = event.modelId
+                                    if (event.done) streamCompleted = true
                                 }
+                            if (streamCompleted && responseText.isNotBlank()) {
+                                lastResponseText = responseText
+                                history = repository.appendConversationTurn("assistant", responseText)
+                                responseText = ""
+                            }
                         } catch (failure: Exception) {
                             if (failure is CancellationException) throw failure
                             if (repository.handleUnauthorizedIfNeeded(failure)) {
