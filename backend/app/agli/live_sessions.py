@@ -70,9 +70,16 @@ class LiveTranslationCreate(BaseModel):
         return normalized
 
     @model_validator(mode="after")
-    def validate_pair(self):
+    def validate_pair_and_processing_consent(self):
         if self.source_language == self.target_language:
             raise ValueError("Source and target languages must differ")
+        if (
+            self.processing_preference == ProcessingPreference.CLOUD_ALLOWED
+            and not self.explicit_cloud_processing_consent
+        ):
+            raise ValueError(
+                "Cloud-allowed processing requires the creator's separate explicit cloud consent"
+            )
         return self
 
 
@@ -198,7 +205,7 @@ class LiveTranslationSessionManager:
                 target_synthesis_provider_id=request.target_synthesis_provider_id,
                 data_classification=request.data_classification,
                 processing_preference=request.processing_preference,
-                requires_cloud_consent=request.explicit_cloud_processing_consent,
+                requires_cloud_consent=(request.processing_preference == ProcessingPreference.CLOUD_ALLOWED),
                 invitation_digest=hashlib.sha256(invitation.encode("utf-8")).digest(),
                 created_at=now,
                 expires_at=now + timedelta(seconds=request.max_duration_seconds),
