@@ -104,6 +104,9 @@ class AIBrainApiClient(baseUrl: String) {
             } else null
         }.toSet()
     }
+    fun voiceProviderProfiles(token: String): List<JsonObject> =
+        requestArray("GET", "/api/v1/voice/providers", token).map { it.jsonObject }
+
     fun voiceProviders(token: String): List<String> {
         val response = requestArray("GET", "/api/v1/voice/providers", token)
         return response.mapNotNull { item ->
