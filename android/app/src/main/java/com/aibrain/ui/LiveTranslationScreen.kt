@@ -376,13 +376,14 @@ fun LiveTranslationScreen(
                 invitationToken = ""
                 sessionOwner = false
                 joinedSession = false
-                if (owner) {
-                    scope.launch {
-                        runCatching { repository.closeLiveTranslation(id) }
-                        status = "Translation session ended"
+                scope.launch {
+                    try {
+                        repository.leaveLiveTranslation(id)
+                        status = "Session ended and participant consent revoked"
+                    } catch (error: Exception) {
+                        if (error is CancellationException) throw error
+                        status = "Disconnected locally; server-side consent revocation could not be confirmed"
                     }
-                } else {
-                    status = "Disconnected from translation session"
                 }
             },
             modifier = Modifier.fillMaxWidth(),
