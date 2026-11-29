@@ -67,12 +67,18 @@ Migration 59 adds owner-scoped workflow definitions, immutable workflow events, 
 - Expired step deadlines are materialized as blocked intents. Owners can cancel an
   accepted run while all steps are unstarted; cancellation refuses to conceal a
   running or uncertain action.
-- **Dispatch remains disabled.** The existing external dispatcher is not wired
-  into the application gateway. No workflow code calls it or bypasses tool
-  contracts, conformance certification, passkey authorization, execution
-  attempts, or unknown-outcome reconciliation. A later integration must bind
-  every step to the existing authorized tool-request lifecycle and stop on
-  unknown outcomes before dependent steps can proceed.
+- A step can now create and bind a normal application tool-gateway request via
+  `POST /api/v1/automation/runs/{run_id}/steps/{node_id}/authorization-request`.
+  The gateway validates the registered tool contract and persists the ordinary
+  owner-scoped tool request; state-changing tools remain pending for the existing
+  passkey authorization flow. Repeated requests reuse the bound request ID.
+- **Workflow dispatch remains disabled.** Creating a gateway request is not
+  execution approval and does not start the dispatcher. The workflow runner is
+  not yet connected to the external dispatcher's lease/fencing, certification,
+  attempt lifecycle, provider idempotency, and unknown-outcome reconciliation.
+  Dependent steps therefore cannot progress automatically. The stable workflow
+  idempotency key is not yet propagated into a provider-enforced idempotency
+  contract.
 - Compensation is metadata only. No compensation action is automatically run.
 
 ### M26C — Agent-assisted planning foundation
@@ -94,12 +100,15 @@ Migration 59 adds owner-scoped workflow definitions, immutable workflow events, 
   scopes, consent version, and revocation.
 - Trigger event persistence is append-only and deduplicates source event IDs
   within a consent grant.
-- Event ingestion requires a configured cryptographic source-verifier
-  callback. No verifier is configured in the application yet, so external
-  trigger ingestion fails closed. There is no public endpoint that lets a
-  caller assert that an event is authentic.
-- Existing calendar/device/integration adapters are not yet wired as trusted
-  event producers. Revoking consent prevents subsequent accepted events.
+- Device-originated events now use an application-configured Ed25519 verifier.
+  The verifier binds the signed canonical event to the owner, active device,
+  device-specific consent, scope, timestamp, and one-time event nonce. The
+  authenticated `POST /api/v1/automation/trigger-events` endpoint accepts only
+  a valid signature; event IDs are also replay keys under the consent grant.
+- Calendar, memory, and third-party integration event producers remain disabled
+  until each has its own authenticated adapter and trust/key lifecycle. Consent
+  alone never authenticates a producer. Revocation prevents subsequent accepted
+  events.
 
 ### M26E — Cross-device encrypted continuity foundation
 
@@ -112,15 +121,19 @@ Migration 59 adds owner-scoped workflow definitions, immutable workflow events, 
   of silently overwriting newer state.
 - Sync history is append-only. Revoked devices cannot read or write their
   synchronized state.
-- Conflict merging remains an explicit client/owner decision; this API does
-  not merge competing encrypted payloads. Secure cross-device key provisioning,
-  key rotation, and recovery remain client-side acceptance work.
+- Conflict merging remains an explicit client/owner decision; the server never
+  merges opaque ciphertext. The device enrollment subsystem already provides
+  proof-of-possession, key rotation, and lost-device recovery for device signing
+  keys, but that signing-key lifecycle is not a cross-device content-encryption
+  key lifecycle. Shared sync-key provisioning, encryption/decryption, rotation,
+  recovery, and conflict UX remain outstanding.
 
 ## New authenticated API surface
 
 - `POST /api/v1/automation/graphs/workflows` — create a typed-graph workflow draft.
 - `GET /api/v1/automation/graphs/workflows/{workflow_id}` — inspect the graph and digest.
 - `POST /api/v1/automation/runs/{run_id}/prepare` — materialize step intents after owner review.
+- `POST /api/v1/automation/runs/{run_id}/steps/{node_id}/authorization-request` — create/bind a standard tool-gateway request without dispatch.
 - `POST /api/v1/automation/runs/{run_id}/cancel` — cancel unstarted intents.
 - `GET /api/v1/automation/runs/{run_id}/steps` — inspect step authorization states.
 - `POST /api/v1/automation/agent-proposals` — submit a planner proposal.
@@ -128,25 +141,30 @@ Migration 59 adds owner-scoped workflow definitions, immutable workflow events, 
 - `POST /api/v1/automation/agent-proposals/{proposal_id}/review` — approve or reject a proposal.
 - `POST /api/v1/automation/trigger-consents` — grant source-specific consent.
 - `POST /api/v1/automation/trigger-consents/{consent_id}/revoke` — revoke consent.
+- `POST /api/v1/automation/trigger-events` — ingest an Ed25519-signed event from the active device named by its consent.
 - `PUT /api/v1/automation/sync` and `GET /api/v1/automation/sync/{device_id}/{collection}` — device-bound opaque ciphertext sync.
 
 ## Acceptance gates (deferred by project direction)
 
 - Unit/API tests for graph validation, dependency cycles, immutable step intents,
   approval separation, proposal review races, trigger revocation, and sync conflicts.
-- M26B gateway integration proving each action uses the existing authorized
-  tool-request lifecycle, including passkey, conformance, idempotency, and
-  unknown-outcome reconciliation.
-- Trusted trigger verifier and authenticated source adapters for each enabled
-  event type; no trigger producer is enabled until then.
-- Cross-device key management, client encryption/decryption, conflict UX,
-  device-revocation propagation, and multi-device acceptance.
+- Complete M26B execution bridge: bind workflow idempotency to provider-enforced
+  idempotency where supported, add lease/fencing and recovery, progress only
+  after definitive outcomes, and reconcile unknown outcomes before dependencies.
+- Device-trigger signature/replay/consent/revocation acceptance tests; authenticated
+  calendar and integration adapters remain disabled pending dedicated trust setup.
+- Cross-device content-key provisioning and recovery, Android/desktop client
+  encryption/decryption, conflict UX, device-revocation propagation, and
+  multi-device acceptance.
 - Multi-process scheduler, worker restart, clock skew, concurrency, shutdown,
   and missed-scan recovery.
 - Android/desktop workflow UX and accessibility review.
 - Account erasure coverage for all M26 records.
 
 No tests, builds, CI, or device checks were run. Verification remains deferred
-by explicit project direction. M26B–M26E foundations are implemented, but
-M26 is not acceptance-complete and external workflow execution, authenticated
-trigger ingestion, and full cross-device conflict resolution remain gated.
+by explicit project direction. M26B now binds per-step requests to the ordinary
+authorization gateway, and M26D verifies signed device events; neither change
+claims automatic workflow dispatch or trusted calendar/integration ingestion.
+M26 is not acceptance-complete: execution lifecycle integration, coordinator
+provenance, cross-device content-key lifecycle, Android/desktop UX, account
+erasure review, and dedicated acceptance verification remain open.
