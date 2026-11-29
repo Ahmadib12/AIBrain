@@ -374,6 +374,157 @@ class AdvancedAutomationRepository:
                 )
         return self.get_run_steps(owner_id, run_id)
 
+    def acquire_step_execution_lease(
+        self, owner_id: str, run_id: str, node_id: str, worker_id: str, *,
+        lease_seconds: int = 60, now: datetime | None = None,
+    ) -> dict:
+        """Claim an already-authorized ready step without dispatching it.
+
+        Every successful ownership change increments a monotonic fencing token.
+        Callers must present that token to renew/release; stale workers cannot
+        mutate a lease after another worker has reclaimed it.
+        """
+        if not isinstance(worker_id, str) or not 1 <= len(worker_id) <= 128:
+            raise ValueError("Worker identity must contain 1 to 128 characters")
+        if isinstance(lease_seconds, bool) or not isinstance(lease_seconds, int) or not 10 <= lease_seconds <= 900:
+            raise ValueError("Lease duration must be between 10 and 900 seconds")
+        instant = now or datetime.now(timezone.utc)
+        if instant.tzinfo is None or instant.utcoffset() is None:
+            raise ValueError("Lease clock must be timezone-aware")
+        instant = instant.astimezone(timezone.utc)
+        now_text = instant.isoformat()
+        until_text = (instant + timedelta(seconds=lease_seconds)).isoformat()
+
+        with self.database.transaction(immediate=True):
+            step = self.database.connect().execute(
+                """SELECT s.status,s.tool_request_id,s.deadline_at,r.workflow_id,r.status AS run_status
+                   FROM automation_run_steps s JOIN automation_runs r
+                     ON r.id=s.run_id AND r.user_id=s.user_id
+                   WHERE s.user_id=? AND s.run_id=? AND s.node_id=?""",
+                (owner_id, run_id, node_id),
+            ).fetchone()
+            if step is None:
+                raise LookupError("Automation step not found")
+            if step["run_status"] != "accepted" or step["status"] != "ready" or not step["tool_request_id"]:
+                raise PermissionError("Only an accepted, gateway-approved ready step can be leased")
+            if step["deadline_at"] is not None:
+                deadline = datetime.fromisoformat(step["deadline_at"])
+                if deadline.tzinfo is None or deadline <= instant:
+                    raise PermissionError("Step deadline has expired")
+
+            self.database.connect().execute(
+                """INSERT INTO automation_step_execution_leases
+                   (user_id,run_id,node_id,worker_id,fencing_token,lease_until,updated_at)
+                   VALUES (?,?,?,NULL,0,NULL,?)
+                   ON CONFLICT(user_id,run_id,node_id) DO NOTHING""",
+                (owner_id, run_id, node_id, now_text),
+            )
+            lease_sql = """SELECT worker_id,fencing_token,lease_until
+                           FROM automation_step_execution_leases
+                           WHERE user_id=? AND run_id=? AND node_id=?"""
+            if getattr(self.database, "dialect", "sqlite") == "postgresql":
+                lease_sql += " FOR UPDATE"
+            lease = self.database.connect().execute(
+                lease_sql, (owner_id, run_id, node_id),
+            ).fetchone()
+            if lease["lease_until"] is not None:
+                current_until = datetime.fromisoformat(lease["lease_until"])
+                if current_until > instant:
+                    if lease["worker_id"] != worker_id:
+                        return {
+                            "acquired": False, "reason": "lease_held",
+                            "fencing_token": lease["fencing_token"],
+                            "lease_until": lease["lease_until"],
+                        }
+                    self.database.connect().execute(
+                        """UPDATE automation_step_execution_leases
+                           SET lease_until=?,updated_at=?
+                           WHERE user_id=? AND run_id=? AND node_id=?
+                             AND worker_id=? AND fencing_token=?""",
+                        (until_text, now_text, owner_id, run_id, node_id,
+                         worker_id, lease["fencing_token"]),
+                    )
+                    return {
+                        "acquired": True, "renewed": True,
+                        "fencing_token": lease["fencing_token"],
+                        "lease_until": until_text,
+                    }
+
+            token = lease["fencing_token"] + 1
+            self.database.connect().execute(
+                """UPDATE automation_step_execution_leases
+                   SET worker_id=?,fencing_token=?,lease_until=?,updated_at=?
+                   WHERE user_id=? AND run_id=? AND node_id=?""",
+                (worker_id, token, until_text, now_text, owner_id, run_id, node_id),
+            )
+            self._event(owner_id, step["workflow_id"], "step.execution_lease_acquired",
+                        {"node_id": node_id, "worker_id": worker_id,
+                         "fencing_token": token, "lease_until": until_text}, run_id)
+        return {"acquired": True, "renewed": False,
+                "fencing_token": token, "lease_until": until_text}
+
+    def renew_step_execution_lease(
+        self, owner_id: str, run_id: str, node_id: str, worker_id: str,
+        fencing_token: int, *, lease_seconds: int = 60,
+        now: datetime | None = None,
+    ) -> dict:
+        if not isinstance(worker_id, str) or not worker_id:
+            raise ValueError("Worker identity is required")
+        if isinstance(fencing_token, bool) or not isinstance(fencing_token, int) or fencing_token < 1:
+            raise ValueError("A positive fencing token is required")
+        if isinstance(lease_seconds, bool) or not isinstance(lease_seconds, int) or not 10 <= lease_seconds <= 900:
+            raise ValueError("Lease duration must be between 10 and 900 seconds")
+        instant = now or datetime.now(timezone.utc)
+        if instant.tzinfo is None or instant.utcoffset() is None:
+            raise ValueError("Lease clock must be timezone-aware")
+        instant = instant.astimezone(timezone.utc)
+        now_text = instant.isoformat()
+        until_text = (instant + timedelta(seconds=lease_seconds)).isoformat()
+        with self.database.transaction(immediate=True):
+            cursor = self.database.connect().execute(
+                """UPDATE automation_step_execution_leases
+                   SET lease_until=?,updated_at=?
+                   WHERE user_id=? AND run_id=? AND node_id=? AND worker_id=?
+                     AND fencing_token=? AND lease_until>?""",
+                (until_text, now_text, owner_id, run_id, node_id, worker_id,
+                 fencing_token, now_text),
+            )
+            if cursor.rowcount != 1:
+                raise PermissionError("Execution lease is expired or owned by another fencing generation")
+        return {"renewed": True, "fencing_token": fencing_token, "lease_until": until_text}
+
+    def release_step_execution_lease(
+        self, owner_id: str, run_id: str, node_id: str, worker_id: str,
+        fencing_token: int, *, now: datetime | None = None,
+    ) -> dict:
+        if not isinstance(worker_id, str) or not worker_id:
+            raise ValueError("Worker identity is required")
+        if isinstance(fencing_token, bool) or not isinstance(fencing_token, int) or fencing_token < 1:
+            raise ValueError("A positive fencing token is required")
+        instant = now or datetime.now(timezone.utc)
+        if instant.tzinfo is None or instant.utcoffset() is None:
+            raise ValueError("Lease clock must be timezone-aware")
+        now_text = instant.astimezone(timezone.utc).isoformat()
+        with self.database.transaction(immediate=True):
+            cursor = self.database.connect().execute(
+                """UPDATE automation_step_execution_leases
+                   SET worker_id=NULL,lease_until=NULL,updated_at=?
+                   WHERE user_id=? AND run_id=? AND node_id=? AND worker_id=?
+                     AND fencing_token=? AND lease_until>?""",
+                (now_text, owner_id, run_id, node_id, worker_id, fencing_token, now_text),
+            )
+            if cursor.rowcount != 1:
+                raise PermissionError("Execution lease is expired or owned by another fencing generation")
+            run = self.database.connect().execute(
+                "SELECT workflow_id FROM automation_runs WHERE id=? AND user_id=?",
+                (run_id, owner_id),
+            ).fetchone()
+            if run is not None:
+                self._event(owner_id, run["workflow_id"], "step.execution_lease_released",
+                            {"node_id": node_id, "worker_id": worker_id,
+                             "fencing_token": fencing_token}, run_id)
+        return {"released": True, "fencing_token": fencing_token}
+
     def reconcile_accepted_runs(self, tool_requests, *, limit: int = 100) -> int:
         """Refresh accepted prepared runs from the authoritative tool ledger.
 
