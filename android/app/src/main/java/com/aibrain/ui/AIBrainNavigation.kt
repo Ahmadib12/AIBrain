@@ -247,7 +247,11 @@ private fun LoginScreen(
                         error = null
                     } catch (failure: Exception) {
                         if (failure is CancellationException) throw failure
-                        error = "Sign-in failed. Check your credentials and connection."
+                        error = if (creatingAccount) {
+                            "Account creation failed. Check your details and connection."
+                        } else {
+                            "Sign-in failed. Check your credentials and connection."
+                        }
                     } finally {
                         submitting = false
                     }
@@ -273,7 +277,7 @@ private fun LoginScreen(
         ) {
             Text(if (creatingAccount) "Already have an account? Sign in" else "New to AIBrain? Create account")
         }
-        onPasskey?.let { authenticate ->
+        if (!creatingAccount) onPasskey?.let { authenticate ->
             Button(
                 enabled = !submitting && email.isNotBlank(),
                 onClick = {
