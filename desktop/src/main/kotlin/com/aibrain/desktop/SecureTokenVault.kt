@@ -34,13 +34,14 @@ class SecureTokenVault(private val file: Path) {
         try {
             Files.createDirectories(file.parent)
             restrictDirectoryPermissions(file.parent)
-            temporary = Files.createTempFile(file.parent, ".session-", ".tmp")
-            Files.write(temporary, bytes)
-            restrictPermissions(temporary)
+            val tempFile = Files.createTempFile(file.parent, ".session-", ".tmp")
+            temporary = tempFile
+            Files.write(tempFile, bytes)
+            restrictPermissions(tempFile)
             try {
-                Files.move(temporary, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+                Files.move(tempFile, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
             } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
-                Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING)
+                Files.move(tempFile, file, StandardCopyOption.REPLACE_EXISTING)
             }
             restrictPermissions(file)
         } finally {
