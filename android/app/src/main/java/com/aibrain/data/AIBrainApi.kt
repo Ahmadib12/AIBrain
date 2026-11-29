@@ -75,6 +75,11 @@ interface AIBrainApi {
         @Query("limit") limit: Int = 50,
     ): List<Map<String, JsonElement>>
 
+    @GET("/api/v1/agli/call-bridges")
+    suspend fun agliCallBridges(
+        @Header("Authorization") authorization: String,
+    ): List<JsonObject>
+
     @GET("/api/v1/agli/engines")
     suspend fun agliEngines(
         @Header("Authorization") authorization: String,
