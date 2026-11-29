@@ -201,3 +201,13 @@ data class ConversationTurn(
     val content: String,
     val created_at: Long,
 )
+
+@Serializable
+data class PasskeyRegistrationOptionsRequest(val password: String)
+
+@Serializable
+data class PasskeyRegistrationVerifyRequest(
+    val challenge_record_id: String,
+    val credential: JsonObject,
+    val name: String? = null,
+)
