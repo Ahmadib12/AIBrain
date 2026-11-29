@@ -50,18 +50,23 @@ class AppState:
             from backend.app.voice.openai_provider import OpenAISpeechToTextProvider
             from backend.app.voice.contracts import VoiceProviderCapabilities
 
+            openai_speech = OpenAISpeechToTextProvider(
+                api_key=settings.openai_api_key.get_secret_value(),
+                base_url=settings.openai_base_url,
+            )
             self.voice_providers.register(
                 VoiceProviderCapabilities(
                     provider_id="openai",
                     speech_to_text=True,
+                    text_to_speech=True,
                     streaming_input=True,
+                    streaming_output=True,
                     local_processing=False,
                     supported_audio_formats=("pcm_s16le_16000_mono",),
+                    supported_output_audio_formats=("pcm_s16le_24000_mono",),
                 ),
-                speech_to_text=OpenAISpeechToTextProvider(
-                    api_key=settings.openai_api_key.get_secret_value(),
-                    base_url=settings.openai_base_url,
-                ),
+                speech_to_text=openai_speech,
+                text_to_speech=openai_speech,
             )
         # Runtime engines are registered only by trusted server composition.
         self.agli_engines = LanguageEngineRegistry()
