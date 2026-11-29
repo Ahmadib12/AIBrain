@@ -446,23 +446,64 @@ private fun ConversationScreen(
         Row(modifier = Modifier.fillMaxWidth()) {
             Button(onClick = onLogout) { Text("Logout") }
             Button(
-                enabled = !sending,
+                enabled = !sending && (listening || voiceTransport != null || selectedVoiceProviderId != null),
                 onClick = {
-                    val permissionGranted = ContextCompat.checkSelfPermission(
-                        context,
-                        Manifest.permission.RECORD_AUDIO,
-                    ) == PackageManager.PERMISSION_GRANTED
-                    if (listening) {
-                        voice.stopListening()
-                    } else if (permissionGranted) {
-                        voice.startListening()
+                    if (voiceTransport != null) {
+                        voiceTransport?.stop()
                     } else {
-                        microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
+                        showVoiceConsent = true
                     }
                 },
             ) {
-                Text(if (listening) "Stop listening" else "Push to talk")
+                Text(if (listening || voiceTransport != null) "Stop voice" else "Push to talk")
             }
+        }
+        Text(voiceStatus)
+        if (voiceProviders.size > 1) {
+            Box {
+                TextButton(onClick = { voiceProviderMenuExpanded = true }) {
+                    Text("Speech: ${selectedVoiceProviderId ?: "Choose provider"}")
+                }
+                DropdownMenu(
+                    expanded = voiceProviderMenuExpanded,
+                    onDismissRequest = { voiceProviderMenuExpanded = false },
+                ) {
+                    voiceProviders.forEach { capability ->
+                        DropdownMenuItem(
+                            text = { Text(capability.provider_id) },
+                            onClick = {
+                                selectedVoiceProviderId = capability.provider_id
+                                voiceProviderMenuExpanded = false
+                            },
+                        )
+                    }
+                }
+            }
+        } else if (voiceProviders.isEmpty()) {
+            Text("No server speech provider is configured")
+        }
+        if (showVoiceConsent) {
+            AlertDialog(
+                onDismissRequest = { showVoiceConsent = false },
+                title = { Text("Microphone and audio consent") },
+                text = {
+                    Text("Allow AIBrain to capture microphone audio for this turn and stream it to the selected speech provider? Audio is processed ephemerally and is not stored by the voice session. Personal memory is not used.")
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        showVoiceConsent = false
+                        val permissionGranted = ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.RECORD_AUDIO,
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (permissionGranted) startVoiceTransport()
+                        else microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
+                    }) { Text("Allow this turn") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showVoiceConsent = false }) { Text("Cancel") }
+                },
+            )
         }
         Row(modifier = Modifier.fillMaxWidth()) {
             Box {
