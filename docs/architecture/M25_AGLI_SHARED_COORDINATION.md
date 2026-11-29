@@ -188,7 +188,9 @@ The Redis adapter is implemented and selectable, but multi-worker production rea
 - Peer event delivery reaches a participant connected to a different worker, in order, without replay after reconnect.
 - Queue saturation fails closed without silent payload loss.
 - Leave, close, expiry, logout, and account revocation cancel provider tasks on every worker.
-- Redis outage during every lifecycle operation fails closed; recovery does not reset consent, session status, or sequence cursors.
+- Redis outage during every lifecycle operation fails closed; recovery does not reset consent, session status, transport recovery generation, or sequence cursors.
+- Explicit detach and worker-crash lease expiry persist the correct participant interruption reason; a later attach advances the recovery generation and receives a fresh fencing token.
+- Reconnect from both ready and waiting handshakes restores the server-issued client and server cursors.
 - Expiry is enforced using shared time and bounded TTLs.
 - No raw audio/transcript/invitation token appears in Redis keys, values, logs, or metrics.
 - Cluster-slot behavior, failover, and persistence rollback are exercised.
