@@ -4113,6 +4113,23 @@ created_at TEXT NOT NULL,
                 );
                 CREATE INDEX idx_automation_events_owner
                     ON automation_events(user_id, workflow_id, created_at, id);
+                CREATE TRIGGER prevent_automation_workflow_definition_mutation
+                BEFORE UPDATE ON automation_workflows
+                WHEN NEW.id <> OLD.id OR NEW.user_id <> OLD.user_id
+                  OR NEW.name <> OLD.name OR NEW.description <> OLD.description
+                  OR NEW.trigger_type <> OLD.trigger_type
+                  OR NEW.trigger_json <> OLD.trigger_json
+                  OR NEW.steps_json <> OLD.steps_json
+                  OR NEW.created_at <> OLD.created_at
+                BEGIN SELECT RAISE(ABORT, 'automation workflow definition is immutable'); END;
+                CREATE TRIGGER prevent_automation_run_snapshot_mutation
+                BEFORE UPDATE ON automation_runs
+                WHEN NEW.id <> OLD.id OR NEW.user_id <> OLD.user_id
+                  OR NEW.workflow_id <> OLD.workflow_id
+                  OR NEW.scheduled_for <> OLD.scheduled_for
+                  OR NEW.steps_snapshot_json <> OLD.steps_snapshot_json
+                  OR NEW.created_at <> OLD.created_at
+                BEGIN SELECT RAISE(ABORT, 'automation run snapshot is immutable'); END;
                 CREATE TRIGGER prevent_automation_event_mutation
                 BEFORE UPDATE ON automation_events
                 BEGIN SELECT RAISE(ABORT, 'automation events are immutable'); END;
