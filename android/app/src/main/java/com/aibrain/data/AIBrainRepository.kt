@@ -473,6 +473,87 @@ class AIBrainRepository(
         }
     }
 
+    suspend fun enrollAndroidDevice(
+        signingKeyStore: AutomationDeviceSigningKeyStore,
+        platform: String,
+        appVersion: String,
+        displayName: String? = null,
+    ): String {
+        require(platform == "android" && appVersion.isNotBlank() && appVersion.length <= 50)
+        val accountToken = sessionStore.token() ?: throw UnauthorizedException()
+        val identity = signingKeyStore.getOrCreateIdentity()
+        val created = api.enrollDevice(
+            authorization(accountToken),
+            AutomationDeviceRegistrationRequest(
+                platform = platform,
+                app_version = appVersion,
+                display_name = displayName,
+                public_key_fingerprint = identity.fingerprint,
+            ),
+        )
+        val deviceId = created["device_id"]?.toString()?.trim('"')
+            ?: throw IllegalStateException("Device enrollment response is incomplete")
+        api.registerDevicePublicKey(
+            authorization(accountToken), deviceId,
+            AutomationDevicePublicKeyRequest(identity.publicKeyBase64),
+        )
+        val challenge = api.deviceEnrollmentChallenge(authorization(accountToken), deviceId)
+        val challengeId = challenge["challenge_id"]?.toString()?.trim('"')
+            ?: throw IllegalStateException("Device challenge is incomplete")
+        val proof = deviceProof(challenge, signingKeyStore)
+        api.verifyDeviceEnrollment(
+            authorization(accountToken), deviceId, challengeId, proof,
+        )
+        val deviceToken = issueAndroidDeviceSession(accountToken, deviceId, signingKeyStore)
+        signingKeyStore.saveDeviceId(deviceId)
+        sessionStore.saveToken(deviceToken)
+        return deviceId
+    }
+
+    suspend fun renewAndroidDeviceSession(
+        signingKeyStore: AutomationDeviceSigningKeyStore,
+    ): String {
+        val accountToken = sessionStore.token() ?: throw UnauthorizedException()
+        val deviceId = signingKeyStore.deviceId()
+            ?: throw IllegalStateException("This installation has no enrolled device identity")
+        val token = issueAndroidDeviceSession(accountToken, deviceId, signingKeyStore)
+        sessionStore.saveToken(token)
+        return token
+    }
+
+    private suspend fun issueAndroidDeviceSession(
+        accountToken: String,
+        deviceId: String,
+        signingKeyStore: AutomationDeviceSigningKeyStore,
+    ): String {
+        val challenge = api.deviceSessionChallenge(authorization(accountToken), deviceId)
+        val challengeId = challenge["challenge_id"]?.toString()?.trim('"')
+            ?: throw IllegalStateException("Device session challenge is incomplete")
+        val response = api.verifyDeviceSession(
+            authorization(accountToken), deviceId, challengeId,
+            deviceProof(challenge, signingKeyStore),
+        )
+        return response["access_token"]?.toString()?.trim('"')
+            ?.takeIf { it.isNotBlank() }
+            ?: throw IllegalStateException("Device-bound session was not issued")
+    }
+
+    private fun deviceProof(
+        challenge: kotlinx.serialization.json.JsonObject,
+        signingKeyStore: AutomationDeviceSigningKeyStore,
+    ): AutomationDeviceProofRequest {
+        val nonce = challenge["nonce"]?.toString()?.trim('"')
+            ?: throw IllegalStateException("Device proof nonce is missing")
+        val message = challenge["message_b64"]?.toString()?.trim('"')
+            ?: throw IllegalStateException("Device proof message is missing")
+        val bytes = android.util.Base64.decode(message, android.util.Base64.NO_WRAP)
+        val signature = try { signingKeyStore.sign(bytes) } finally { bytes.fill(0) }
+        return AutomationDeviceProofRequest(
+            nonce = nonce,
+            signature_b64 = android.util.Base64.encodeToString(signature, android.util.Base64.NO_WRAP),
+        ).also { signature.fill(0) }
+    }
+
     suspend fun ownedDevices(): List<kotlinx.serialization.json.JsonObject> =
         authenticated { token -> api.ownedDevices(authorization(token)) }
 
