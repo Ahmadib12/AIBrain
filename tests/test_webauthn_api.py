@@ -51,9 +51,16 @@ def test_passkey_registration_endpoints_require_authentication(client):
             "credential": {},
         },
     )
+    inventory = client.get("/api/v1/auth/passkeys")
+    revoke = client.delete(
+        f"/api/v1/auth/passkeys/{uuid.uuid4()}",
+        json={"password": "safe-password-123"},
+    )
 
     assert options.status_code == 401
     assert verify.status_code == 401
+    assert inventory.status_code == 401
+    assert revoke.status_code == 401
 
 
 def test_passkey_registration_options_use_authenticated_identity(
