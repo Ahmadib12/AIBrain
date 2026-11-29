@@ -1,5 +1,6 @@
-import pytest
 from uuid import uuid4
+
+import pytest
 from fastapi.testclient import TestClient
 
 from backend.app.main import app
