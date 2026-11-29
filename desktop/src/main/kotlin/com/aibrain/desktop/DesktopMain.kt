@@ -248,6 +248,36 @@ private class DesktopWindow : JFrame("AIBrain") {
             showError(IllegalStateException("Sign in before starting live translation")); return
         }
         val client = api ?: return
+        val existingSessionId = liveSessionId
+        if (existingSessionId != null && liveTransport == null) {
+            if (!liveSessionOwner) {
+                liveTranslateButton.isEnabled = false
+                connectLiveTransport(currentToken, sessionEpoch)
+                return
+            }
+            liveTranslateButton.isEnabled = false
+            Thread {
+                try {
+                    val snapshot = client.liveTranslationSession(currentToken, existingSessionId)
+                    val participantJoined = snapshot["target_participant_connected"]?.jsonPrimitive?.booleanOrNull == true
+                    SwingUtilities.invokeLater {
+                        if (!isCurrentSession(currentToken, sessionEpoch)) return@invokeLater
+                        if (participantJoined) {
+                            connectLiveTransport(currentToken, sessionEpoch)
+                        } else {
+                            liveTranslateButton.isEnabled = true
+                            status.text = "Waiting for the invited participant to join"
+                        }
+                    }
+                } catch (failure: Throwable) {
+                    SwingUtilities.invokeLater {
+                        liveTranslateButton.isEnabled = true
+                        showError(failure)
+                    }
+                }
+            }.start()
+            return
+        }
         if (liveTransport != null) {
             showError(IllegalStateException("A live translation session is already connected")); return
         }
@@ -286,6 +316,7 @@ private class DesktopWindow : JFrame("AIBrain") {
                     )
                     liveSessionId = sessionId
                     liveSessionOwner = false
+                    liveEndButton.isEnabled = true
                     SwingUtilities.invokeLater {
                         if (isCurrentSession(currentToken, requestEpoch)) {
                             connectLiveTransport(currentToken, requestEpoch)
@@ -364,13 +395,16 @@ private class DesktopWindow : JFrame("AIBrain") {
                             ?: error("Session response did not contain an invitation")
                         liveSessionId = sessionId
                         liveSessionOwner = true
+                        liveEndButton.isEnabled = true
+                        liveTranslateButton.text = "Connect to participant"
+                        liveTranslateButton.isEnabled = true
+                        status.text = "Session created; waiting for the invited participant to join"
                         JOptionPane.showMessageDialog(
                             this,
                             "Share both values securely with the other participant. The invitation can be used once.\\n\\nSession ID:\\n$sessionId\\n\\nInvitation token:\\n$invitation",
                             "Invite the other participant",
                             JOptionPane.INFORMATION_MESSAGE,
                         )
-                        connectLiveTransport(currentToken, requestEpoch)
                     } catch (failure: Throwable) {
                         liveTranslateButton.isEnabled = true
                         status.text = "Live translation setup failed"
@@ -418,6 +452,9 @@ private class DesktopWindow : JFrame("AIBrain") {
                 SwingUtilities.invokeLater {
                     if (isCurrentSession(currentToken, requestEpoch)) {
                         liveTalkButton.isEnabled = false
+                        liveTransport = null
+                        liveTranslateButton.text = "Reconnect"
+                        liveTranslateButton.isEnabled = true
                         status.text = "Live translation unavailable"
                         showError(IllegalStateException(message))
                     }
@@ -460,6 +497,7 @@ private class DesktopWindow : JFrame("AIBrain") {
         liveTalkButton.isEnabled = false
         liveTalkButton.text = "Start speaking"
         liveEndButton.isEnabled = false
+        liveTranslateButton.text = "Live translate"
         liveTranslateButton.isEnabled = currentToken != null
         if (owner && sessionId != null && currentToken != null && client != null) {
             Thread({
