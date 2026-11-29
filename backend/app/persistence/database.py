@@ -4368,6 +4368,40 @@ created_at TEXT NOT NULL,
                 BEGIN SELECT RAISE(ABORT,'rotation intent identity is immutable'); END;
                 """
             ),
+            (
+                64,
+                """
+                CREATE TABLE automation_key_envelope_versions (
+                    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    collection TEXT NOT NULL,
+                    epoch INTEGER NOT NULL CHECK(epoch>=1),
+                    recipient_device_id TEXT NOT NULL,
+                    recipient_key_version INTEGER NOT NULL CHECK(recipient_key_version>=1),
+                    envelope_b64 TEXT NOT NULL,
+                    envelope_sha256 TEXT NOT NULL CHECK(length(envelope_sha256)=64),
+                    created_by_device_id TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    PRIMARY KEY(user_id,collection,epoch,recipient_device_id,recipient_key_version),
+                    FOREIGN KEY(recipient_device_id,user_id) REFERENCES devices(id,user_id) ON DELETE CASCADE,
+                    FOREIGN KEY(created_by_device_id,user_id) REFERENCES devices(id,user_id) ON DELETE CASCADE
+                );
+                INSERT INTO automation_key_envelope_versions
+                    (user_id,collection,epoch,recipient_device_id,recipient_key_version,
+                     envelope_b64,envelope_sha256,created_by_device_id,created_at)
+                SELECT user_id,collection,epoch,recipient_device_id,recipient_key_version,
+                       envelope_b64,envelope_sha256,created_by_device_id,created_at
+                FROM automation_key_envelopes;
+                CREATE INDEX idx_automation_key_envelope_versions_recipient
+                    ON automation_key_envelope_versions(user_id,recipient_device_id,collection,epoch,recipient_key_version);
+                CREATE TRIGGER prevent_automation_key_envelope_version_mutation
+                BEFORE UPDATE ON automation_key_envelope_versions
+                BEGIN SELECT RAISE(ABORT,'key envelope versions are immutable'); END;
+                CREATE TRIGGER prevent_automation_key_envelope_version_delete
+                BEFORE DELETE ON automation_key_envelope_versions
+                WHEN EXISTS (SELECT 1 FROM users u WHERE u.id=OLD.user_id AND u.deleted_at IS NULL)
+                BEGIN SELECT RAISE(ABORT,'key envelope versions may only be erased with account deletion'); END;
+                """
+            ),
         )
 
         with self._lock:
