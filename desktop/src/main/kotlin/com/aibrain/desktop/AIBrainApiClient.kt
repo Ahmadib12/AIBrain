@@ -317,6 +317,18 @@ class AIBrainApiClient(baseUrl: String) {
         return request("POST", "/api/v1/automation/sync/encryption-key", body, token)
     }
 
+    fun registerDesktopAutomationEncryptionKey(
+        session: DesktopDeviceSession,
+        ownerId: String,
+        identity: DesktopDeviceIdentityVault.Identity,
+    ): JsonObject = registerAutomationEncryptionKey(
+        token = session.accessToken,
+        ownerId = ownerId,
+        deviceId = session.deviceId,
+        x25519PublicKeyBase64 = identity.encryptionPublicKeyBase64,
+        enrolledEd25519PrivateKey = identity.signingPrivateKey,
+    )
+
     // M26E encrypted collection continuity and recovery APIs.
     fun automationEncryptionKeys(token: String): JsonObject =
         request("GET", "/api/v1/automation/sync/encryption-keys", token = token)
