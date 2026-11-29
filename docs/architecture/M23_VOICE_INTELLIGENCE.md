@@ -21,7 +21,7 @@ Deliver provider-neutral, consent-first voice conversations for AIBrain across A
 
 - M23A: domain contracts, session lifecycle, consent and ownership invariants.
 - M23B: speech provider protocols and capability registry, including deterministic fakes.
-- M23C: authenticated voice session control API and bounded streaming event transport (control API is implemented; audio/event streaming remains outstanding).
+- M23C: authenticated voice session control API and bounded streaming event transport (control API and one-turn authenticated WebSocket transport are implemented).
 - M23D: speech-to-text and text-to-speech adapters (local-first interface; cloud adapters optional), plus orchestration turn bridge.
 - M23E: turn manager, interruption/cancellation, backpressure, and orchestration integration (session-triggered cancellation is implemented in the initial coordinator).
 - M23F: Android and desktop push-to-talk clients; continuous conversation only after platform acceptance.
@@ -58,4 +58,4 @@ The initial M23A slice introduces metadata-only Pydantic contracts and a process
 
 - Branch: feat/m23-voice-intelligence (based on feat/m22-desktop-client).
 - Implemented: metadata-only voice contracts and session lifecycle manager with global/per-owner limits (M23A); provider-neutral STT/TTS protocols, capability registry, deterministic test adapters, transcript validation, and bounded audio-stream helper (M23B); authenticated create/get/close session API with owner isolation, explicit audio consent, memory-consent gate, and logout/account-revocation cleanup (M23C control plane); initial turn coordinator that bounds incoming audio, rejects partial/credential-like transcripts, routes final recognized text through the existing intelligence core, supports optional bounded TTS chunks, and cancels in-flight work when the session closes, expires, or is revoked (M23D/M23E foundation).
-- Not implemented yet: production STT/TTS engines, microphone capture, real-time authenticated audio/event transport, client UI, and device acceptance.
+- Not implemented yet: production STT/TTS engines, microphone capture and platform permission UX, Android and desktop push-to-talk clients, provider runtime health/availability checks, cross-process session coordination, accessibility and privacy UX, and real-device acceptance. The WebSocket transport currently depends on trusted server-side provider registration; no production speech provider is registered by default.
