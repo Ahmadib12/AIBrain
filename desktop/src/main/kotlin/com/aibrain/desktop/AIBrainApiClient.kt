@@ -317,6 +317,30 @@ class AIBrainApiClient(baseUrl: String) {
         return request("POST", "/api/v1/automation/sync/encryption-key", body, token)
     }
 
+    fun createDesktopDeviceSession(
+        accountToken: String,
+        deviceId: String,
+        identity: DesktopDeviceIdentityVault.Identity,
+    ): DesktopDeviceSession {
+        require(deviceId.matches(Regex("[0-9a-fA-F-]{36}")))
+        val challenge = request("POST", "/api/v1/devices/$deviceId/session/challenge", token = accountToken)
+        val challengeId = challenge["challenge_id"]?.jsonPrimitive?.content
+            ?: error("Device session challenge is incomplete")
+        val nonce = challenge["nonce"]?.jsonPrimitive?.content
+            ?: error("Device session nonce is missing")
+        val message = challenge["message_b64"]?.jsonPrimitive?.content
+            ?: error("Device session message is missing")
+        val signature = Base64.getEncoder().encodeToString(identity.sign(Base64.getDecoder().decode(message)))
+        val proof = buildJsonObject { put("nonce", nonce); put("signature_b64", signature) }
+        val session = request(
+            "POST", "/api/v1/devices/$deviceId/session/verify?challenge_id=$challengeId",
+            proof, accountToken,
+        )
+        val deviceToken = session["access_token"]?.jsonPrimitive?.content
+            ?.takeIf { it.isNotBlank() } ?: error("Device-bound session was not issued")
+        return DesktopDeviceSession(deviceId, deviceToken)
+    }
+
     fun registerDesktopAutomationEncryptionKey(
         session: DesktopDeviceSession,
         ownerId: String,
