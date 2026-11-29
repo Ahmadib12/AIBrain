@@ -581,6 +581,30 @@ class AIBrainRepository(
      * server to confirm complete epoch coverage. Include the sender's own
      * registered public key so its key is also wrapped and version-bound.
      */
+    suspend fun restoreAutomationCollectionKeyFromEnvelope(
+        ownerId: String,
+        deviceId: String,
+        collection: String,
+        epoch: Long,
+        keyStore: AutomationEncryptionKeyStore,
+    ): ByteArray {
+        require(epoch > 0)
+        val response = automationKeyEnvelopes(deviceId, collection, afterEpoch = epoch - 1)
+        val items = response["items"] as? kotlinx.serialization.json.JsonArray
+            ?: throw IllegalStateException("Key envelope response is incomplete")
+        val item = items.firstOrNull { value ->
+            (value as? kotlinx.serialization.json.JsonObject)?.get("epoch")?.toString() == epoch.toString()
+        } as? kotlinx.serialization.json.JsonObject
+            ?: throw IllegalStateException("Collection key envelope is unavailable for this device")
+        val sender = item["created_by_device_id"]?.toString()?.trim('"')
+            ?: throw IllegalStateException("Key envelope sender is missing")
+        val envelope = item["envelope_b64"]?.toString()?.trim('"')
+            ?: throw IllegalStateException("Key envelope ciphertext is missing")
+        return AutomationKeyEnvelopeCrypto.decryptForDevice(
+            envelope, ownerId, sender, deviceId, collection, epoch, keyStore,
+        )
+    }
+
     suspend fun provisionAutomationCollectionEpoch(
         ownerId: String,
         senderDeviceId: String,
