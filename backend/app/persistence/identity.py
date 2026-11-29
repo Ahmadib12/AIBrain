@@ -461,6 +461,18 @@ class IdentityRepository:
                 (user_id,),
             )
             connection.execute(
+                "DELETE FROM memory_candidates WHERE user_id = ?",
+                (user_id,),
+            )
+            connection.execute(
+                "DELETE FROM memory_change_events WHERE user_id = ?",
+                (user_id,),
+            )
+            connection.execute(
+                "DELETE FROM memory_sync_changes WHERE user_id = ?",
+                (user_id,),
+            )
+            connection.execute(
                 "DELETE FROM memory_items WHERE user_id = ?",
                 (user_id,),
             )

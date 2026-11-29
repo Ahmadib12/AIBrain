@@ -182,7 +182,7 @@ def test_supervisor_lease_migrations_are_applied():
         latest = database.connect().execute(
             "SELECT MAX(version) AS version FROM schema_migrations"
         ).fetchone()["version"]
-        assert latest == 57
+        assert latest == 58
         tables = {
             row["name"] for row in database.connect().execute(
                 "SELECT name FROM sqlite_master WHERE type='table'"

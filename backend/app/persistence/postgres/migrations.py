@@ -3721,6 +3721,91 @@ MIGRATIONS: tuple[PostgresMigration, ...] = (
             FOR EACH ROW EXECUTE FUNCTION aibrain_reject_coordination_event_mutation();
         """,
     ),
+    PostgresMigration(
+        version=49,
+        name="m20_memory_intelligence_and_sync",
+        sql="""
+        ALTER TABLE memory_items ADD COLUMN provenance_json TEXT;
+        ALTER TABLE memory_items ADD COLUMN fact_status TEXT NOT NULL DEFAULT 'confirmed'
+            CHECK (fact_status IN ('confirmed','inferred','candidate','contradicted'));
+        ALTER TABLE memory_items ADD COLUMN importance REAL NOT NULL DEFAULT 0.5
+            CHECK (importance BETWEEN 0.0 AND 1.0);
+        ALTER TABLE memory_items ADD COLUMN version INTEGER NOT NULL DEFAULT 1
+            CHECK (version >= 1);
+        ALTER TABLE memory_items ADD COLUMN stable_identity TEXT;
+        CREATE UNIQUE INDEX idx_memory_items_stable_identity
+            ON memory_items(user_id, stable_identity)
+            WHERE stable_identity IS NOT NULL;
+        CREATE TABLE memory_candidates (
+            id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            candidate_type TEXT NOT NULL CHECK (candidate_type IN
+                ('preference','goal','context','project')),
+            key TEXT NOT NULL CHECK (length(key) BETWEEN 1 AND 200),
+            value_json TEXT NOT NULL CHECK (value_json::jsonb IS NOT NULL),
+            source TEXT NOT NULL,
+            confidence REAL NOT NULL CHECK (confidence BETWEEN 0.0 AND 1.0),
+            importance REAL NOT NULL CHECK (importance BETWEEN 0.0 AND 1.0),
+            provenance_json TEXT NOT NULL CHECK (provenance_json::jsonb IS NOT NULL),
+            status TEXT NOT NULL CHECK (status IN
+                ('pending','approved','rejected','superseded')),
+            duplicate_of TEXT,
+            contradiction_of TEXT,
+            created_at TEXT NOT NULL,
+            resolved_at TEXT,
+            FOREIGN KEY(duplicate_of) REFERENCES memory_items(id),
+            FOREIGN KEY(contradiction_of) REFERENCES memory_items(id)
+        );
+        CREATE INDEX idx_memory_candidates_owner_status
+            ON memory_candidates(user_id, status, created_at);
+        CREATE TABLE memory_change_events (
+            id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            memory_id TEXT,
+            stable_identity TEXT,
+            device_id TEXT,
+            operation TEXT NOT NULL CHECK (operation IN
+                ('created','updated','deleted','approved','rejected','synchronized')),
+            version INTEGER NOT NULL CHECK (version >= 1),
+            details_json TEXT NOT NULL CHECK (details_json::jsonb IS NOT NULL),
+            created_at TEXT NOT NULL
+        );
+        CREATE INDEX idx_memory_change_events_owner
+            ON memory_change_events(user_id, created_at, id);
+        CREATE FUNCTION aibrain_reject_memory_change_mutation()
+        RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            IF EXISTS (SELECT 1 FROM users u
+                       WHERE u.id=OLD.user_id AND u.deleted_at IS NULL) THEN
+                RAISE EXCEPTION 'memory change events are immutable'
+                    USING ERRCODE='23514';
+            END IF;
+            RETURN OLD;
+        END;
+        $$;
+        CREATE TRIGGER prevent_memory_change_event_update
+            BEFORE UPDATE ON memory_change_events
+            FOR EACH ROW EXECUTE FUNCTION aibrain_reject_memory_change_mutation();
+        CREATE TRIGGER prevent_memory_change_event_delete
+            BEFORE DELETE ON memory_change_events
+            FOR EACH ROW EXECUTE FUNCTION aibrain_reject_memory_change_mutation();
+        CREATE TABLE memory_sync_changes (
+            id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            device_id TEXT NOT NULL,
+            stable_identity TEXT NOT NULL,
+            base_version INTEGER NOT NULL CHECK (base_version >= 0),
+            version INTEGER NOT NULL CHECK (version >= 1),
+            operation TEXT NOT NULL CHECK (operation IN ('upsert','delete')),
+            payload_json TEXT NOT NULL CHECK (payload_json::jsonb IS NOT NULL),
+            created_at TEXT NOT NULL,
+            reconciled_at TEXT,
+            UNIQUE(user_id, device_id, stable_identity, base_version)
+        );
+        CREATE INDEX idx_memory_sync_changes_owner
+            ON memory_sync_changes(user_id, stable_identity, version);
+        """,
+    ),
 
 )
 

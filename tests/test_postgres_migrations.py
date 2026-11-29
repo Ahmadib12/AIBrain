@@ -155,6 +155,9 @@ def test_postgres_migration_stream_starts_with_identity_schema():
     assert MIGRATIONS[47].version == 48
     assert "m19_multi_agent_coordination" in MIGRATIONS[47].name
     assert "agent_coordination_plans" in MIGRATIONS[47].sql
+    assert MIGRATIONS[48].version == 49
+    assert "m20_memory_intelligence_and_sync" in MIGRATIONS[48].name
+    assert "memory_candidates" in MIGRATIONS[48].sql
     assert "redrive_count" in MIGRATIONS[35].sql
     assert "claim_token" in MIGRATIONS[35].sql
     assert "security_notification_operator_events" in MIGRATIONS[35].sql

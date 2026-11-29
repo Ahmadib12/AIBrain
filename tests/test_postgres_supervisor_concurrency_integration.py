@@ -43,7 +43,7 @@ def test_real_postgres_only_one_supervisor_acquires_same_lease():
     if not database_url:
         pytest.skip("set AIBRAIN_POSTGRES_TEST_URL for dedicated PostgreSQL supervisor tests")
 
-    assert PostgresMigrationRunner(database_url).migrate() == 48
+    assert PostgresMigrationRunner(database_url).migrate() == 49
     owner_id = _create_owner(database_url)
     barrier = threading.Barrier(3)
     results = []
