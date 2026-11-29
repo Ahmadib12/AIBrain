@@ -4144,6 +4144,8 @@ created_at TEXT NOT NULL,
             (
                 60,
                 """
+                CREATE UNIQUE INDEX idx_automation_runs_owner_id ON automation_runs(user_id,id);
+                CREATE UNIQUE INDEX idx_devices_owner_id ON devices(id,user_id);
                 CREATE TABLE automation_workflow_graphs (
                     workflow_id TEXT PRIMARY KEY,
                     user_id TEXT NOT NULL,
