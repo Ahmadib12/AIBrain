@@ -166,3 +166,22 @@ def test_live_session_enforces_per_participant_utterance_quota():
         manager.begin_utterance("owner", snapshot.session_id)
     with pytest.raises(LiveTranslationError, match="utterance quota"):
         manager.begin_utterance("owner", snapshot.session_id)
+
+
+
+def test_either_participant_can_withdraw_consent_and_end_shared_session():
+    manager = LiveTranslationSessionManager()
+    snapshot, invitation = manager.create("owner", create_request())
+    manager.join(
+        "guest",
+        snapshot.session_id,
+        LiveTranslationJoin(
+            invitation_token=invitation,
+            explicit_audio_consent=True,
+        ),
+    )
+
+    closed = manager.leave("guest", snapshot.session_id)
+    assert closed.status.value == "closed"
+    with pytest.raises(LiveTranslationError, match="not active"):
+        manager.runtime("owner", snapshot.session_id)
