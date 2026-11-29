@@ -104,14 +104,17 @@ Migration 59 adds owner-scoped workflow definitions, immutable workflow events, 
 ### M26E — Cross-device encrypted continuity foundation
 
 - Added opaque ciphertext synchronization for device-bound sessions only.
-- The server verifies the active device, ciphertext base64, byte limit, and
-  SHA-256 digest; it does not decrypt or interpret the payload.
+- Any active device-bound session for the owner can read or update the shared
+  owner/collection ciphertext record. The server verifies the active session
+  device, ciphertext base64, byte limit, and SHA-256 digest; it does not decrypt
+  or interpret the payload.
 - Optimistic version checks reject stale writes and return a conflict instead
   of silently overwriting newer state.
 - Sync history is append-only. Revoked devices cannot read or write their
   synchronized state.
 - Conflict merging remains an explicit client/owner decision; this API does
-  not merge competing encrypted payloads.
+  not merge competing encrypted payloads. Secure cross-device key provisioning,
+  key rotation, and recovery remain client-side acceptance work.
 
 ## New authenticated API surface
 
