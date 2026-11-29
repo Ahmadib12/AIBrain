@@ -176,6 +176,30 @@ return {'ok', tostring(next_value)}
 """
 
 
+
+_RESERVE_OWNER_SESSION = """
+local now_parts = redis.call('TIME')
+local now_ms = (tonumber(now_parts[1]) * 1000) + math.floor(tonumber(now_parts[2]) / 1000)
+local expired = redis.call('ZRANGEBYSCORE', KEYS[1], '-inf', now_ms)
+for _, member in ipairs(expired) do redis.call('ZREM', KEYS[1], member) end
+if redis.call('ZCARD', KEYS[1]) >= tonumber(ARGV[3]) then return {'quota'} end
+if redis.call('ZSCORE', KEYS[1], ARGV[1]) then return {'exists'} end
+redis.call('ZADD', KEYS[1], tonumber(ARGV[2]), ARGV[1])
+redis.call('PEXPIRE', KEYS[1], tonumber(ARGV[4]))
+return {'ok'}
+"""
+
+_RELEASE_OWNER_SESSION = """
+redis.call('ZREM', KEYS[1], ARGV[1])
+return 1
+"""
+
+_REVOKE_OWNER_SESSIONS = """
+local members = redis.call('ZRANGE', KEYS[1], 0, -1)
+redis.call('DEL', KEYS[1])
+return members
+"""
+
 @dataclass(frozen=True)
 class RedisLease:
     session_id: UUID
@@ -201,6 +225,7 @@ class RedisAGLILeaseStore:
         key_prefix: str,
         participant_hmac_key: bytes,
         lease_ttl_ms: int = 30_000,
+        max_owner_sessions: int = 3,
     ) -> None:
         if not key_prefix or len(key_prefix) > 100 or not re.fullmatch(r"[a-zA-Z0-9:_-]+", key_prefix):
             raise ValueError("AGLI Redis key prefix is invalid")
@@ -212,6 +237,12 @@ class RedisAGLILeaseStore:
         self._prefix = key_prefix
         self._participant_key = bytes(participant_hmac_key)
         self._lease_ttl_ms = lease_ttl_ms
+        if not 1 <= max_owner_sessions <= 20:
+            raise ValueError("AGLI owner session quota is outside supported bounds")
+        self._max_owner_sessions = max_owner_sessions
+
+    def _owner_index_key(self, owner_key: str) -> str:
+        return f"{self._prefix}:owner:{owner_key}:sessions"
 
     def _state_key(self, session_id: UUID) -> str:
         return f"{self._prefix}:{{{session_id}}}:state"
@@ -249,6 +280,62 @@ class RedisAGLILeaseStore:
             raise LiveTranslationError("AGLI shared coordination is unavailable") from None
 
 
+
+
+    async def reserve_owner_session(
+        self, owner_id: str, session_id: UUID, expires_at_ms: int
+    ) -> None:
+        """Reserve an active-session quota slot before session provisioning.
+
+        The owner index is a single-key atomic Redis operation. A reservation
+        expires automatically if a process dies before provisioning completes.
+        """
+        owner_key = self._participant_field_prefix(owner_id)
+        try:
+            result = await self._redis.eval(
+                _RESERVE_OWNER_SESSION,
+                1,
+                self._owner_index_key(owner_key),
+                str(session_id),
+                expires_at_ms,
+                self._max_owner_sessions,
+                86_400_000,
+            )
+        except RedisError:
+            raise LiveTranslationError("AGLI shared coordination is unavailable") from None
+        status = self._text(result[0])
+        if status == "quota":
+            raise LiveTranslationError("Owner has reached the active live-session quota")
+        if status != "ok":
+            self._raise_status(status)
+
+    async def release_owner_session(self, owner_id: str, session_id: UUID) -> None:
+        owner_key = self._participant_field_prefix(owner_id)
+        try:
+            await self._redis.eval(
+                _RELEASE_OWNER_SESSION, 1,
+                self._owner_index_key(owner_key), str(session_id)
+            )
+        except RedisError:
+            raise LiveTranslationError("AGLI shared coordination is unavailable") from None
+
+    async def begin_owner_revocation(self, owner_id: str) -> list[UUID]:
+        """Atomically snapshot and remove all currently indexed owner sessions.
+
+        New reservations serialized after this operation are new sessions and
+        are not part of the revocation batch.
+        """
+        owner_key = self._participant_field_prefix(owner_id)
+        try:
+            members = await self._redis.eval(
+                _REVOKE_OWNER_SESSIONS, 1, self._owner_index_key(owner_key)
+            )
+        except RedisError:
+            raise LiveTranslationError("AGLI shared coordination is unavailable") from None
+        try:
+            return [UUID(self._text(item)) for item in members]
+        except (ValueError, TypeError):
+            raise LiveTranslationError("AGLI owner session index is malformed") from None
 
     async def read_session(self, session_id: UUID, participant_id: str) -> dict[str, str]:
         """Read active session metadata for an authenticated participant."""
