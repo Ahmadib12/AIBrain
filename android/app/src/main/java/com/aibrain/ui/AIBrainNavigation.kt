@@ -374,6 +374,11 @@ private fun ConversationScreen(
             baseUrl = repository.voiceBaseUrl,
             token = token,
             speechProviderId = providerId,
+            speechOutputProviderId = voiceProviders.firstOrNull {
+                it.provider_id == providerId &&
+                    it.text_to_speech &&
+                    "pcm_s16le_24000_mono" in it.supported_output_audio_formats
+            }?.provider_id,
             onStatus = { status ->
                 mainHandler.post {
                     voiceStatus = status
