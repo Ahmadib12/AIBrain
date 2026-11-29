@@ -7,7 +7,10 @@ from backend.app.agli.contracts import (
 )
 from backend.app.agli.provider_adapter import ProviderTranslationEngine
 from backend.app.agli.schemas import LanguageCapability
-from backend.app.agli.live_sessions import LiveTranslationSessionManager
+from backend.app.agli.live_sessions import (
+    LiveTranslationSessionManager,
+    LiveTranslationTransportCoordinator,
+)
 from backend.app.agli.call_bridge import CallAudioBridgeRegistry
 from backend.app.auth.webauthn_service import WebAuthnService
 from backend.app.persistence.database import Database
@@ -83,6 +86,7 @@ class AppState:
         # Runtime engines are registered only by trusted server composition.
         self.agli_engines = LanguageEngineRegistry()
         self.agli_live_sessions = LiveTranslationSessionManager()
+        self.agli_live_transport: LiveTranslationTransportCoordinator = self.agli_live_sessions
         self.agli_call_bridges = CallAudioBridgeRegistry()
         self.provider_router = build_provider_router(settings)
         # Register one explicit AGLI translation engine per configured, non-mock
