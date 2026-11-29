@@ -233,6 +233,7 @@ class AIBrainRepositoryTest {
 
     @Test
     fun logout_clears_local_session_when_network_fails() = runBlocking {
+        repository.appendConversationTurn("user", "private transcript")
         server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START))
 
         assertThrows(IOException::class.java) {
@@ -240,6 +241,8 @@ class AIBrainRepositoryTest {
         }
         assertNull(storage.token())
         assertEquals("", storage.draft())
+        assertTrue(repository.conversationHistory().isEmpty())
+        assertTrue(repository.conversationHistoryState.value.isEmpty())
     }
 
     @Test
