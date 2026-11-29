@@ -4325,7 +4325,6 @@ created_at TEXT NOT NULL,
                     ON automation_sync_state(user_id,collection,encryption_epoch);
                 """
             ),
-            ,
             (
                 63,
                 """
