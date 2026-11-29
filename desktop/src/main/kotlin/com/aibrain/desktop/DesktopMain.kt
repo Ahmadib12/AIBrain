@@ -8,6 +8,7 @@ import java.awt.GridBagLayout
 import java.awt.GridLayout
 import java.awt.Insets
 import java.nio.file.Path
+import java.nio.file.Files
 import javax.swing.*
 import kotlinx.serialization.json.*
 
@@ -607,10 +608,20 @@ private class DesktopWindow : JFrame("AIBrain") {
             "Export records" -> runMemoryAction("Exporting personal memory…", client, currentToken, refresh = false) {
                 val exported = client.exportMemories(currentToken)
                 SwingUtilities.invokeLater {
-                    val output = JTextArea(exported.toString())
-                    output.isEditable = false
-                    output.lineWrap = true
-                    JOptionPane.showMessageDialog(this, JScrollPane(output), "Personal-memory export", JOptionPane.INFORMATION_MESSAGE)
+                    val chooser = JFileChooser().apply {
+                        dialogTitle = "Save personal-memory export"
+                        selectedFile = java.io.File("aibrain-personal-memory-export.json")
+                        fileFilter = javax.swing.filechooser.FileNameExtensionFilter("JSON files", "json")
+                    }
+                    if (chooser.showSaveDialog(this) == JFileChooser.APPROVE_OPTION) {
+                        runCatching {
+                            Files.writeString(chooser.selectedFile.toPath(), exported.toString())
+                        }.onSuccess {
+                            JOptionPane.showMessageDialog(this,
+                                "Personal-memory export saved to:\n" + chooser.selectedFile.absolutePath,
+                                "Export complete", JOptionPane.INFORMATION_MESSAGE)
+                        }.onFailure { showError(it) }
+                    }
                 }
                 exported
             }
