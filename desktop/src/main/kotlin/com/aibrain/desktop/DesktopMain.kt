@@ -452,6 +452,14 @@ private class DesktopWindow : JFrame("AIBrain") {
                             liveTalkButton.isEnabled = true
                             liveEndButton.isEnabled = true
                             liveTranslateButton.isEnabled = false
+                        } else if (
+                            message.startsWith("Other participant disconnected") ||
+                            message.startsWith("Waiting for the other participant")
+                        ) {
+                            liveSpeaking = false
+                            liveTalkButton.text = "Start speaking"
+                            liveTalkButton.isEnabled = false
+                            liveEndButton.isEnabled = true
                         }
                     }
                 }
