@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from uuid import UUID, uuid4
 
 from redis.asyncio import Redis
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from redis.exceptions import RedisError
 
 from backend.app.agli.live_sessions import (
@@ -62,7 +63,8 @@ redis.call('HSET', KEYS[1],
   prefix .. ':audio_consent', '1',
   prefix .. ':audio_consent_at_ms', tostring(now_ms),
   prefix .. ':cloud_consent', ARGV[4],
-  prefix .. ':cloud_consent_at_ms', ARGV[5])
+  prefix .. ':cloud_consent_at_ms', ARGV[5],
+  'identity:' .. prefix, ARGV[6])
 return {'ok'}
 """
 
@@ -271,6 +273,7 @@ class RedisAGLILeaseStore:
         self._redis = redis
         self._prefix = key_prefix
         self._participant_key = bytes(participant_hmac_key)
+        self._identity_encryption_key = hmac.new(self._participant_key, b'AIBrain/AGLI/identity-encryption/v1', hashlib.sha256).digest()
         self._lease_ttl_ms = lease_ttl_ms
         if not 1 <= max_owner_sessions <= 20:
             raise ValueError("AGLI owner session quota is outside supported bounds")
@@ -500,6 +503,7 @@ class RedisAGLILeaseStore:
             f"{owner_key}:cloud_consent_at_ms": str(created_at_ms if explicit_cloud_processing_consent else 0),
             f"{owner_key}:client_sequence": "0",
             f"{owner_key}:server_sequence": "0",
+            f"identity:{owner_key}": encrypted_owner,
         }
         args: list[object] = []
         for key, value in fields.items():
@@ -539,6 +543,7 @@ class RedisAGLILeaseStore:
             "1" if explicit_audio_consent else "0",
             "1" if explicit_cloud_processing_consent else "0",
             consented_at_ms if explicit_cloud_processing_consent else 0,
+            encrypted_identity,
         )
         status = self._text(result[0])
         if status == "invitation":
@@ -553,6 +558,58 @@ class RedisAGLILeaseStore:
             raise LiveTranslationError("Explicit cloud-processing consent is required")
         if status != "ok":
             self._raise_status(status)
+
+
+    def _encrypt_identity(self, session_id: UUID, participant_key: str, participant_id: str) -> str:
+        """Encrypt an authenticated participant ID before it enters Redis."""
+        import secrets
+        nonce = secrets.token_bytes(12)
+        aad = f"agli-identity:v1:{session_id}:{participant_key}".encode("utf-8")
+        ciphertext = AESGCM(self._identity_encryption_key).encrypt(nonce, participant_id.encode("utf-8"), aad)
+        return base64.urlsafe_b64encode(nonce + ciphertext).decode("ascii")
+
+    def _decrypt_identity(self, session_id: UUID, participant_key: str, value: str) -> str:
+        try:
+            payload = base64.urlsafe_b64decode(value.encode("ascii"))
+            if len(payload) < 28:
+                raise ValueError("short ciphertext")
+            aad = f"agli-identity:v1:{session_id}:{participant_key}".encode("utf-8")
+            plaintext = AESGCM(self._identity_encryption_key).decrypt(payload[:12], payload[12:], aad)
+            identity = plaintext.decode("utf-8")
+            if not identity or len(identity) > 200:
+                raise ValueError("invalid identity")
+            return identity
+        except Exception:
+            raise LiveTranslationError("AGLI peer identity record is unavailable or invalid") from None
+
+    async def resolve_peer_identity(self, session_id: UUID, authenticated_user_id: str) -> str:
+        """Resolve only the other participant for an authenticated session member."""
+        state = await self.read_session(session_id, authenticated_user_id)
+        own_key = self._participant_field_prefix(authenticated_user_id)
+        if state.get(f"{own_key}:audio_consent") != "1":
+            raise LiveTranslationError("Participant audio consent is required")
+        peers = [
+            key[len("identity:"):] for key in state
+            if key.startswith("identity:") and key[len("identity:"):] != own_key
+            and state.get(f"{key[len('identity:') :]}:participant") == "1"
+        ]
+        if len(peers) != 1:
+            raise LiveTranslationError("The other live-session participant is not available")
+        peer_key = peers[0]
+        if state.get(f"{peer_key}:audio_consent") != "1":
+            raise LiveTranslationError("Peer audio consent is required")
+        if state.get("requires_cloud_consent") == "1" and (
+            state.get(f"{own_key}:cloud_consent") != "1"
+            or state.get(f"{peer_key}:cloud_consent") != "1"
+        ):
+            raise LiveTranslationError("Participant cloud-processing consent is required")
+        try:
+            encrypted = await self._redis.hget(self._state_key(session_id), f"identity:{peer_key}")
+        except RedisError:
+            raise LiveTranslationError("AGLI shared identity directory is unavailable") from None
+        if encrypted is None:
+            raise LiveTranslationError("AGLI peer identity record is unavailable")
+        return self._decrypt_identity(session_id, peer_key, self._text(encrypted))
 
     async def transition_session(
         self,
