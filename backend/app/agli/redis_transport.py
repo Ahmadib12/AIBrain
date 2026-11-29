@@ -1287,3 +1287,122 @@ class RedisLiveTranslationLifecycleAdapter(AsyncLiveTranslationLifecycleStore):
         if self._text(result[0]) != "ok":
             self._raise_status(self._text(result[0]))
         return int(result[1])
+
+
+class RedisAsyncLiveTranslationTransportAdapter:
+    """Async WebSocket transport coordinator backed by fenced Redis peer connections.
+
+    Provider tasks remain worker-local; all participant leases, sequencing,
+    quotas, and peer delivery are enforced by Redis.
+    """
+
+    def __init__(self, store: RedisAGLILeaseStore, lifecycle: RedisLiveTranslationLifecycleAdapter):
+        self._store = store
+        self._lifecycle = lifecycle
+        self._connections: dict[tuple[str, UUID], RedisAGLIWebSocketPeerConnection] = {}
+        self._pipeline_tasks: dict[tuple[str, UUID], set[asyncio.Task]] = {}
+        self._lock = asyncio.Lock()
+
+    async def attach_transport(self, user_id: str, session_id: UUID):
+        from secrets import token_urlsafe
+        from backend.app.agli.live_sessions import LiveTransportAttachment
+
+        key = (user_id, session_id)
+        token = token_urlsafe(32)
+        connection = await RedisAGLIWebSocketPeerConnection.open_for_participant(
+            self._store, self._lifecycle, session_id, user_id, token
+        )
+        async with self._lock:
+            if key in self._connections:
+                await connection.close()
+                raise LiveTranslationError("Participant already has an attached transport")
+            self._connections[key] = connection
+        peer_connected = await self._store.participant_attached(
+            session_id, connection.peer_id
+        )
+        return LiveTransportAttachment(
+            user_id=user_id,
+            session_id=session_id,
+            connection_token=token,
+            peer_connected=peer_connected,
+            next_client_sequence=connection.lease.next_client_sequence,
+            next_server_event_sequence=connection.lease.next_server_sequence,
+        )
+
+    async def _connection(self, user_id: str, session_id: UUID, token: str):
+        async with self._lock:
+            connection = self._connections.get((user_id, session_id))
+        if connection is None or connection.lease.fencing_token != token:
+            raise LiveTranslationError("AGLI transport attachment is unavailable")
+        connection._assert_healthy()
+        return connection
+
+    async def detach_transport(self, user_id: str, session_id: UUID, connection_token: str) -> None:
+        key = (user_id, session_id)
+        async with self._lock:
+            connection = self._connections.get(key)
+            if connection is None or connection.lease.fencing_token != connection_token:
+                return
+            self._connections.pop(key, None)
+            tasks = tuple(self._pipeline_tasks.pop(key, set()))
+        for task in tasks:
+            if task is not asyncio.current_task() and not task.done():
+                task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        await connection.close()
+
+    async def accept_client_sequence(self, user_id: str, session_id: UUID, sequence: int, connection_token: str) -> int:
+        connection = await self._connection(user_id, session_id, connection_token)
+        return await connection.accept_client_sequence(sequence)
+
+    async def begin_utterance(self, user_id: str, session_id: UUID, connection_token: str) -> None:
+        connection = await self._connection(user_id, session_id, connection_token)
+        await connection.begin_utterance(limit=120)
+
+    async def register_pipeline_task(self, user_id: str, session_id: UUID, connection_token: str) -> asyncio.Task:
+        connection = await self._connection(user_id, session_id, connection_token)
+        task = asyncio.current_task()
+        if task is None:
+            raise LiveTranslationError("An asynchronous pipeline task is required")
+        key = (user_id, session_id)
+        async with self._lock:
+            if self._connections.get(key) is not connection:
+                raise LiveTranslationError("AGLI transport attachment changed")
+            self._pipeline_tasks.setdefault(key, set()).add(task)
+        return task
+
+    async def unregister_pipeline_task(self, user_id: str, session_id: UUID, task: asyncio.Task) -> None:
+        key = (user_id, session_id)
+        async with self._lock:
+            tasks = self._pipeline_tasks.get(key)
+            if tasks is not None:
+                tasks.discard(task)
+                if not tasks:
+                    self._pipeline_tasks.pop(key, None)
+
+    async def publish_to_peer(self, user_id: str, session_id: UUID, event: dict, connection_token: str) -> None:
+        connection = await self._connection(user_id, session_id, connection_token)
+        await connection.publish(event)
+
+    async def next_server_sequence(self, user_id: str, session_id: UUID, connection_token: str) -> int:
+        connection = await self._connection(user_id, session_id, connection_token)
+        return await connection.next_server_sequence()
+
+    async def receive_event(self, user_id: str, session_id: UUID, connection_token: str, timeout: float) -> dict:
+        connection = await self._connection(user_id, session_id, connection_token)
+        if not 0.05 <= timeout <= 30.0:
+            raise LiveTranslationError("AGLI event receive timeout is invalid")
+        deadline = asyncio.get_running_loop().time() + timeout
+        while True:
+            remaining = deadline - asyncio.get_running_loop().time()
+            if remaining <= 0:
+                raise asyncio.TimeoutError
+            event = await connection.receive(timeout=min(remaining, 1.0))
+            if event is not None:
+                return event
+
+    async def acknowledge_event(self, user_id: str, session_id: UUID, connection_token: str, event_id: str) -> None:
+        connection = await self._connection(user_id, session_id, connection_token)
+        await connection.acknowledge(event_id)
+
