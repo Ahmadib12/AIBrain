@@ -563,7 +563,7 @@ class RedisAGLILeaseStore:
             f"{owner_key}:cloud_consent_at_ms": str(created_at_ms if explicit_cloud_processing_consent else 0),
             f"{owner_key}:client_sequence": "0",
             f"{owner_key}:server_sequence": "0",
-            f"{owner_key}:transport_state": "disconnected",
+            f"{owner_key}:transport_state": "pending",
             f"{owner_key}:transport_recovery_generation": "0",
             f"identity:{owner_key}": encrypted_owner,
         }
