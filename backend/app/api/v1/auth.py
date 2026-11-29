@@ -723,6 +723,7 @@ async def revoke_owned_session(
     # Voice sessions are owner-scoped; revoking an account session closes all
     # active voice sessions so no microphone/audio work outlives authentication.
     get_app_state().voice_sessions.revoke_owner(user["id"])
+    get_app_state().agli_live_sessions.revoke_owner(user["id"])
     return {"status": "revoked", "session_ref": str(session_ref)}
 
 
@@ -737,5 +738,6 @@ async def delete_account(
 ) -> dict:
     state = get_app_state()
     state.voice_sessions.revoke_owner(user["id"])
+    state.agli_live_sessions.revoke_owner(user["id"])
     state.identity.delete_user(user["id"])
     return {"deleted": True}
