@@ -929,7 +929,11 @@ private class DesktopWindow : JFrame("AIBrain") {
         workflows: List<JsonObject>,
         runs: List<JsonObject>,
     ) {
-        val choices = arrayOf("Create draft workflow", "Manage a workflow", "Review a scheduled run", "Refresh", "Close")
+        val choices = arrayOf(
+            "Create draft workflow", "Manage a workflow", "Review a scheduled run",
+            "Create coordinator proposal", "Review agent proposals", "Manage trigger consents",
+            "Refresh", "Close",
+        )
         val selected = JOptionPane.showInputDialog(
             this,
             "Schedules create owner-review proposals only. Accepting a run does not authorize or execute tools.",
@@ -1081,6 +1085,132 @@ private class DesktopWindow : JFrame("AIBrain") {
                             }
                         } else {
                             SwingUtilities.invokeLater { status.text = "Scheduled run rejected" }
+                        }
+                    } catch (failure: Throwable) {
+                        SwingUtilities.invokeLater { showError(failure) }
+                    }
+                }.apply { isDaemon = true; start() }
+            }
+            "Create coordinator proposal" -> {
+                val planId = JOptionPane.showInputDialog(this, "Existing owner-owned coordinator plan ID")?.trim().orEmpty()
+                if (planId.isEmpty()) return
+                val name = JOptionPane.showInputDialog(this, "Draft workflow name")?.trim().orEmpty()
+                if (name.isEmpty()) return
+                val description = JOptionPane.showInputDialog(this, "Description (optional)") ?: ""
+                val toolId = JOptionPane.showInputDialog(this, "Registered tool ID")?.trim().orEmpty()
+                val argsText = JOptionPane.showInputDialog(this, "Typed tool arguments as JSON object", "{}") ?: return
+                val intervalText = JOptionPane.showInputDialog(this, "Repeat interval in seconds (60–2592000)", "3600") ?: return
+                val args = runCatching { Json.parseToJsonElement(argsText).jsonObject }.getOrElse {
+                    showError(IllegalArgumentException("Tool arguments must be a valid JSON object")); return
+                }
+                val interval = intervalText.toLongOrNull()
+                if (interval == null || interval !in 60L..2_592_000L) {
+                    showError(IllegalArgumentException("Interval must be between 60 seconds and 30 days")); return
+                }
+                if (JOptionPane.showConfirmDialog(
+                    this,
+                    "Submit this separately mapped graph for owner review? Coordinator plan text will not be executed. Approval creates a draft only.",
+                    "Confirm coordinator proposal",
+                    JOptionPane.YES_NO_OPTION,
+                ) != JOptionPane.YES_OPTION) return
+                Thread {
+                    try {
+                        client.createCoordinatorAutomationProposal(
+                            currentToken, planId, name, description, interval, toolId, args,
+                        )
+                        SwingUtilities.invokeLater {
+                            if (isCurrentSession(currentToken, sessionEpoch)) {
+                                status.text = "Coordinator proposal submitted for owner review"
+                            }
+                        }
+                    } catch (failure: Throwable) {
+                        SwingUtilities.invokeLater { showError(failure) }
+                    }
+                }.apply { isDaemon = true; start() }
+            }
+            "Review agent proposals" -> {
+                Thread {
+                    try {
+                        val proposals = client.automationAgentProposals(currentToken)
+                        SwingUtilities.invokeLater {
+                            if (!isCurrentSession(currentToken, sessionEpoch)) return@invokeLater
+                            if (proposals.isEmpty()) {
+                                JOptionPane.showMessageDialog(this, "No agent proposals are awaiting review.")
+                                return@invokeLater
+                            }
+                            val rows = proposals.map { proposal ->
+                                val payload = proposal["proposal"]?.jsonObject
+                                "${payload?.get("name")?.jsonPrimitive?.contentOrNull ?: "Proposal"} · ${proposal["id"]?.jsonPrimitive?.contentOrNull}"
+                            }
+                            val selectedRow = JOptionPane.showInputDialog(
+                                this, "Select a proposal", "Agent proposals",
+                                JOptionPane.QUESTION_MESSAGE, null, rows.toTypedArray(), rows.first(),
+                            ) as? String ?: return@invokeLater
+                            val proposalId = selectedRow.substringAfter("·").trim()
+                            val proposal = proposals.firstOrNull {
+                                it["id"]?.jsonPrimitive?.contentOrNull == proposalId
+                            } ?: return@invokeLater
+                            val payload = proposal["proposal"]?.jsonObject
+                            val summary = "Planner label: ${payload?.get("planner_label")?.jsonPrimitive?.contentOrNull}\n" +
+                                "This is untrusted metadata. Approval creates a disabled draft only."
+                            val decision = JOptionPane.showOptionDialog(
+                                this, summary, "Review agent proposal",
+                                JOptionPane.DEFAULT_OPTION, JOptionPane.WARNING_MESSAGE,
+                                null, arrayOf("Approve into draft", "Reject", "Cancel"), "Cancel",
+                            )
+                            if (decision !in 0..1) return@invokeLater
+                            Thread {
+                                try {
+                                    client.reviewAutomationAgentProposal(
+                                        currentToken, proposalId, if (decision == 0) "approve" else "reject",
+                                    )
+                                    SwingUtilities.invokeLater {
+                                        if (isCurrentSession(currentToken, sessionEpoch)) {
+                                            status.text = if (decision == 0)
+                                                "Proposal approved; draft created and activation remains separate"
+                                            else "Agent proposal rejected"
+                                        }
+                                    }
+                                } catch (failure: Throwable) {
+                                    SwingUtilities.invokeLater { showError(failure) }
+                                }
+                            }.apply { isDaemon = true; start() }
+                        }
+                    } catch (failure: Throwable) {
+                        SwingUtilities.invokeLater { showError(failure) }
+                    }
+                }.apply { isDaemon = true; start() }
+            }
+            "Manage trigger consents" -> {
+                Thread {
+                    try {
+                        val consents = client.automationTriggerConsents(currentToken)
+                        SwingUtilities.invokeLater {
+                            if (!isCurrentSession(currentToken, sessionEpoch)) return@invokeLater
+                            if (consents.isEmpty()) {
+                                JOptionPane.showMessageDialog(this, "No active automation trigger consents.")
+                                return@invokeLater
+                            }
+                            val rows = consents.map { consent ->
+                                "${consent["source_type"]?.jsonPrimitive?.contentOrNull}:${consent["source_id"]?.jsonPrimitive?.contentOrNull} · ${consent["id"]?.jsonPrimitive?.contentOrNull}"
+                            }
+                            val selectedRow = JOptionPane.showInputDialog(
+                                this, "Select a consent to revoke", "Active trigger consents",
+                                JOptionPane.WARNING_MESSAGE, null, rows.toTypedArray(), rows.first(),
+                            ) as? String ?: return@invokeLater
+                            val consentId = selectedRow.substringAfter("·").trim()
+                            if (JOptionPane.showConfirmDialog(
+                                this, "Revoke this trigger consent? Future events under it will be rejected.",
+                                "Confirm revocation", JOptionPane.YES_NO_OPTION,
+                            ) != JOptionPane.YES_OPTION) return@invokeLater
+                            Thread {
+                                try {
+                                    client.revokeAutomationTriggerConsent(currentToken, consentId)
+                                    SwingUtilities.invokeLater { status.text = "Trigger consent revoked" }
+                                } catch (failure: Throwable) {
+                                    SwingUtilities.invokeLater { showError(failure) }
+                                }
+                            }.apply { isDaemon = true; start() }
                         }
                     } catch (failure: Throwable) {
                         SwingUtilities.invokeLater { showError(failure) }
