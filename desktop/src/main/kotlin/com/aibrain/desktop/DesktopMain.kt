@@ -1066,8 +1066,7 @@ private class DesktopWindow : JFrame("AIBrain") {
                                                     candidate["status"]?.jsonPrimitive?.contentOrNull == "completed"
                                             }
                                         }
-                                        completed && step["status"]?.jsonPrimitive?.contentOrNull in
-                                            setOf("awaiting_authorization", "ready")
+                                        completed && step["status"]?.jsonPrimitive?.contentOrNull == "awaiting_authorization"
                                     }
                                     val nodeId = eligible?.get("node_id")?.jsonPrimitive?.contentOrNull
                                     if (nodeId != null) {
