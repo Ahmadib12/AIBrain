@@ -24,6 +24,41 @@ class SpeechRecognitionResult(BaseModel):
             raise ValueError("Recognized speech contains credential-like content")
         return value
 
+    @field_validator("language_code")
+    @classmethod
+    def normalize_language(cls, value: str) -> str:
+        normalized = value.strip().lower()
+        if not all(part and part.isalnum() for part in normalized.split("-")):
+            raise ValueError("Language code must use BCP 47-style segments")
+        return normalized
+
+
+class VoiceAudioInputError(ValueError):
+    """Raised when an incoming audio stream exceeds its resource limits."""
+
+
+async def bounded_audio_chunks(
+    chunks: AsyncIterator[bytes],
+    *,
+    max_chunk_bytes: int = 65_536,
+    max_total_bytes: int = 25_000_000,
+) -> AsyncIterator[bytes]:
+    """Validate and bound an ephemeral audio stream before passing it to an adapter."""
+    if not 1 <= max_chunk_bytes <= 1_048_576:
+        raise ValueError("Audio chunk limit is outside supported bounds")
+    if not max_chunk_bytes <= max_total_bytes <= 100_000_000:
+        raise ValueError("Audio stream limit is outside supported bounds")
+    total = 0
+    async for chunk in chunks:
+        if not isinstance(chunk, bytes):
+            raise VoiceAudioInputError("Audio chunks must be bytes")
+        if not chunk or len(chunk) > max_chunk_bytes:
+            raise VoiceAudioInputError("Audio chunk is empty or exceeds its size limit")
+        total += len(chunk)
+        if total > max_total_bytes:
+            raise VoiceAudioInputError("Audio stream exceeds its size limit")
+        yield chunk
+
 
 @runtime_checkable
 class SpeechToTextProvider(Protocol):
