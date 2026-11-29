@@ -595,16 +595,22 @@ class AIBrainRepository(
         require(senderDeviceId in activeDevicePublicKeys) {
             "The sender's own registered public key must be included"
         }
+        val initialStatus = automationKeyRotationStatus(collection, epoch)
+        val missing = (initialStatus["missing_device_ids"] as? kotlinx.serialization.json.JsonArray)
+            ?.map { it.toString().trim('"') }?.toSet()
+            ?: throw IllegalStateException("Rotation readiness response is incomplete")
         activeDevicePublicKeys.toSortedMap().forEach { (recipientId, publicKey) ->
-            encryptAndStoreAutomationKeyEnvelope(
-                ownerId = ownerId,
-                senderDeviceId = senderDeviceId,
-                recipientDeviceId = recipientId,
-                collection = collection,
-                epoch = epoch,
-                collectionKey = collectionKey,
-                recipientPublicKeyBase64 = publicKey,
-            )
+            if (recipientId in missing) {
+                encryptAndStoreAutomationKeyEnvelope(
+                    ownerId = ownerId,
+                    senderDeviceId = senderDeviceId,
+                    recipientDeviceId = recipientId,
+                    collection = collection,
+                    epoch = epoch,
+                    collectionKey = collectionKey,
+                    recipientPublicKeyBase64 = publicKey,
+                )
+            }
         }
         val readiness = automationKeyRotationStatus(collection, epoch)
         require(readiness["ready"]?.toString() == "true") {
