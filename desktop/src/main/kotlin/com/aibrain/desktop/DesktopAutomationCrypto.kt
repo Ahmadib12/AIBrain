@@ -202,7 +202,10 @@ object DesktopAutomationCrypto {
         "{\\"collection\\":\\"$collection\\",\\"epoch\\":$epoch,\\"owner_id\\":\\"$owner\\",\\"recipient_device_id\\":\\"$recipient\\",\\"sender_device_id\\":\\"$sender\\",\\"version\\":$VERSION}".toByteArray(StandardCharsets.UTF_8)
     private fun utf8(chars: CharArray): ByteArray {
         val buffer = StandardCharsets.UTF_8.encode(CharBuffer.wrap(chars))
-        return ByteArray(buffer.remaining()).also(buffer::get)
+        return ByteArray(buffer.remaining()).also {
+            buffer.get(it)
+            if (buffer.hasArray()) buffer.array().fill(0)
+        }
     }
     private fun sha256(value: ByteArray) = MessageDigest.getInstance("SHA-256").digest(value).joinToString("") { "%02x".format(it) }
     private fun b64(value: ByteArray) = Base64.getEncoder().encodeToString(value)
