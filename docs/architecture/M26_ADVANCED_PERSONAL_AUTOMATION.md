@@ -553,3 +553,12 @@ An owner can now explicitly execute a workflow step only after the step has a no
 - Account deletion now explicitly removes trigger-event-to-run links and scheduled automation run rows, in addition to the M26 workflow, graph, step, proposal, consent, event, sync, device-key, envelope, recovery and rotation records. Deletion remains in the same tombstoning transaction so immutable-row deletion guards are only bypassed through the intentional account-erasure lifecycle.
 - Added an account-erasure regression test that creates a scheduled workflow run plus representative trigger consent, event and event-to-run link records, then asserts all related owner rows are erased. The test is authored but has not been run.
 - PostgreSQL scheduler scans now use FOR UPDATE SKIP LOCKED inside the transaction so multiple API replicas claim distinct due workflows rather than racing the same schedule cursor. SQLite continues to rely on its immediate transaction for scan serialization.
+
+
+### M26E recovery backup owner experience
+
+- Android Personal Automation now exposes explicit encrypted recovery-backup creation for a locally stored collection key and epoch. It merges the selected key into the latest archive rather than replacing other collection records.
+- Desktop Devices & Sync now exposes the equivalent create-backup action. Both clients require the owner to enter and confirm a passphrase of at least 16 characters before backup creation.
+- The passphrase is used locally for Argon2id/AES-GCM archive encryption and is never included in API requests. Temporary passphrase and key buffers are cleared on success and error paths. Recovery remains impossible if the owner loses the passphrase.
+- Android account recovery now owns its collection-key store instance explicitly, avoiding a missing local-store reference in the restore path.
+- Backup creation requires the selected collection/epoch key to already exist locally. It does not invent a key or silently create a new encryption epoch.
