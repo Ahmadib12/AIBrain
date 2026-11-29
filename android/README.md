@@ -41,13 +41,11 @@ These are mock-backed contract checks, not proof of a live backend/provider
 integration. Set `AIBRAIN_API_BASE_URL` to an explicitly configured backend to
 perform real integration testing. No credentials are embedded or logged.
 
-The client contracts use the existing routes: `POST /api/v1/auth/login`,
-`POST /api/v1/auth/logout`, passkey authentication options/verify under
-`/api/v1/auth/passkeys/authentication/...`, `POST /api/v1/providers/chat`,
-`POST /api/v1/providers/chat/stream`, multi-agent roles and plan CRUD/execute/
-cancel under `/api/v1/multi-agent/...`, and personal memory consent, retention,
-Digital Twin, records, candidates, history, and sync under
-`/api/v1/personal/...`.
+The client integrates account registration/login/logout, profile, session
+listing/revocation and security events, passkey authentication/enrollment,
+authenticated provider catalog, streaming chat, multi-agent roles and plan
+CRUD/execute/cancel, and personal memory consent, retention, Digital Twin,
+records, candidates, history, and sync APIs.
 
 ## Security and integration boundaries
 
@@ -59,10 +57,11 @@ Digital Twin, records, candidates, history, and sync under
   permits cleartext access to `localhost` for emulator tests. Android backup
   is disabled, sensitive app screens set `FLAG_SECURE`, and OkHttp logging is
   disabled.
-- Provider chat and streaming require a valid authenticated bearer session.
-  Missing, invalid, or expired sessions are rejected by the backend before
-  provider execution. Provider inventory, health, and operational endpoints
-  retain their separate provider-operator authorization policy.
+- Provider chat, streaming, and the limited enabled-provider catalog require
+  a valid authenticated bearer session. Missing, invalid, or expired sessions
+  are rejected by the backend before provider execution. Full provider
+  inventory, health, and operational endpoints retain their separate
+  provider-operator authorization policy.
 - Account settings show the authenticated profile, owner-scoped active
   sessions, recent security events, and explicit revocation of other sessions.
   The current session must be ended through logout.
@@ -72,9 +71,9 @@ Digital Twin, records, candidates, history, and sync under
   flow has yet been exercised with a registered passkey on a physical device.
 - Conversation history is stored locally in encrypted preferences, bounded to
   the most recent 40 turns with a 4,000-character per-turn storage limit.
-  It is not synchronized to the backend and is erased on logout or when the
-  user explicitly clears local history. Offline behavior retains safe drafts,
-  but does not queue/replay operations.
+  Up to 12 prior turns are included as context in chat requests. History is not
+  synchronized to the backend and is erased on logout or when the user clears
+  it. Offline behavior retains safe drafts, but does not queue/replay operations.
 - Memory consent, confirmed Digital Twin records, saved memories, pending
   candidates, provenance, correction/deletion, history, and server sync
   changes are exposed. Offline synchronization/reconciliation and a client
