@@ -441,7 +441,30 @@ erasure review, and dedicated acceptance verification remain open.
   server-side access is denied by device status.
 - This remains an integration foundation rather than a finished polished
   settings screen. App navigation, recovery phrase confirmation/print-safe
-  export, desktop enrollment/signing-key lifecycle, background sync scheduling,
-  key custody UX, and cross-platform acceptance evidence remain outstanding.
+  export, background sync scheduling,
+  key custody UX, desktop UI integration, and cross-platform acceptance evidence remain outstanding.
 - Tests, Android/desktop builds and end-to-end checks remain deliberately
   deferred per project direction. No production-readiness claim is made.
+
+#### M26E follow-up integration
+
+- Desktop identity enrollment now creates and locally encrypts an Ed25519 signing
+  identity plus X25519 encryption identity, enrolls the device through the
+  existing pending-device/proof protocol, and obtains a device-bound session.
+  Existing enrolled devices can renew a device-bound session with a fresh
+  challenge. X25519 public-key attestation uses the same Ed25519 identity.
+- Both Android and desktop now expose explicit first-time encrypted collection
+  initialization. A recovery archive containing the new key is stored before
+  the first encrypted sync write; plaintext buffers are cleared after use.
+- Both clients refresh the recovery archive by decrypting the latest archive,
+  retaining other collection keys, replacing the rotated collection's key
+  record, and uploading a new encrypted snapshot. A rotation therefore does
+  not silently discard recovery material for unrelated collections.
+- Both clients can retrieve the current-version key envelope for a newly
+  recovered device and decrypt it locally. Versioned envelope persistence
+  supports re-provisioning after an X25519 key-version change.
+- Both clients skip recipients that already have the target key-version
+  envelope. This makes a retry after a lost HTTP response idempotent at the
+  orchestration layer; callers must restore the same pending collection key
+  from the encrypted recovery archive before resuming a partially provisioned
+  rotation.
