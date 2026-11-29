@@ -265,12 +265,18 @@ class AppState:
         self.agli_cancellation = cancellation
 
     async def shutdown(self) -> None:
-        """Close shared AGLI Redis resources after WebSocket handlers stop."""
+        """Close AGLI transports before releasing their shared Redis client."""
         client = self._agli_live_redis
         self._agli_live_redis = None
         self.agli_cancellation = None
-        if client is not None:
-            await client.aclose()
+        try:
+            close_transport = getattr(self.agli_live_transport_async, "close", None)
+            if close_transport is not None:
+                await close_transport()
+        finally:
+            if client is not None:
+                await client.aclose()
+            self._agli_live_started = False
 
     def close(self) -> None:
         redis_client = self._security_recovery_abuse_redis
