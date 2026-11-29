@@ -114,6 +114,8 @@ private class DesktopWindow : JFrame("AIBrain") {
                 if (register) client.register(email.text.trim(), String(accountPassword), displayName.text.trim())
                 val newToken = client.login(email.text.trim(), String(accountPassword))
                 vault.save(newToken, vaultPassword)
+                accountPassword.fill('\u0000')
+                vaultPassword.fill('\u0000')
                 SwingUtilities.invokeLater {
                     api = client; token = newToken; status.text = "Signed in"
                     password.text = ""; vaultPassphrase.text = ""
@@ -152,7 +154,14 @@ private class DesktopWindow : JFrame("AIBrain") {
                     names.forEach(provider::addItem)
                     if (names.isEmpty()) provider.addItem("Automatic")
                 }
-            } catch (error: Throwable) { SwingUtilities.invokeLater { showError(error) } }
+            } catch (error: Throwable) {
+                if (error is SessionExpiredException) {
+                    token = null
+                    vault.clear()
+                    SwingUtilities.invokeLater { status.text = "Session expired; sign in again" }
+                }
+                SwingUtilities.invokeLater { showError(error) }
+            }
         }.start()
     }
 
