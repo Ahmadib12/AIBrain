@@ -4402,6 +4402,28 @@ created_at TEXT NOT NULL,
                 BEGIN SELECT RAISE(ABORT,'key envelope versions may only be erased with account deletion'); END;
                 """
             ),
+            (
+                65,
+                """
+                ALTER TABLE automation_trigger_consents ADD COLUMN workflow_id TEXT;
+                CREATE INDEX idx_automation_trigger_consents_workflow
+                    ON automation_trigger_consents(user_id,workflow_id,status);
+                CREATE TABLE automation_trigger_run_links (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    trigger_event_id TEXT NOT NULL UNIQUE
+                        REFERENCES automation_trigger_events(id) ON DELETE CASCADE,
+                    workflow_id TEXT NOT NULL,
+                    run_id TEXT NOT NULL UNIQUE
+                        REFERENCES automation_runs(id) ON DELETE CASCADE,
+                    created_at TEXT NOT NULL,
+                    FOREIGN KEY(workflow_id,user_id)
+                        REFERENCES automation_workflows(id,user_id) ON DELETE CASCADE
+                );
+                CREATE INDEX idx_automation_trigger_run_links_owner
+                    ON automation_trigger_run_links(user_id,workflow_id,created_at);
+                """
+            ),
         )
 
         with self._lock:
