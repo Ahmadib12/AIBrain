@@ -692,17 +692,20 @@ class AdvancedAutomationRepository:
         if hashlib.sha256(raw).hexdigest() != envelope_sha256 or len(raw) > 8192:
             raise ValueError("Envelope digest or size check failed")
         with self.database.transaction(immediate=True):
+            recipient_key = None
             for device_id in (sender_device_id, recipient_device_id):
                 active = self.database.connect().execute(
                     "SELECT 1 FROM devices WHERE id=? AND user_id=? AND status='active'",
                     (device_id, owner_id),
                 ).fetchone()
                 key = self.database.connect().execute(
-                    "SELECT 1 FROM automation_device_encryption_keys WHERE device_id=? AND user_id=?",
+                    "SELECT key_version FROM automation_device_encryption_keys WHERE device_id=? AND user_id=?",
                     (device_id, owner_id),
                 ).fetchone()
                 if active is None or key is None:
                     raise PermissionError("Both devices must be active and have registered encryption keys")
+                if device_id == recipient_device_id:
+                    recipient_key = key
             existing = self.database.connect().execute(
                 """SELECT envelope_sha256 FROM automation_key_envelopes
                    WHERE user_id=? AND collection=? AND epoch=? AND recipient_device_id=?""",
@@ -715,11 +718,12 @@ class AdvancedAutomationRepository:
                 raise PermissionError("Key envelopes are immutable; use a new epoch for rotation")
             self.database.connect().execute(
                 """INSERT INTO automation_key_envelopes
-                   (user_id,collection,epoch,recipient_device_id,envelope_b64,
-                    envelope_sha256,created_by_device_id,created_at)
-                   VALUES (?,?,?,?,?,?,?,?)""",
-                (owner_id, collection, epoch, recipient_device_id, envelope_b64,
-                 envelope_sha256, sender_device_id, _now()),
+                   (user_id,collection,epoch,recipient_device_id,recipient_key_version,
+                    envelope_b64,envelope_sha256,created_by_device_id,created_at)
+                   VALUES (?,?,?,?,?,?,?,?,?)""",
+                (owner_id, collection, epoch, recipient_device_id,
+                 recipient_key["key_version"], envelope_b64, envelope_sha256,
+                 sender_device_id, _now()),
             )
         return {"status": "stored", "epoch": epoch,
                 "recipient_device_id": recipient_device_id,
@@ -737,10 +741,14 @@ class AdvancedAutomationRepository:
         if active is None or active["status"] != "active":
             raise PermissionError("An active owner device is required")
         rows = self.database.connect().execute(
-            """SELECT epoch,envelope_b64,envelope_sha256,created_by_device_id,created_at
-               FROM automation_key_envelopes
-               WHERE user_id=? AND collection=? AND recipient_device_id=? AND epoch>?
-               ORDER BY epoch""",
+            """SELECT e.epoch,e.envelope_b64,e.envelope_sha256,
+                      e.recipient_key_version,e.created_by_device_id,e.created_at
+               FROM automation_key_envelopes e
+               JOIN automation_device_encryption_keys k
+                 ON k.device_id=e.recipient_device_id AND k.user_id=e.user_id
+               WHERE e.user_id=? AND e.collection=? AND e.recipient_device_id=?
+                 AND e.epoch>? AND e.recipient_key_version=k.key_version
+               ORDER BY e.epoch""",
             (owner_id, collection, device_id, after_epoch),
         ).fetchall()
         return {"items": [dict(row) for row in rows],
