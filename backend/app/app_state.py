@@ -15,6 +15,11 @@ from backend.app.devices.proof import DeviceProofRepository
 from backend.app.persistence.agents import AgentRepository
 from backend.app.persistence.agent_control import AgentControlRepository
 from backend.app.persistence.agent_execution import AgentExecutionRepository
+from backend.app.persistence.agent_workers import WorkerRegistryRepository
+from backend.app.persistence.agent_supervisor import SupervisorLeaseRepository
+from backend.app.multi_agent.roles import AgentRoleRegistry
+from backend.app.multi_agent.coordinator import MultiAgentCoordinator
+from backend.app.providers.runtime import build_provider_router
 from backend.app.persistence.identity import IdentityRepository
 from backend.app.persistence.integration_connections import IntegrationConnectionRepository
 from backend.app.persistence.learning import BehavioralLearningRepository
@@ -76,6 +81,14 @@ class AppState:
         self.agents = AgentRepository(self.database)
         self.agent_control = AgentControlRepository(self.database)
         self.agent_execution = AgentExecutionRepository(self.database)
+        self.agent_workers = WorkerRegistryRepository(self.database)
+        self.agent_supervisors = SupervisorLeaseRepository(self.database)
+        self.agent_roles = AgentRoleRegistry()
+        self.multi_agent_coordinator = MultiAgentCoordinator(
+            self.database,
+            build_provider_router(settings),
+            self.agent_roles,
+        )
         self.integration_connections = IntegrationConnectionRepository(self.database)
         vault_key = (
             settings.integration_vault_key_b64.get_secret_value()

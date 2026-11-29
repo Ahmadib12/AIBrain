@@ -26,6 +26,7 @@ class DigitalTwinRecord(BaseModel):
     updated_at: str
     expires_at: str | None = None
     record_kind: str
+    fact_status: str = "confirmed"
 
 
 class PersonalDigitalTwinSnapshot(BaseModel):
@@ -38,6 +39,7 @@ class PersonalDigitalTwinSnapshot(BaseModel):
     goals: tuple[DigitalTwinRecord, ...] = Field(max_length=50)
     projects: tuple[DigitalTwinRecord, ...] = Field(max_length=50)
     excluded_record_count: int = Field(ge=0)
+    inferred_record_count: int = Field(ge=0)
 
 
 class PersonalDigitalTwinAssembler:
@@ -57,11 +59,17 @@ class PersonalDigitalTwinAssembler:
             "project": [],
         }
         excluded = 0
+        inferred = 0
         for record in records:
             kind = record.get("memory_type")
             if kind not in buckets:
                 excluded += 1
                 continue
+            fact_status = record.get("fact_status", "confirmed")
+            if fact_status in {"inferred", "candidate", "contradicted"}:
+                inferred += 1
+                if fact_status != "contradicted":
+                    continue
             if len(buckets[kind]) >= self.MAX_RECORDS:
                 excluded += 1
                 continue
@@ -75,6 +83,7 @@ class PersonalDigitalTwinAssembler:
                 updated_at=record["updated_at"],
                 expires_at=record["expires_at"],
                 record_kind=kind,
+                fact_status=fact_status,
             ))
         return PersonalDigitalTwinSnapshot(
             generated_at=datetime.now(timezone.utc).isoformat(),
@@ -83,4 +92,5 @@ class PersonalDigitalTwinAssembler:
             goals=tuple(buckets["goal"]),
             projects=tuple(buckets["project"]),
             excluded_record_count=excluded,
+            inferred_record_count=inferred,
         )

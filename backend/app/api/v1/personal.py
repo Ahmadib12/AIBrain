@@ -93,6 +93,32 @@ class LearningEvaluationRequest(BaseModel):
     evidence: object
 
 
+class MemoryCandidateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    agent_id: str | None = Field(default=None, min_length=1, max_length=100)
+    memory_type: str = Field(pattern=r"^(preference|goal|context|project)$")
+    key: str = Field(min_length=1, max_length=200)
+    value: object
+    source: str = Field(min_length=1, max_length=100)
+    confidence: float = Field(ge=0.0, le=1.0)
+    importance: float = Field(default=0.5, ge=0.0, le=1.0)
+    provenance: dict = Field(default_factory=dict)
+
+
+class MemoryCandidateResolutionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    approved: bool
+
+
+class MemorySyncRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    device_id: str = Field(min_length=1, max_length=100)
+    stable_identity: str = Field(min_length=1, max_length=200)
+    base_version: int = Field(ge=0)
+    operation: str = Field(pattern=r"^(upsert|delete)$")
+    payload: dict = Field(default_factory=dict)
+
+
 @router.get("/digital-twin")
 async def get_personal_digital_twin(
     user: dict = Depends(get_current_user),
@@ -232,6 +258,24 @@ async def list_memory(
     return list(get_app_state().memory.list(user["id"]))
 
 
+@router.get("/memory/sync")
+async def list_memory_sync_static(
+    limit: int = Query(default=100, ge=1, le=100),
+    user: dict = Depends(get_current_user),
+) -> list[dict]:
+    return list(
+        get_app_state().memory.list_sync_changes(user["id"], limit=limit)
+    )
+
+
+@router.get("/memory/history")
+async def memory_history_static(
+    limit: int = Query(default=100, ge=1, le=100),
+    user: dict = Depends(get_current_user),
+) -> list[dict]:
+    return list(get_app_state().memory.change_history(user["id"], limit=limit))
+
+
 @router.get("/memory/{memory_id}")
 async def get_memory(
     memory_id: str,
@@ -366,6 +410,128 @@ async def export_memory(
     user: dict = Depends(get_current_user),
 ) -> dict:
     return get_app_state().memory.export(user["id"])
+
+
+@router.get("/memory/history")
+async def memory_history(
+    limit: int = Query(default=100, ge=1, le=100),
+    user: dict = Depends(get_current_user),
+) -> list[dict]:
+    return list(get_app_state().memory.change_history(user["id"], limit=limit))
+
+
+@router.post("/memory/candidates")
+async def propose_memory_candidate(
+    request: MemoryCandidateRequest,
+    user: dict = Depends(get_current_user),
+) -> dict:
+    try:
+        validate_personal_payload(request.value)
+        validate_personal_payload(request.provenance)
+        return get_app_state().memory.propose_candidate(
+            user["id"],
+            agent_id=request.agent_id,
+            memory_type=request.memory_type,
+            key=request.key,
+            value=request.value,
+            source=request.source,
+            confidence=request.confidence,
+            importance=request.importance,
+            provenance=request.provenance,
+        )
+    except LookupError:
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "MEMORY_CANDIDATE_NOT_FOUND", "message": "Candidate not found"},
+        ) from None
+    except PermissionError:
+        raise HTTPException(
+            status_code=403,
+            detail={"code": "MEMORY_ACCESS_DENIED", "message": "Memory access is not permitted"},
+        ) from None
+    except ValueError:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "INVALID_MEMORY_CANDIDATE", "message": "Candidate is invalid"},
+        ) from None
+
+
+@router.get("/memory/candidates")
+async def list_memory_candidates(
+    user: dict = Depends(get_current_user),
+) -> list[dict]:
+    return list(get_app_state().memory.list_candidates(user["id"]))
+
+
+@router.post("/memory/candidates/{candidate_id}/resolve")
+async def resolve_memory_candidate(
+    candidate_id: str,
+    request: MemoryCandidateResolutionRequest,
+    user: dict = Depends(get_current_user),
+) -> dict:
+    try:
+        return get_app_state().memory.resolve_candidate(
+            user["id"],
+            candidate_id,
+            approved=request.approved,
+        )
+    except LookupError:
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "MEMORY_CANDIDATE_NOT_FOUND", "message": "Candidate not found"},
+        ) from None
+    except PermissionError:
+        raise HTTPException(
+            status_code=403,
+            detail={"code": "MEMORY_ACCESS_DENIED", "message": "Memory access is not permitted"},
+        ) from None
+    except ValueError:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "MEMORY_CANDIDATE_NOT_RESOLVABLE", "message": "Candidate is already resolved"},
+        ) from None
+
+
+@router.post("/memory/sync")
+async def submit_memory_sync(
+    request: MemorySyncRequest,
+    user: dict = Depends(get_current_user),
+) -> dict:
+    try:
+        validate_personal_payload(request.payload)
+        return get_app_state().memory.submit_sync_change(
+            user["id"],
+            device_id=request.device_id,
+            stable_identity=request.stable_identity,
+            base_version=request.base_version,
+            operation=request.operation,
+            payload=request.payload,
+        )
+    except LookupError:
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "MEMORY_NOT_FOUND", "message": "Memory not found"},
+        ) from None
+    except PermissionError:
+        raise HTTPException(
+            status_code=403,
+            detail={"code": "MEMORY_ACCESS_DENIED", "message": "Memory access is not permitted"},
+        ) from None
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "MEMORY_SYNC_CONFLICT", "message": str(exc)},
+        ) from None
+
+
+@router.get("/memory/sync")
+async def list_memory_sync(
+    limit: int = Query(default=100, ge=1, le=100),
+    user: dict = Depends(get_current_user),
+) -> list[dict]:
+    return list(
+        get_app_state().memory.list_sync_changes(user["id"], limit=limit)
+    )
 
 
 @router.get("/learning/observations")
