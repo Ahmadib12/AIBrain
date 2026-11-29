@@ -41,6 +41,20 @@ local server_seq = tonumber(redis.call('HGET', KEYS[1], prefix .. ':server_seque
 return {'ok', tostring(client_seq + 1), tostring(server_seq + 1), tostring(lease_until)}
 """
 
+_RENEW = """
+local prefix = ARGV[1]
+if redis.call('HGET', KEYS[1], 'status') ~= 'active' then return {'inactive'} end
+local now_parts = redis.call('TIME')
+local now_ms = (tonumber(now_parts[1]) * 1000) + math.floor(tonumber(now_parts[2]) / 1000)
+if tonumber(redis.call('HGET', KEYS[1], 'expires_at_ms') or '0') <= now_ms then return {'expired'} end
+if redis.call('HGET', KEYS[1], prefix .. ':lease_token') ~= ARGV[2] then return {'stale'} end
+if tonumber(redis.call('HGET', KEYS[1], prefix .. ':lease_until_ms') or '0') <= now_ms then return {'stale'} end
+if redis.call('HGET', KEYS[1], prefix .. ':audio_consent') ~= '1' then return {'consent'} end
+local lease_until = math.min(now_ms + tonumber(ARGV[3]), tonumber(redis.call('HGET', KEYS[1], 'expires_at_ms')))
+redis.call('HSET', KEYS[1], prefix .. ':lease_until_ms', tostring(lease_until))
+return {'ok', tostring(lease_until)}
+"""
+
 _RELEASE = """
 local prefix = ARGV[1]
 if redis.call('HGET', KEYS[1], prefix .. ':lease_token') ~= ARGV[2] then
@@ -169,6 +183,19 @@ class RedisAGLILeaseStore:
             next_server_sequence=int(result[2]),
             lease_expires_at_ms=int(result[3]),
         )
+
+    async def renew(self, lease: RedisLease) -> int:
+        """Extend a live lease without allowing it to outlive session expiry."""
+        result = await self._eval(
+            _RENEW,
+            lease.session_id,
+            lease.participant_key,
+            lease.fencing_token,
+            self._lease_ttl_ms,
+        )
+        if result[0] != "ok":
+            self._raise_status(result[0])
+        return int(result[1])
 
     async def release(self, lease: RedisLease) -> bool:
         result = await self._eval(
