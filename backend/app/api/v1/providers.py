@@ -1,6 +1,8 @@
 import asyncio
+import json
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import StreamingResponse
 from backend.app.concurrency import require_ai_capacity
 from backend.app.auth.operator import require_provider_operator
 
@@ -17,6 +19,8 @@ from backend.app.providers.schemas import (
     ChatRequest,
     ChatResponse,
     ProviderHealth,
+    ModelInfo,
+    StreamChunk,
     ProviderInfo,
 )
 
@@ -57,6 +61,57 @@ async def provider_status(
         )
         for provider in provider_router.registry.list()
     ]
+
+
+@router.get("/models", response_model=list[ModelInfo])
+async def list_models(
+    _operator: None = Depends(require_provider_operator),
+) -> list[ModelInfo]:
+    catalog = getattr(provider_router, "model_catalog", None)
+    if catalog is None:
+        return []
+    return [
+        ModelInfo(**descriptor.as_public_dict())
+        for descriptor in catalog.list()
+    ]
+
+
+@router.post("/chat/stream")
+async def chat_stream(
+    request: ChatRequest,
+    _capacity: None = Depends(require_ai_capacity, scope='request'),
+) -> StreamingResponse:
+    provider = (
+        provider_router.registry.get(request.provider)
+        if request.provider
+        else next(
+            (
+                item
+                for item in provider_router.registry.enabled()
+                if request.model is None or request.model in item.models
+            ),
+            None,
+        )
+    )
+    if provider is None:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": "INVALID_PROVIDER_REQUEST",
+                "message": "Invalid provider or model selection",
+            },
+        )
+
+    async def events():
+        try:
+            async for chunk in provider.stream(request):
+                yield f"data: {json.dumps(chunk.model_dump(), separators=(',', ':'))}\n\n"
+        except ProviderHealthUnavailableError:
+            yield 'data: {"error":{"code":"PROVIDER_UNAVAILABLE"}}\n\n'
+        except Exception:
+            yield 'data: {"error":{"code":"STREAM_FAILED"}}\n\n'
+
+    return StreamingResponse(events(), media_type="text/event-stream")
 
 
 @router.post("/health/{provider_id}", response_model=ProviderHealth)

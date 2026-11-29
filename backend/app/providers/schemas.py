@@ -77,6 +77,7 @@ class ChatRequest(BaseModel):
     model: str | None = Field(default=None, max_length=200)
     provider: str | None = Field(default=None, max_length=100)
     allow_fallback: bool = False
+    context_budget_tokens: int | None = Field(default=None, ge=1, le=2_000_000)
     metadata: dict[str, Any] = Field(default_factory=dict)
 
     @field_validator("metadata")
@@ -105,6 +106,28 @@ class ChatResponse(BaseModel):
     model_id: str
     latency_ms: float
     metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class StreamChunk(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    content: str = ""
+    provider_id: str
+    model_id: str
+    done: bool = False
+    usage: dict[str, int] = Field(default_factory=dict)
+
+
+class ModelInfo(BaseModel):
+    model_id: str
+    family: str
+    runtime: str
+    provider_id: str
+    capabilities: tuple[str, ...]
+    context_window: int | None = None
+    max_output_tokens: int | None = None
+    cost_per_million_input: float | None = None
+    cost_per_million_output: float | None = None
+    available: bool = True
 
 
 class ProviderInfo(BaseModel):

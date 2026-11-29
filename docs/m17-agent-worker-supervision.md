@@ -124,6 +124,63 @@ M17 is complete only when all of the following are demonstrated:
 - No automatic retry of an uncertain external side effect.
 - No enabling of PostgreSQL AppState composition solely because worker-specific repository tests pass.
 
-## Next implementation task
+## Implementation status — M17.1
 
-Start with M17.1: inspect the existing migration framework, database constraints, owner-deletion path, worker claim APIs, and authentication patterns; then propose the minimal worker-registry schema and credential lifecycle. Implement SQLite and PostgreSQL migrations together with repository contract tests before adding public API routes. Preserve all current task/run lease and execution fencing fields.
+The M17.1 implementation is present on branch feat/m17-worker-registry and is under review in PR #16.
+
+Implemented in this slice:
+
+- Owner/deployment-scoped worker identities with stable instance keys and duplicate-active-registration protection.
+- Separate worker credential records with high-entropy bearer secrets returned once; only SHA-256 verifiers are persisted.
+- Credential rotation through monotonic registration generations; stale generations and revoked/expired credentials are rejected.
+- Worker-authenticated heartbeats with database-authoritative receipt time and strictly increasing sequence numbers.
+- Append-only lifecycle, credential, and heartbeat evidence with database guards.
+- Owner-scoped registration, list/detail, event history, lifecycle, rotation, and revocation API routes.
+- SQLite migrations 49–53 and PostgreSQL migrations 40–44.
+- Account-erasure cleanup and focused repository/API/migration tests.
+
+Verification is not complete until CI passes and the PostgreSQL migrations and concurrency behavior are exercised against a real PostgreSQL service. The PostgreSQL AppState remains intentionally disabled. This implementation does not provide a continuously running supervisor or automatic lost-worker recovery.
+
+## Next implementation task — M17.2
+
+M17.2 adds configurable heartbeat, degraded, and lost thresholds plus database-time
+liveness detection. Authenticated heartbeats restore `starting` or `degraded`
+workers to `healthy`; stale and replayed sequences remain fenced. Authenticated
+graceful shutdown transitions a worker to `stopping`, while database-time
+detection transitions missing or stale workers to `degraded` and then `lost`.
+Lost workers have their credentials revoked and credentials cannot be renewed
+through the registry.
+
+The implementation does not yet provide a continuously deployed supervisor
+process, durable supervisor lease, task/run reconciliation, or automatic
+recovery. Preserve all current task/run lease and execution-fencing fields.
+
+## Implementation status — M17.3
+
+M17.3 adds an owner/deployment-scoped database supervisor lease. A lease carries
+a monotonic generation and opaque fencing token, and database time determines
+expiry. Acquisition, renewal, takeover, release, stale-fence rejection and
+lease audit events are implemented for SQLite and PostgreSQL. PostgreSQL uses
+row locks and conditional updates; SQLite uses immediate write transactions.
+
+M17.3 does not run a continuously deployed supervisor process.
+
+## Implementation status — M17.4
+
+M17.4 adds safe reconciliation entry points gated by a current supervisor lease.
+Recovery only requeues task claims that are expired and have no in-flight or
+dispatch evidence. Dispatch-started and outcome-unknown evidence remains
+unknown and is never retried automatically. Existing task/run fencing tokens
+and generations remain authoritative.
+
+## Implementation status — M17.5
+
+M17.5 adds owner-authenticated supervisor status and lost-worker reconciliation
+API operations plus safe status/recovery counts. Secrets and fencing tokens are
+not exposed by status responses.
+
+An opt-in `WorkerSupervisionRuntime` is started from application lifespan only
+when `worker_supervision_enabled=true`. It performs bounded liveness detection,
+acquires/renews deployment leases, and gates reconciliation through the durable
+supervisor fence. This is executable runtime supervision but is not a claim of
+deployed or production availability.
