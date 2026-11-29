@@ -612,3 +612,11 @@ An owner can now explicitly execute a workflow step only after the step has a no
 - A stale worker cannot claim a tool request or commit a success/failure after its lease generation changes. If the provider operation may already have happened before a lease is lost, the durable tool attempt remains unresolved for conservative recovery; no retry is triggered.
 - Non-workflow tool execution retains its existing behavior when no workflow fence is supplied. State-changing and consequential workflow execution remain disabled.
 - Regression coverage is authored for stale-generation rejection before tool claim; tests and other verification remain deferred.
+
+### M26B provider idempotency retention and lookup safety
+
+- Provider outcome lookup is now bounded by the immutable dispatch-binding creation time and the exact provider-declared idempotency retention window. The dispatcher refuses lookup when the binding timestamp is missing, malformed, timezone-naive, or outside the provider's declared retention window.
+- This prevents an expired provider idempotency key from being treated as reliable evidence that an operation did or did not occur. Expiry does not trigger a retry or a replacement key; the operation remains uncertain and requires an independently authoritative reconciliation path.
+- Existing external dispatch remains one-shot: the request ID is the stable idempotency key, payload mismatch and concurrent same-key deduplication are required for provider-enforced mode, and transport errors remain `outcome_unknown` with no automatic retry.
+- Production adapter readiness continues to require provider-enforced idempotency, outcome lookup support, and matching trusted conformance evidence. No production adapter or workflow state-changing dispatcher is enabled by this change.
+- Regression coverage is authored for expired and malformed binding timestamps; tests remain intentionally unrun.
