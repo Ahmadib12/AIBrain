@@ -267,6 +267,52 @@ data: {"content":"world","provider_id":"mock","model_id":"mock-v1","done":true,"
         }
     }
 
+    @Test fun listsSecurityPostureAndRevokesPasskeyWithPasswordReauthentication() {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val credentialId = "123e4567-e89b-12d3-a456-426614174000"
+        val calls = mutableListOf<String>()
+        server.createContext("/api/v1/auth/passkeys") { exchange ->
+            assertEquals("Bearer security-token", exchange.requestHeaders.getFirst("Authorization"))
+            if (exchange.requestMethod == "GET") {
+                calls += "passkeys"
+                val response = """[{"id":"$credentialId","name":"Laptop","device_type":"single_device","revoked_at":null}]"""
+                exchange.sendResponseHeaders(200, response.toByteArray().size.toLong())
+                exchange.responseBody.use { it.write(response.toByteArray()) }
+            } else {
+                assertEquals("DELETE", exchange.requestMethod)
+                val body = exchange.requestBody.readBytes().toString(StandardCharsets.UTF_8)
+                assertTrue(body.contains("\"password\":\"account-password\""))
+                calls += "revoke"
+                val response = """{"status":"revoked","name":"Laptop"}"""
+                exchange.sendResponseHeaders(200, response.toByteArray().size.toLong())
+                exchange.responseBody.use { it.write(response.toByteArray()) }
+            }
+        }
+        server.createContext("/api/v1/auth/passkeys/recovery-codes/status") { exchange ->
+            calls += "recovery"
+            val response = """{"remaining":3}"""
+            exchange.sendResponseHeaders(200, response.toByteArray().size.toLong())
+            exchange.responseBody.use { it.write(response.toByteArray()) }
+        }
+        server.createContext("/api/v1/auth/security-events") { exchange ->
+            calls += "events"
+            val response = """[{"event_type":"session.created","auth_method":"password","occurred_at":"2026-01-01T00:00:00Z"}]"""
+            exchange.sendResponseHeaders(200, response.toByteArray().size.toLong())
+            exchange.responseBody.use { it.write(response.toByteArray()) }
+        }
+        server.start()
+        try {
+            val client = AIBrainApiClient("http://127.0.0.1:" + server.address.port)
+            assertEquals(1, client.passkeys("security-token").size)
+            assertEquals(3, client.passkeyRecoveryStatus("security-token")["remaining"]?.jsonPrimitive?.int)
+            assertEquals(1, client.securityEvents("security-token").size)
+            client.revokePasskey("security-token", credentialId, "account-password".toCharArray())
+            assertEquals(listOf("passkeys", "recovery", "events", "revoke"), calls)
+        } finally {
+            server.stop(0)
+        }
+    }
+
     @Test fun unauthorizedResponsesBecomeSessionExpired() {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         server.createContext("/api/v1/providers/catalog") { exchange ->
