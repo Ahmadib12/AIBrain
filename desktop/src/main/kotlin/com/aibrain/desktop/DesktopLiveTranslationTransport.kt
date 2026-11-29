@@ -38,6 +38,7 @@ class DesktopLiveTranslationTransport(
         .build()
     private val json = Json { ignoreUnknownKeys = true; isLenient = false }
     private val stopped = AtomicBoolean(false)
+    private val connecting = AtomicBoolean(false)
     private val ready = AtomicBoolean(false)
     private val capturing = AtomicBoolean(false)
     private val clientSequence = AtomicLong(1)
@@ -61,8 +62,14 @@ class DesktopLiveTranslationTransport(
     }
 
     fun connect() {
-        check(socket == null) { "Live translation is already connecting or connected" }
         check(!stopped.get()) { "Live translation transport has been stopped" }
+        check(socket == null && connecting.compareAndSet(false, true)) {
+            "Live translation is already connecting or connected"
+        }
+        ready.set(false)
+        capturing.set(false)
+        clientSequence.set(1L)
+        serverSequence.set(1L)
         val wsUri = URI(
             (if (base.scheme.equals("https", true)) "wss" else "ws") +
                 "://" + base.rawAuthority + "/api/v1/agli/live-sessions/$sessionId/stream"
@@ -72,8 +79,11 @@ class DesktopLiveTranslationTransport(
             .header("Authorization", "Bearer $token")
             .buildAsync(wsUri, Listener())
             .whenComplete { ws, failure ->
+                connecting.set(false)
                 if (failure != null) fail(failure)
-                else {
+                else if (stopped.get()) {
+                    ws.sendClose(WebSocket.NORMAL_CLOSURE, "Cancelled before connection")
+                } else {
                     socket = ws
                     onStatus("Connecting to the other participant…")
                 }
@@ -132,6 +142,14 @@ class DesktopLiveTranslationTransport(
         val sequence = clientSequence.getAndIncrement()
         socket?.sendText("""{"type":"utterance.end","sequence":$sequence}""", true)
         onStatus("Translating your utterance…")
+    }
+
+    /** Reconnect explicitly after a recoverable close; the server re-authenticates
+     * the bearer token and issues fresh fencing and sequence cursors. */
+    fun reconnect() {
+        check(!stopped.get()) { "Live translation was explicitly disconnected" }
+        check(socket == null && !connecting.get()) { "Close the current connection before reconnecting" }
+        connect()
     }
 
     fun disconnect() {
@@ -206,18 +224,21 @@ class DesktopLiveTranslationTransport(
     }
 
     private fun fail(failure: Throwable) {
-        if (!stopped.compareAndSet(false, true)) return
+        if (stopped.get()) return
         ready.set(false)
+        connecting.set(false)
         capturing.set(false)
         stopMicrophone()
         stopPlayback()
-        runCatching { socket?.sendClose(WebSocket.NORMAL_CLOSURE, "Transport stopped") }
+        val failedSocket = socket
         socket = null
-        onError(failure.message?.take(240) ?: "Live translation failed")
+        runCatching { failedSocket?.sendClose(WebSocket.NORMAL_CLOSURE, "Reconnect required") }
+        onError(failure.message?.take(240) ?: "Live translation failed; reconnect before continuing")
     }
 
     private inner class Listener : WebSocket.Listener {
         override fun onOpen(webSocket: WebSocket) {
+            connecting.set(false)
             socket = webSocket
             if (stopped.get()) {
                 webSocket.sendClose(WebSocket.NORMAL_CLOSURE, "Cancelled before connection")
@@ -328,6 +349,8 @@ class DesktopLiveTranslationTransport(
         }
 
         override fun onClose(webSocket: WebSocket, statusCode: Int, reason: String): CompletionStage<*>? {
+            connecting.set(false)
+            if (socket !== webSocket) return null
             ready.set(false)
             capturing.set(false)
             stopMicrophone()
