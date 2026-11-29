@@ -130,6 +130,7 @@ class _Participant:
     connected: bool = False
     utterances: int = 0
     last_client_sequence: int = 0
+    last_server_sequence: int = 0
 
 
 @dataclass
@@ -319,6 +320,16 @@ class LiveTranslationSessionManager:
                     participant.connected = False
                     raise LiveTranslationError("Participant notification queue is full") from None
             return participant, peer
+
+    def next_server_sequence(self, user_id: str, session_id: UUID) -> int:
+        """Allocate the next ordered outbound event/audio sequence for a participant."""
+        with self._lock:
+            session = self._active(session_id)
+            participant = session.participants.get(user_id)
+            if participant is None or not participant.connected:
+                raise LiveTranslationError("Participant is not connected")
+            participant.last_server_sequence += 1
+            return participant.last_server_sequence
 
     def accept_client_sequence(self, user_id: str, session_id: UUID, sequence: int) -> int:
         """Accept exactly the next frame sequence; reject replay, gaps, and stale reconnects."""
