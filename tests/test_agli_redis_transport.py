@@ -6,13 +6,14 @@ import secrets
 from uuid import uuid4
 
 import pytest
+import pytest_asyncio
 from fakeredis.aioredis import FakeRedis
 
 from backend.app.agli.live_sessions import LiveTranslationError
 from backend.app.agli.redis_transport import RedisAGLILeaseStore
 
 
-@pytest.fixture
+@pytest_asyncio.fixture
 async def redis_store():
     redis = FakeRedis(decode_responses=True)
     store = RedisAGLILeaseStore(
@@ -85,3 +86,17 @@ async def test_server_sequence_requires_current_lease_and_preserves_terminal_pat
     with pytest.raises(LiveTranslationError):
         await store.allocate_server_sequence(lease)
     assert await store.allocate_server_sequence(lease, terminal=True) == 2
+
+
+@pytest.mark.asyncio
+async def test_lease_renewal_is_fenced_and_bounded_by_session_expiry(redis_store):
+    redis, store, session_id, participant, field = redis_store
+    lease = await store.acquire(session_id, participant, "renew-token")
+    renewed_until = await store.renew(lease)
+    assert renewed_until >= lease.lease_expires_at_ms
+    await redis.hset(
+        store._state_key(session_id),
+        mapping={f"{field}:lease_token": "replacement-token"},
+    )
+    with pytest.raises(LiveTranslationError, match="stale"):
+        await store.renew(lease)
