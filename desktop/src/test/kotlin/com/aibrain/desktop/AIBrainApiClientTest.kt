@@ -74,6 +74,50 @@ data: {"content":"world","provider_id":"mock","model_id":"mock-v1","done":true,"
         }
     }
 
+    @Test fun readsProfileListsOwnedSessionsAndRevokesOnlySelectedOtherSession() {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val calls = mutableListOf<String>()
+        val sessionRef = "123e4567-e89b-12d3-a456-426614174000"
+        server.createContext("/api/v1/auth/me") { exchange ->
+            assertEquals("Bearer account-token", exchange.requestHeaders.getFirst("Authorization"))
+            calls += "profile"
+            val response = """{"user":{"id":"user-1","email":"test@example.com","display_name":"Tester"}}"""
+            exchange.sendResponseHeaders(200, response.toByteArray().size.toLong())
+            exchange.responseBody.use { it.write(response.toByteArray()) }
+        }
+        server.createContext("/api/v1/auth/sessions") { exchange ->
+            assertEquals("Bearer account-token", exchange.requestHeaders.getFirst("Authorization"))
+            if (exchange.requestMethod == "GET") {
+                calls += "sessions"
+                val response = """[{"session_ref":"$sessionRef","is_current":false,"auth_method":"password","created_at":"2026-01-01T00:00:00Z","expires_at":"2026-01-02T00:00:00Z"}]"""
+                exchange.sendResponseHeaders(200, response.toByteArray().size.toLong())
+                exchange.responseBody.use { it.write(response.toByteArray()) }
+            } else {
+                exchange.sendResponseHeaders(405, -1)
+                exchange.close()
+            }
+        }
+        server.createContext("/api/v1/auth/sessions/$sessionRef") { exchange ->
+            assertEquals("DELETE", exchange.requestMethod)
+            assertEquals("Bearer account-token", exchange.requestHeaders.getFirst("Authorization"))
+            calls += "revoke"
+            val response = """{"status":"revoked","session_ref":"$sessionRef"}"""
+            exchange.sendResponseHeaders(200, response.toByteArray().size.toLong())
+            exchange.responseBody.use { it.write(response.toByteArray()) }
+        }
+        server.start()
+        try {
+            val client = AIBrainApiClient("http://127.0.0.1:\${server.address.port}")
+            assertEquals("test@example.com", client.accountProfile("account-token")["email"]?.jsonPrimitive?.content)
+            assertEquals(sessionRef, client.activeSessions("account-token").single()["session_ref"]?.jsonPrimitive?.content)
+            client.revokeSession("account-token", sessionRef)
+            assertEquals(listOf("profile", "sessions", "revoke"), calls)
+            assertFailsWith<IllegalArgumentException> { client.revokeSession("account-token", "not-a-uuid") }
+        } finally {
+            server.stop(0)
+        }
+    }
+
     @Test fun unauthorizedResponsesBecomeSessionExpired() {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         server.createContext("/api/v1/providers/catalog") { exchange ->
