@@ -588,3 +588,10 @@ An owner can now explicitly execute a workflow step only after the step has a no
 - Competing workers cannot take an unexpired lease. Reclaim after expiry increments the fencing token; renewal/release from an older worker generation is rejected. Successful acquisitions and releases are audit events.
 - This is a coordination substrate only. No workflow dispatcher consumes the lease yet, no provider side effect is enabled, and state-changing/consequential execution remains disabled until fencing is enforced end-to-end by the authorized runner/provider boundary.
 - Added an unrun regression test covering busy lease rejection, expiry/reclaim, token increment and stale-worker renewal/release rejection. Tests/builds/CI remain deferred.
+
+### M26B execution/cancellation race hardening
+
+- Run cancellation and execution-lease acquisition now serialize on the owner-scoped workflow-run row on PostgreSQL; SQLite continues to serialize through its immediate write transaction.
+- Cancellation refuses to mark a run cancelled while any step lease is still active. This prevents owner cancellation from hiding a live execution attempt whose step projection has not yet been reconciled from the gateway ledger.
+- Lease acquisition rechecks that the run remains accepted after taking the same run lock. A cancellation that wins the lock therefore prevents a subsequent lease claim; a lease claim that wins prevents cancellation until it is released or expires.
+- Added regression coverage for refusal during an active lease and successful cancellation after release. The test is authored but intentionally unrun.
