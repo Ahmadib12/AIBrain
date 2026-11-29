@@ -678,8 +678,10 @@ class AIBrainRepository(
         currentCiphertextBase64: String,
         currentCiphertextSha256: String,
         activeDevicePublicKeys: Map<String, String>,
+        recoveryPassphrase: CharArray,
     ): kotlinx.serialization.json.JsonObject {
         require(currentEpoch > 0 && currentEpoch < Long.MAX_VALUE)
+        require(recoveryPassphrase.size >= 16) { "A recovery passphrase is required before key rotation" }
         val plaintext = AutomationSyncPayloadCrypto.decrypt(
             ciphertextBase64 = currentCiphertextBase64,
             expectedSha256 = currentCiphertextSha256,
@@ -691,6 +693,21 @@ class AIBrainRepository(
         )
         try {
             val nextEpoch = currentEpoch + 1
+            val keyBase64 = android.util.Base64.encodeToString(newCollectionKey, android.util.Base64.NO_WRAP)
+            try {
+                createAndStoreAutomationKeyRecoveryBackup(
+                    ownerId = ownerId,
+                    deviceId = deviceId,
+                    recoveryPassphrase = recoveryPassphrase,
+                    collectionKeys = listOf(
+                        AutomationKeyRecoveryCrypto.CollectionKeyRecord(
+                            collection = collection, epoch = nextEpoch, key_b64 = keyBase64,
+                        ),
+                    ),
+                )
+            } finally {
+                recoveryPassphrase.fill('\\u0000')
+            }
             val existingIntent = runCatching { automationKeyRotationIntent(collection) }.getOrNull()
             val intentMatches = existingIntent?.get("state")?.toString()?.trim('"') == "prepared" &&
                 existingIntent["from_epoch"]?.toString() == currentEpoch.toString()
