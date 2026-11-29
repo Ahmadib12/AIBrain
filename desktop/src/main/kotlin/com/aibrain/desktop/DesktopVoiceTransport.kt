@@ -46,6 +46,9 @@ class DesktopVoiceTransport(
         require(base.scheme.equals("https", true) || base.host in setOf("localhost", "127.0.0.1", "::1")) {
             "Voice transport requires HTTPS outside loopback"
         }
+        require(base.userInfo == null && base.query == null && base.fragment == null) {
+            "Voice API base URL must not contain credentials, query, or fragment"
+        }
     }
 
     fun start() {
