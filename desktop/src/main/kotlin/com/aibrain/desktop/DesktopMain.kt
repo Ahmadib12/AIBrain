@@ -1116,11 +1116,45 @@ private class DesktopWindow : JFrame("AIBrain") {
                         }
                         SwingUtilities.invokeLater {
                             if (isCurrentSession(currentToken, sessionEpoch)) {
-                                JOptionPane.showMessageDialog(
+                                val readyStep = steps.firstOrNull { step ->
+                                    val dependencies = step["dependencies"]?.jsonArray.orEmpty()
+                                    val dependenciesComplete = dependencies.all { dependency ->
+                                        val dependencyId = dependency.jsonPrimitive.contentOrNull
+                                        steps.any { candidate ->
+                                            candidate["node_id"]?.jsonPrimitive?.contentOrNull == dependencyId &&
+                                                candidate["status"]?.jsonPrimitive?.contentOrNull == "completed"
+                                        }
+                                    }
+                                    dependenciesComplete &&
+                                        step["status"]?.jsonPrimitive?.contentOrNull == "ready"
+                                }
+                                val nodeId = readyStep?.get("node_id")?.jsonPrimitive?.contentOrNull
+                                if (nodeId != null && JOptionPane.showConfirmDialog(
                                     this,
-                                    "Workflow state refreshed from the authoritative tool-request ledger:\n$summary",
-                                )
-                                status.text = "Workflow execution status refreshed"
+                                    "Workflow state refreshed:\n$summary\n\nExecute ready step '$nodeId' through the normal gateway? Only read-only tools are executable here.",
+                                    "Read-only workflow step",
+                                    JOptionPane.YES_NO_OPTION,
+                                ) == JOptionPane.YES_OPTION) {
+                                    Thread {
+                                        try {
+                                            client.executeAutomationStep(currentToken, runId, nodeId)
+                                            client.refreshAutomationRun(currentToken, runId)
+                                            SwingUtilities.invokeLater {
+                                                if (isCurrentSession(currentToken, sessionEpoch)) {
+                                                    status.text = "Read-only workflow step executed and reconciled"
+                                                }
+                                            }
+                                        } catch (failure: Throwable) {
+                                            SwingUtilities.invokeLater { showError(failure) }
+                                        }
+                                    }.apply { isDaemon = true; start() }
+                                } else {
+                                    JOptionPane.showMessageDialog(
+                                        this,
+                                        "Workflow state refreshed from the authoritative tool-request ledger:\n$summary",
+                                    )
+                                    status.text = "Workflow execution status refreshed"
+                                }
                             }
                         }
                     } catch (failure: Throwable) {
