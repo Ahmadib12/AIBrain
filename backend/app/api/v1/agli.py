@@ -8,6 +8,7 @@ from backend.app.agli.contracts import (
     TranslationResult,
 )
 from backend.app.agli.core import AGLI
+from backend.app.agli.call_bridge import CallBridgeCapabilityProfile
 from backend.app.agli.execution import (
     LanguageCapabilityUnavailableError,
     LanguageEngineExecutionError,
@@ -30,6 +31,14 @@ async def list_language_engines(
 ) -> list[EngineCapabilityProfile]:
     """List trusted server-composed language engines without exposing secrets."""
     return list(get_app_state().agli_engines.list_profiles())
+
+
+@router.get("/call-bridges", response_model=list[CallBridgeCapabilityProfile])
+async def list_call_audio_bridges(
+    _user: dict = Depends(get_current_user),
+) -> list[CallBridgeCapabilityProfile]:
+    """List only explicitly registered platform call-audio bridges."""
+    return list(get_app_state().agli_call_bridges.list_profiles())
 
 
 @router.get("/languages", response_model=list[LanguageEntry])
