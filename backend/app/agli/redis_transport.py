@@ -1398,6 +1398,8 @@ class RedisAsyncLiveTranslationTransportAdapter:
         connection = await self._connection(user_id, session_id, connection_token)
         if connection.peer_id is None:
             connection.peer_id = await self._lifecycle.peer_identity(user_id, session_id)
+        if not await self._store.participant_attached(session_id, connection.peer_id):
+            raise LiveTranslationError("The other participant has not attached a live transport")
         await connection.begin_utterance(limit=120)
 
     async def register_pipeline_task(self, user_id: str, session_id: UUID, connection_token: str) -> asyncio.Task:
@@ -1447,4 +1449,21 @@ class RedisAsyncLiveTranslationTransportAdapter:
     async def acknowledge_event(self, user_id: str, session_id: UUID, connection_token: str, event_id: str) -> None:
         connection = await self._connection(user_id, session_id, connection_token)
         await connection.acknowledge(event_id)
+
+    async def close(self) -> None:
+        """Release all worker-local WebSocket leases during application shutdown."""
+        async with self._lock:
+            active = [
+                (user_id, session_id, connection.lease.fencing_token)
+                for (user_id, session_id), connection in self._connections.items()
+            ]
+        results = await asyncio.gather(
+            *(
+                self.detach_transport(user_id, session_id, token)
+                for user_id, session_id, token in active
+            ),
+            return_exceptions=True,
+        )
+        if any(isinstance(result, Exception) for result in results):
+            raise LiveTranslationError("AGLI transport shutdown cleanup was incomplete")
 
