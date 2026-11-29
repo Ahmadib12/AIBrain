@@ -54,6 +54,13 @@ A worker-local `asyncio.Queue` cannot deliver to a participant connected to anot
 - Cancellation and revocation use a shared terminal/cancellation record plus a wake-up signal. Every worker hosting a provider task for that session must observe the record and cancel its local tasks. Provider tasks remain local; their authorization to continue is governed by shared active status and consent.
 - A worker must re-check shared session status and participant consent before each provider stage and before publishing every output chunk. Redis unavailability means no new audio is accepted and no output is emitted.
 
+### Reconnect handshake cursor semantics
+
+- A new attachment receives the authoritative next client and server sequence cursors from the shared lease acquisition operation. The WebSocket `ready` or `waiting` handshake is itself a sequenced server event and consumes the server cursor.
+- Therefore, the handshake's `next_server_event_sequence` is the sequence immediately after the emitted `ready`/`waiting` event, not the pre-handshake cursor returned by lease acquisition. The server computes it from the actual sequence assigned to that handshake event.
+- Clients must reset their inbound server-event cursor from this server-issued handshake value on every successful reconnect. They must not carry a stale cursor from a previous socket or attempt to replay buffered audio from that socket.
+- This is cursor resynchronization, not media recovery: Pub/Sub events missed while disconnected are not replayed. A delivery gap that was allocated but not acknowledged closes the session rather than allowing the participants to continue with ambiguous media ordering.
+
 ## 5. Redis operational and security requirements
 
 - Use a dedicated AGLI key prefix and a Redis Cluster hash tag so every key participating in one Lua transaction is in the same slot.
