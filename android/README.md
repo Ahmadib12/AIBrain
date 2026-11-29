@@ -41,6 +41,14 @@ These are mock-backed contract checks, not proof of a live backend/provider
 integration. Set `AIBRAIN_API_BASE_URL` to an explicitly configured backend to
 perform real integration testing. No credentials are embedded or logged.
 
+The client contracts use the existing routes: `POST /api/v1/auth/login`,
+`POST /api/v1/auth/logout`, passkey authentication options/verify under
+`/api/v1/auth/passkeys/authentication/...`, `POST /api/v1/providers/chat`,
+`POST /api/v1/providers/chat/stream`, multi-agent roles and plan CRUD/execute/
+cancel under `/api/v1/multi-agent/...`, and personal memory consent, retention,
+Digital Twin, records, candidates, history, and sync under
+`/api/v1/personal/...`.
+
 ## Security and integration boundaries
 
 - Session tokens and drafts use AndroidX encrypted preferences backed by an

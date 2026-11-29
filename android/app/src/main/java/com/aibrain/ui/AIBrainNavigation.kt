@@ -280,7 +280,7 @@ private fun ConversationScreen(
 
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
         Text(if (online) "Online" else "Offline")
-        Text("Conversation")
+        Text("Chat")
         Row(modifier = Modifier.fillMaxWidth()) {
             Button(onClick = onLogout) { Text("Logout") }
             Button(
