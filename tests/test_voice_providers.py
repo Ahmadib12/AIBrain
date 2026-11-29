@@ -149,6 +149,7 @@ def test_recognition_result_normalizes_language_and_rejects_malformed_code() -> 
 def test_registry_checks_explicit_audio_format_capability() -> None:
     registry = VoiceProviderRegistry()
     provider = FakeSpeechToTextProvider()
+    provider.provider_id = "pcm-only"
     registry.register(
         VoiceProviderCapabilities(
             provider_id="pcm-only",
