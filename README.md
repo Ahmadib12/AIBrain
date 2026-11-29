@@ -36,6 +36,7 @@ The API is available at `http://127.0.0.1:8000`. Interactive documentation is av
 - `GET /api/v1/providers` — list registered providers (provider-operator credential required)
 - `GET /api/v1/providers/status` — provider health monitoring status (provider-operator credential required)
 - `GET /api/v1/providers/models` — provider/model catalog (provider-operator credential required)
+- `GET /api/v1/providers/catalog` — enabled provider choices for authenticated client sessions
 - `POST /api/v1/providers/health/{provider_id}` — run a provider health check (provider-operator credential required)
 - `POST /api/v1/providers/chat` — authenticated user chat (`Authorization: Bearer <session-token>` required)
 - `POST /api/v1/providers/chat/stream` — authenticated user streaming chat (`Authorization: Bearer <session-token>` required)
