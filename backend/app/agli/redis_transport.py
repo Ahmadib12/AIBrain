@@ -343,7 +343,7 @@ class RedisAGLILeaseStore:
         self._lease_ttl_ms = lease_ttl_ms
         # Reserve 20% of the lease (at least 250 ms) for clock/transport
         # uncertainty. Recovery retries must stop before this safety window.
-        self._lease_safety_margin_seconds = max(0.25, lease_ttl_ms / 5000)
+        self._lease_safety_margin_seconds = max(0.25, (lease_ttl_ms / 1000) * 0.20)
         if not 1 <= max_owner_sessions <= 20:
             raise ValueError("AGLI owner session quota is outside supported bounds")
         self._max_owner_sessions = max_owner_sessions
