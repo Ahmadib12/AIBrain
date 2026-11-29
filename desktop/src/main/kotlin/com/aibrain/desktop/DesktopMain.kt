@@ -23,10 +23,17 @@ private class DesktopWindow : JFrame("AIBrain") {
     private val provider = JComboBox<String>()
     private val voiceProvider = JComboBox<String>()
     private val voiceButton = JButton("Push to talk").apply { isEnabled = false }
+    private val liveTranslateButton = JButton("Live translate").apply { isEnabled = false }
+    private val liveTalkButton = JButton("Start speaking").apply { isEnabled = false }
+    private val liveEndButton = JButton("End translation").apply { isEnabled = false }
     private val status = JLabel("Not connected")
     private val vault = SecureTokenVault(Path.of(System.getProperty("user.home"), ".aibrain", "session.enc"))
     @Volatile private var api: AIBrainApiClient? = null
     @Volatile private var voiceTransport: DesktopVoiceTransport? = null
+    @Volatile private var liveTransport: DesktopLiveTranslationTransport? = null
+    @Volatile private var liveSessionId: String? = null
+    @Volatile private var liveSessionOwner: Boolean = false
+    @Volatile private var liveSpeaking: Boolean = false
     @Volatile private var voiceOutputProviderIds: Set<String> = emptySet()
     @Volatile private var token: String? = null
     @Volatile private var sending = false
@@ -63,6 +70,8 @@ private class DesktopWindow : JFrame("AIBrain") {
                 }
                 voiceTransport?.cancel()
                 voiceTransport = null
+                liveTransport?.disconnect()
+                liveTransport = null
                 dispose()
             }
         })
@@ -122,6 +131,12 @@ private class DesktopWindow : JFrame("AIBrain") {
         }
         voiceButton.addActionListener { toggleVoice() }
         leftActions.add(voiceButton)
+        liveTranslateButton.addActionListener { startLiveTranslation() }
+        liveTalkButton.addActionListener { toggleLiveSpeaking() }
+        liveEndButton.addActionListener { endLiveTranslation() }
+        leftActions.add(liveTranslateButton)
+        leftActions.add(liveTalkButton)
+        leftActions.add(liveEndButton)
         leftActions.add(JButton("Multi-agent").apply { addActionListener { createMultiAgentPlan() } })
         leftActions.add(JButton("Plans").apply { addActionListener { manageMultiAgentPlans() } })
         leftActions.add(JButton("Memory").apply { addActionListener { managePersonalMemory() } })
@@ -219,6 +234,202 @@ private class DesktopWindow : JFrame("AIBrain") {
                 status.text = "Session expired; sign in again"
             }
         }
+    }
+
+    private fun startLiveTranslation() {
+        val currentToken = token ?: run {
+            showError(IllegalStateException("Sign in before starting live translation")); return
+        }
+        val client = api ?: return
+        if (liveTransport != null) {
+            showError(IllegalStateException("A live translation session is already connected")); return
+        }
+        val action = JOptionPane.showOptionDialog(
+            this,
+            "Create a new two-person translation session or join one using an invitation?",
+            "AGLI live translation",
+            JOptionPane.DEFAULT_OPTION,
+            JOptionPane.QUESTION_MESSAGE,
+            null,
+            arrayOf("Create session", "Join session", "Cancel"),
+            "Create session",
+        )
+        if (action !in 0..1) return
+        val requestEpoch = sessionEpoch
+        liveTranslateButton.isEnabled = false
+        status.text = "Loading translation capabilities…"
+        Thread {
+            try {
+                val engines = client.agliEngines(currentToken).filter {
+                    it["capability"]?.jsonPrimitive?.contentOrNull == "text_translation" &&
+                        it["state"]?.jsonPrimitive?.contentOrNull in setOf("available", "verified")
+                }
+                val speechInputs = client.voiceProviders(currentToken).toSet()
+                val speechOutputs = client.voiceOutputProviders(currentToken)
+                val speechProviders = (speechInputs intersect speechOutputs).toList().sorted()
+                if (engines.isEmpty() || speechProviders.isEmpty()) {
+                    throw IllegalStateException("A trusted translation engine and a speech provider supporting both input and output are required")
+                }
+                SwingUtilities.invokeLater {
+                    if (!isCurrentSession(currentToken, requestEpoch)) return@invokeLater
+                    try {
+                        val source = JOptionPane.showInputDialog(this, "Your spoken language (BCP 47 code)", "en")?.trim()
+                        if (source.isNullOrBlank()) { liveTranslateButton.isEnabled = true; return@invokeLater }
+                        val target = JOptionPane.showInputDialog(this, "Other participant's language (BCP 47 code)", "fr")?.trim()
+                        if (target.isNullOrBlank() || target.equals(source, true)) {
+                            liveTranslateButton.isEnabled = true; return@invokeLater
+                        }
+                        val engineIds = engines.mapNotNull { it["engine_id"]?.jsonPrimitive?.contentOrNull }
+                        val selectedEngine = JOptionPane.showInputDialog(
+                            this, "Select a trusted AGLI translation engine", "Translation engine",
+                            JOptionPane.QUESTION_MESSAGE, null, engineIds.toTypedArray(), engineIds.firstOrNull(),
+                        ) as? String
+                        if (selectedEngine == null) { liveTranslateButton.isEnabled = true; return@invokeLater }
+                        val selectedProvider = JOptionPane.showInputDialog(
+                            this, "Select a speech provider that supports recognition and synthesis", "Speech provider",
+                            JOptionPane.QUESTION_MESSAGE, null, speechProviders.toTypedArray(), speechProviders.firstOrNull(),
+                        ) as? String
+                        if (selectedProvider == null) { liveTranslateButton.isEnabled = true; return@invokeLater }
+                        val selectedProfile = engines.firstOrNull {
+                            it["engine_id"]?.jsonPrimitive?.contentOrNull == selectedEngine
+                        }
+                        val cloud = selectedProfile?.get("execution_location")?.jsonPrimitive?.contentOrNull == "cloud"
+                        val consentText = if (cloud) {
+                            "Both participants must consent. This engine processes content in the cloud. Proceed only for content you explicitly classify as public. Microphone audio will be transmitted to the configured server speech provider and not retained by AIBrain."
+                        } else {
+                            "Both participants must consent. Microphone audio will be transmitted to the configured local speech/translation services and not retained by the AGLI session. Start capture only when you press Start speaking."
+                        }
+                        val consent = JOptionPane.showConfirmDialog(
+                            this, consentText, "Microphone and processing consent",
+                            JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE,
+                        )
+                        if (consent != JOptionPane.YES_OPTION) { liveTranslateButton.isEnabled = true; return@invokeLater }
+                        if (action == 0) {
+                            val result = client.createLiveTranslation(
+                                currentToken, source, target, selectedEngine, selectedProvider,
+                                dataClassification = if (cloud) "public" else "confidential",
+                                processingPreference = if (cloud) "cloud_allowed" else "local_only",
+                                explicitCloudProcessingConsent = cloud,
+                            )
+                            val session = result["session"]?.jsonObject ?: error("Session response was incomplete")
+                            val sessionId = session["session_id"]?.jsonPrimitive?.contentOrNull
+                                ?: error("Session response did not contain an ID")
+                            val invitation = result["invitation_token"]?.jsonPrimitive?.contentOrNull
+                                ?: error("Session response did not contain an invitation")
+                            liveSessionId = sessionId
+                            liveSessionOwner = true
+                            JOptionPane.showMessageDialog(
+                                this,
+                                "Share both values securely with the other participant. The invitation can be used once.\n\nSession ID:\n$sessionId\n\nInvitation token:\n$invitation",
+                                "Invite the other participant",
+                                JOptionPane.INFORMATION_MESSAGE,
+                            )
+                        } else {
+                            val sessionId = JOptionPane.showInputDialog(this, "Session ID")?.trim()
+                            if (sessionId.isNullOrBlank()) { liveTranslateButton.isEnabled = true; return@invokeLater }
+                            val invitation = JOptionPane.showInputDialog(this, "One-time invitation token")?.trim()
+                            if (invitation.isNullOrBlank()) { liveTranslateButton.isEnabled = true; return@invokeLater }
+                            client.joinLiveTranslation(currentToken, sessionId, invitation)
+                            liveSessionId = sessionId
+                            liveSessionOwner = false
+                        }
+                        connectLiveTransport(currentToken, requestEpoch)
+                    } catch (failure: Throwable) {
+                        liveTranslateButton.isEnabled = true
+                        status.text = "Live translation setup failed"
+                        showError(failure)
+                    }
+                }
+            } catch (failure: Throwable) {
+                SwingUtilities.invokeLater {
+                    if (isCurrentSession(currentToken, requestEpoch)) {
+                        liveTranslateButton.isEnabled = true
+                        status.text = "Live translation capabilities unavailable"
+                        showError(failure)
+                    }
+                }
+            }
+        }.start()
+    }
+
+    private fun connectLiveTransport(currentToken: String, requestEpoch: Long) {
+        val sessionId = liveSessionId ?: return
+        val transport = DesktopLiveTranslationTransport(
+            baseUrl = baseUrl.text,
+            token = currentToken,
+            sessionId = sessionId,
+            onStatus = { message ->
+                SwingUtilities.invokeLater {
+                    if (isCurrentSession(currentToken, requestEpoch)) {
+                        status.text = message
+                        if (message.startsWith("Connected")) {
+                            liveTalkButton.isEnabled = true
+                            liveEndButton.isEnabled = true
+                            liveTranslateButton.isEnabled = false
+                        }
+                    }
+                }
+            },
+            onTranslatedText = { translated ->
+                SwingUtilities.invokeLater {
+                    if (isCurrentSession(currentToken, requestEpoch)) {
+                        transcript.append("Translated for the other participant: $translated\n")
+                    }
+                }
+            },
+            onError = { message ->
+                SwingUtilities.invokeLater {
+                    if (isCurrentSession(currentToken, requestEpoch)) {
+                        liveTalkButton.isEnabled = false
+                        status.text = "Live translation unavailable"
+                        showError(IllegalStateException(message))
+                    }
+                }
+            },
+        )
+        liveTransport = transport
+        status.text = "Connecting to the other participant…"
+        Thread({ transport.connect() }, "aibrain-agli-connect").apply { isDaemon = true; start() }
+    }
+
+    private fun toggleLiveSpeaking() {
+        val transport = liveTransport ?: return
+        try {
+            if (liveSpeaking) {
+                transport.stopUtterance()
+                liveSpeaking = false
+                liveTalkButton.text = "Start speaking"
+            } else {
+                transport.startUtterance()
+                liveSpeaking = true
+                liveTalkButton.text = "Stop speaking"
+            }
+        } catch (failure: Throwable) {
+            showError(failure)
+        }
+    }
+
+    private fun endLiveTranslation() {
+        val transport = liveTransport
+        val sessionId = liveSessionId
+        val owner = liveSessionOwner
+        val currentToken = token
+        val client = api
+        liveTransport = null
+        liveSessionId = null
+        liveSessionOwner = false
+        liveSpeaking = false
+        transport?.disconnect()
+        liveTalkButton.isEnabled = false
+        liveTalkButton.text = "Start speaking"
+        liveEndButton.isEnabled = false
+        liveTranslateButton.isEnabled = currentToken != null
+        if (owner && sessionId != null && currentToken != null && client != null) {
+            Thread({
+                runCatching { client.closeLiveTranslation(currentToken, sessionId) }
+            }, "aibrain-agli-close").apply { isDaemon = true; start() }
+        }
+        status.text = "Live translation ended"
     }
 
     private fun loadVoiceProviders() {
@@ -1014,6 +1225,13 @@ private class DesktopWindow : JFrame("AIBrain") {
     private fun logout() {
         voiceTransport?.cancel()
         voiceTransport = null
+        liveTransport?.disconnect()
+        liveTransport = null
+        liveSessionId = null
+        liveSessionOwner = false
+        liveTalkButton.isEnabled = false
+        liveEndButton.isEnabled = false
+        liveTranslateButton.isEnabled = false
         voiceButton.isEnabled = false
         // Invalidate the local session immediately; network revocation must not block the UI.
         sessionEpoch++
