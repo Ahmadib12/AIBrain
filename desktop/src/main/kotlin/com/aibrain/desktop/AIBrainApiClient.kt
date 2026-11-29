@@ -181,6 +181,21 @@ class AIBrainApiClient(baseUrl: String) {
         request("DELETE", "/api/v1/auth/sessions/$sessionRef", token = token)
     }
 
+    fun passkeys(token: String): List<JsonObject> =
+        requestArray("GET", "/api/v1/auth/passkeys", token).map { it.jsonObject }
+
+    fun passkeyRecoveryStatus(token: String): JsonObject =
+        request("GET", "/api/v1/auth/passkeys/recovery-codes/status", token = token)
+
+    fun securityEvents(token: String): List<JsonObject> =
+        requestArray("GET", "/api/v1/auth/security-events?limit=25", token).map { it.jsonObject }
+
+    fun revokePasskey(token: String, credentialRecordId: String, password: CharArray) {
+        require(credentialRecordId.matches(Regex("[0-9a-fA-F-]{36}")))
+        val body = buildJsonObject { put("password", String(password)) }
+        request("DELETE", "/api/v1/auth/passkeys/$credentialRecordId", body, token)
+    }
+
     fun logout(token: String) {
         request("POST", "/api/v1/auth/logout", token = token)
     }
@@ -213,7 +228,8 @@ class AIBrainApiClient(baseUrl: String) {
             "GET" -> builder.GET()
             "POST" -> builder.POST(HttpRequest.BodyPublishers.ofString(body?.let { json.encodeToString(it) } ?: "{}"))
             "PATCH" -> builder.method("PATCH", HttpRequest.BodyPublishers.ofString(body?.let { json.encodeToString(it) } ?: "{}"))
-            "DELETE" -> builder.DELETE()
+            "DELETE" -> if (body == null) builder.DELETE()
+                else builder.method("DELETE", HttpRequest.BodyPublishers.ofString(json.encodeToString(body)))
             else -> error("Unsupported HTTP method")
         }
         val response = http.send(builder.build(), HttpResponse.BodyHandlers.ofString())
