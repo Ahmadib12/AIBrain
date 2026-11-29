@@ -605,25 +605,30 @@ private class DesktopWindow : JFrame("AIBrain") {
                     client.revokeMemoryConsent(currentToken, true)
                 }
             }
-            "Export records" -> runMemoryAction("Exporting personal memory…", client, currentToken, refresh = false) {
-                val exported = client.exportMemories(currentToken)
-                SwingUtilities.invokeLater {
-                    val chooser = JFileChooser().apply {
-                        dialogTitle = "Save personal-memory export"
-                        selectedFile = java.io.File("aibrain-personal-memory-export.json")
-                        fileFilter = javax.swing.filechooser.FileNameExtensionFilter("JSON files", "json")
+            "Export records" -> {
+                val exportEpoch = sessionEpoch
+                runMemoryAction("Exporting personal memory…", client, currentToken, refresh = false) {
+                    val exported = client.exportMemories(currentToken)
+                    SwingUtilities.invokeLater {
+                        if (sessionEpoch == exportEpoch && token == currentToken) {
+                            val chooser = JFileChooser().apply {
+                                dialogTitle = "Save personal-memory export"
+                                selectedFile = java.io.File("aibrain-personal-memory-export.json")
+                                fileFilter = javax.swing.filechooser.FileNameExtensionFilter("JSON files", "json")
+                            }
+                            if (chooser.showSaveDialog(this) == JFileChooser.APPROVE_OPTION) {
+                                runCatching {
+                                    Files.writeString(chooser.selectedFile.toPath(), exported.toString())
+                                }.onSuccess {
+                                    JOptionPane.showMessageDialog(this,
+                                        "Personal-memory export saved to:\n" + chooser.selectedFile.absolutePath,
+                                        "Export complete", JOptionPane.INFORMATION_MESSAGE)
+                                }.onFailure { showError(it) }
+                            }
+                        }
                     }
-                    if (chooser.showSaveDialog(this) == JFileChooser.APPROVE_OPTION) {
-                        runCatching {
-                            Files.writeString(chooser.selectedFile.toPath(), exported.toString())
-                        }.onSuccess {
-                            JOptionPane.showMessageDialog(this,
-                                "Personal-memory export saved to:\n" + chooser.selectedFile.absolutePath,
-                                "Export complete", JOptionPane.INFORMATION_MESSAGE)
-                        }.onFailure { showError(it) }
-                    }
+                    exported
                 }
-                exported
             }
             "Delete selected record" -> {
                 val selected = list.selectedIndex
