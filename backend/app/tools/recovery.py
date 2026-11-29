@@ -18,12 +18,16 @@ class ToolExecutionRecoveryWorker:
         *,
         interval_seconds: int = 60,
         stale_after_seconds: int = 300,
+        batch_size: int = 100,
     ) -> None:
         if interval_seconds <= 0 or stale_after_seconds <= 0:
             raise ValueError("Recovery intervals must be positive")
+        if isinstance(batch_size, bool) or not isinstance(batch_size, int) or not 1 <= batch_size <= 500:
+            raise ValueError("Recovery batch size must be between 1 and 500")
         self.repository = repository
         self.interval_seconds = interval_seconds
         self.stale_after_seconds = stale_after_seconds
+        self.batch_size = batch_size
         self._stop_event = asyncio.Event()
         self._task: asyncio.Task | None = None
 
@@ -35,6 +39,7 @@ class ToolExecutionRecoveryWorker:
         return await asyncio.to_thread(
             self.repository.recover_stale_execution_attempts,
             stale_before=cutoff,
+            limit=self.batch_size,
         )
 
     async def start(self) -> None:
