@@ -4462,6 +4462,30 @@ created_at TEXT NOT NULL,
                     SELECT RAISE(ABORT,'proposal workflow binding is immutable');
                 END;
                 """
+            (
+                67,
+                """
+                CREATE TABLE automation_step_execution_leases (
+                    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    run_id TEXT NOT NULL,
+                    node_id TEXT NOT NULL,
+                    worker_id TEXT,
+                    fencing_token INTEGER NOT NULL DEFAULT 0 CHECK(fencing_token>=0),
+                    lease_until TEXT,
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY(user_id,run_id,node_id),
+                    FOREIGN KEY(run_id,node_id)
+                        REFERENCES automation_run_steps(run_id,node_id) ON DELETE CASCADE,
+                    CHECK ((worker_id IS NULL AND lease_until IS NULL)
+                        OR (worker_id IS NOT NULL AND lease_until IS NOT NULL))
+                );
+                CREATE INDEX idx_automation_step_leases_expiry
+                    ON automation_step_execution_leases(lease_until);
+                CREATE TRIGGER prevent_automation_step_lease_identity_mutation
+                BEFORE UPDATE OF user_id,run_id,node_id ON automation_step_execution_leases
+                BEGIN SELECT RAISE(ABORT,'automation execution lease identity is immutable'); END;
+                """
+            ),
             ),
         )
 
