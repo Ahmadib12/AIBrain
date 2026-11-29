@@ -22,6 +22,7 @@ private class DesktopWindow : JFrame("AIBrain") {
     private val vault = SecureTokenVault(Path.of(System.getProperty("user.home"), ".aibrain", "session.enc"))
     private var api: AIBrainApiClient? = null
     private var token: String? = null
+    @Volatile private var sending = false
     // Short-lived conversation context; never persisted with the session token.
     private val conversation = mutableListOf<Pair<String, String>>()
 
@@ -171,13 +172,14 @@ private class DesktopWindow : JFrame("AIBrain") {
         val message = composer.text.trim()
         val currentToken = token
         val client = api
-        if (message.isEmpty()) return
+        if (message.isEmpty() || sending) return
         if (message.length > 4_000) {
             showError(IllegalArgumentException("Keep each message under 4,000 characters")); return
         }
         if (currentToken == null || client == null) {
             showError(IllegalStateException("Sign in before sending a message")); return
         }
+        sending = true
         composer.text = ""
         val requestMessages = (conversation + ("user" to message)).takeLast(12)
         transcript.append("\nYou: $message\nAIBrain: ")
