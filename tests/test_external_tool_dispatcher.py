@@ -97,6 +97,7 @@ class RepositoryStub:
         self.binding = {
             **values,
             "request_id": request_id,
+            "created_at": datetime.now(timezone.utc).isoformat(),
             "payload_json": json.dumps(
                 values["payload"], ensure_ascii=False,
                 sort_keys=True, separators=(",", ":")
@@ -121,7 +122,6 @@ class RepositoryStub:
     def get_execution_binding(self, user_id, request_id):
         return {
             **self.binding,
-            "created_at": datetime.now(timezone.utc).isoformat(),
             "idempotency_key": self.request_id,
             "action_digest": self.binding["action_digest"],
             "capabilities": {
