@@ -51,7 +51,7 @@ class AutomationDeviceSigningKeyStore(context: Context) {
 
     @Synchronized
     fun sign(message: ByteArray): ByteArray {
-        val identity = getOrCreateIdentity()
+        getOrCreateIdentity()
         val nonce = prefs.getString(NONCE, null) ?: error("Device signing nonce missing")
         val ciphertext = prefs.getString(CIPHERTEXT, null) ?: error("Device signing key missing")
         val seed = decrypt(decode(nonce), decode(ciphertext))
