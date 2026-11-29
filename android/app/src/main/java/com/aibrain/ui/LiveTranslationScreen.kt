@@ -73,6 +73,8 @@ fun LiveTranslationScreen(
 
     val selectedProfile = engines.firstOrNull { it.engine_id == selectedEngine }
     val cloudEngine = selectedProfile?.execution_location == "cloud"
+    val selectedVoiceProfile = compatibleProviders.firstOrNull { it.provider_id == selectedProvider }
+    val requiresCloudProcessing = cloudEngine || (selectedVoiceProfile != null && !selectedVoiceProfile.local_processing)
     val compatibleProviders = providers.filter {
         it.speech_to_text && it.text_to_speech &&
             "pcm_s16le_16000_mono" in it.supported_audio_formats &&
@@ -223,6 +225,9 @@ fun LiveTranslationScreen(
             }
         }
 
+        if (requiresCloudProcessing) {
+            Text("Warning: at least one selected speech or translation stage uses a cloud provider. Only proceed with content you explicitly classify as public.")
+        }
         Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
             Checkbox(checked = audioConsent, onCheckedChange = { audioConsent = it })
             Text("I explicitly consent to microphone audio processing for this session")
@@ -235,7 +240,7 @@ fun LiveTranslationScreen(
         Button(
             enabled = sessionId.isBlank() && audioConsent &&
                 selectedEngine.isNotBlank() && selectedProvider.isNotBlank() &&
-                (!cloudEngine || cloudConsent) && sourceLanguage.isNotBlank() &&
+                (!requiresCloudProcessing || cloudConsent) && sourceLanguage.isNotBlank() &&
                 targetLanguage.isNotBlank() && sourceLanguage != targetLanguage,
             onClick = {
                 scope.launch {
@@ -251,9 +256,9 @@ fun LiveTranslationScreen(
                                 source_synthesis_provider_id = selectedProvider,
                                 target_synthesis_provider_id = selectedProvider,
                                 explicit_audio_consent = true,
-                                data_classification = if (cloudEngine) "public" else "confidential",
-                                processing_preference = if (cloudEngine) "cloud_allowed" else "local_only",
-                                explicit_cloud_processing_consent = cloudConsent && cloudEngine,
+                                data_classification = if (requiresCloudProcessing) "public" else "confidential",
+                                processing_preference = if (requiresCloudProcessing) "cloud_allowed" else "local_only",
+                                explicit_cloud_processing_consent = cloudConsent && requiresCloudProcessing,
                             ),
                         )
                         sessionId = response.session.session_id
