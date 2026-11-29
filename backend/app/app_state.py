@@ -187,8 +187,7 @@ class AppState:
                 self.database,
                 DeviceTriggerEventVerifier(self.database),
                 self.automation_trigger_provider_verifiers,
-                self.integration_connections if hasattr(self, "integration_connections")
-                else IntegrationConnectionRepository(self.database),
+                self.integration_connections,
             ),
         )
         self.learning = BehavioralLearningRepository(self.database)
