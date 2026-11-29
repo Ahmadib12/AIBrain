@@ -139,6 +139,7 @@ class VoiceTransport(
 
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                     stopCapture()
+                    stopPlayback()
                     socket = null
                     if (!stopped.get() && code != 1000) onError("Voice transport closed")
                 }
