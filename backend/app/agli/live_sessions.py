@@ -226,6 +226,10 @@ class LiveTranslationTransportCoordinator(Protocol):
         self, user_id: str, session_id: UUID, event: dict, connection_token: str
     ) -> None: ...
 
+    def next_server_sequence(
+        self, user_id: str, session_id: UUID, connection_token: str
+    ) -> int: ...
+
     async def receive_event(
         self, user_id: str, session_id: UUID, connection_token: str, timeout: float
     ) -> dict: ...
