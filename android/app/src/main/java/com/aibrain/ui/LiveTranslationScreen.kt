@@ -65,6 +65,7 @@ fun LiveTranslationScreen(
     var audioConsent by remember { mutableStateOf(false) }
     var cloudConsent by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("Loading AGLI capabilities…") }
+    var callBridgeStatus by remember { mutableStateOf("Checking approved call-audio integrations…") }
     var translatedText by remember { mutableStateOf("") }
     var transport by remember { mutableStateOf<LiveTranslationTransport?>(null) }
     var connected by remember { mutableStateOf(false) }
@@ -84,6 +85,12 @@ fun LiveTranslationScreen(
                 it.capability == "text_translation" && it.state in setOf("available", "verified")
             }
             val discoveredProviders = repository.voiceProviders()
+            val callBridges = repository.agliCallBridges()
+            callBridgeStatus = if (callBridges.isEmpty()) {
+                "Phone-call audio: no approved SIM/PSTN or VoIP bridge is configured. This screen translates microphone-based conversations only."
+            } else {
+                "Approved call-audio bridges: " + callBridges.joinToString { it["bridge_id"]?.toString() ?: "registered" }
+            }
             providers = discoveredProviders
             selectedEngine = engines.firstOrNull { it.execution_location == "local" }?.engine_id
                 ?: engines.firstOrNull()?.engine_id.orEmpty()
@@ -168,6 +175,7 @@ fun LiveTranslationScreen(
     ) {
         Text("AGLI live communication translation")
         Text("Two participants can speak in their own language and receive translated speech. Each participant must consent separately. Audio and transcripts are not retained by the AGLI session by default.")
+        Text(callBridgeStatus)
 
         OutlinedTextField(
             value = sourceLanguage,
