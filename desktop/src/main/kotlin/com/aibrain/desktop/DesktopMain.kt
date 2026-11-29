@@ -21,9 +21,12 @@ private class DesktopWindow : JFrame("AIBrain") {
     private val transcript = JTextArea()
     private val composer = JTextField()
     private val provider = JComboBox<String>()
+    private val voiceProvider = JComboBox<String>()
+    private val voiceButton = JButton("Push to talk")
     private val status = JLabel("Not connected")
     private val vault = SecureTokenVault(Path.of(System.getProperty("user.home"), ".aibrain", "session.enc"))
     @Volatile private var api: AIBrainApiClient? = null
+    @Volatile private var voiceTransport: DesktopVoiceTransport? = null
     @Volatile private var token: String? = null
     @Volatile private var sending = false
     @Volatile private var sessionEpoch = 0L
@@ -109,6 +112,10 @@ private class DesktopWindow : JFrame("AIBrain") {
         val controls = JPanel(BorderLayout(8, 8))
         val leftActions = JPanel()
         leftActions.add(provider)
+        leftActions.add(JLabel("Speech"))
+        leftActions.add(voiceProvider)
+        voiceButton.addActionListener { toggleVoice() }
+        leftActions.add(voiceButton)
         leftActions.add(JButton("Multi-agent").apply { addActionListener { createMultiAgentPlan() } })
         leftActions.add(JButton("Plans").apply { addActionListener { manageMultiAgentPlans() } })
         leftActions.add(JButton("Memory").apply { addActionListener { managePersonalMemory() } })
@@ -183,6 +190,7 @@ private class DesktopWindow : JFrame("AIBrain") {
             vaultPassphrase.text = ""
             status.text = "Saved session unlocked"
             loadProviders()
+            loadVoiceProviders()
         } catch (error: Throwable) { showError(error) }
         finally { vaultPassword.fill('\u0000') }
     }
@@ -204,6 +212,112 @@ private class DesktopWindow : JFrame("AIBrain") {
                 status.text = "Session expired; sign in again"
             }
         }
+    }
+
+    private fun loadVoiceProviders() {
+        val currentToken = token ?: return
+        val requestEpoch = sessionEpoch
+        val currentClient = api ?: return
+        Thread {
+            try {
+                val names = currentClient.voiceProviders(currentToken)
+                SwingUtilities.invokeLater {
+                    if (!isCurrentSession(currentToken, requestEpoch)) return@invokeLater
+                    voiceProvider.removeAllItems()
+                    names.forEach(voiceProvider::addItem)
+                    voiceButton.isEnabled = names.isNotEmpty()
+                    voiceButton.toolTipText = if (names.isEmpty()) {
+                        "No server-side speech recognition provider is configured"
+                    } else {
+                        "Start a private push-to-talk voice turn"
+                    }
+                    if (names.isEmpty()) status.text = "Signed in · no speech provider configured"
+                }
+            } catch (error: Throwable) {
+                SwingUtilities.invokeLater {
+                    if (isCurrentSession(currentToken, requestEpoch)) {
+                        voiceProvider.removeAllItems()
+                        voiceButton.isEnabled = false
+                        status.text = "Voice provider discovery unavailable"
+                    }
+                }
+            }
+        }.start()
+    }
+
+    private fun toggleVoice() {
+        val active = voiceTransport
+        if (active != null) {
+            active.stop()
+            voiceButton.isEnabled = false
+            voiceButton.text = "Finishing…"
+            return
+        }
+        val currentToken = token ?: run {
+            showError(IllegalStateException("Sign in before using voice")); return
+        }
+        val selected = voiceProvider.selectedItem as? String ?: run {
+            showError(IllegalStateException("No speech recognition provider is configured")); return
+        }
+        val consent = JOptionPane.showConfirmDialog(
+            this,
+            "Allow AIBrain to capture microphone audio for this voice turn? Audio is streamed to the configured server speech provider and is not stored by the voice session.",
+            "Microphone and audio consent",
+            JOptionPane.YES_NO_OPTION,
+            JOptionPane.WARNING_MESSAGE,
+        )
+        if (consent != JOptionPane.YES_OPTION) return
+
+        val requestEpoch = sessionEpoch
+        val transport = DesktopVoiceTransport(
+            baseUrl = baseUrl.text,
+            token = currentToken,
+            speechProviderId = selected,
+            onStatus = { message ->
+                SwingUtilities.invokeLater {
+                    if (isCurrentSession(currentToken, requestEpoch)) {
+                        status.text = message
+                        if (message.startsWith("Listening")) {
+                            voiceButton.text = "Stop"
+                            voiceButton.isEnabled = true
+                        } else if (message == "Voice turn complete" || message == "Voice turn cancelled") {
+                            voiceTransport = null
+                            voiceButton.text = "Push to talk"
+                            voiceButton.isEnabled = voiceProvider.itemCount > 0
+                        }
+                    }
+                }
+            },
+            onTranscript = { text ->
+                SwingUtilities.invokeLater {
+                    if (isCurrentSession(currentToken, requestEpoch)) {
+                        transcript.append("You (voice): $text\\n")
+                    }
+                }
+            },
+            onResponse = { text ->
+                SwingUtilities.invokeLater {
+                    if (isCurrentSession(currentToken, requestEpoch)) {
+                        transcript.append("AIBrain: $text\\n")
+                    }
+                }
+            },
+            onError = { message ->
+                SwingUtilities.invokeLater {
+                    if (isCurrentSession(currentToken, requestEpoch)) {
+                        voiceTransport = null
+                        voiceButton.text = "Push to talk"
+                        voiceButton.isEnabled = voiceProvider.itemCount > 0
+                        status.text = "Voice unavailable"
+                        showError(IllegalStateException(message))
+                    }
+                }
+            },
+        )
+        voiceTransport = transport
+        voiceButton.isEnabled = false
+        voiceButton.text = "Connecting…"
+        Thread({ transport.start() }, "aibrain-voice-connect").apply { isDaemon = true; start() }
     }
 
     private fun loadProviders() {
