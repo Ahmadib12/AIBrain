@@ -299,16 +299,11 @@ class AIBrainApiClient(baseUrl: String) {
         recoveryPassphrase: CharArray,
     ): JsonObject {
         require(legacyVersion >= 1 && newKey.size == 32 && recoveryPassphrase.size >= 16)
-        val backup = try {
-            DesktopAutomationCrypto.encryptRecoveryArchive(
-                ownerId,
-                listOf(DesktopAutomationCrypto.CollectionKeyRecord(
-                    collection, 1, java.util.Base64.getEncoder().encodeToString(newKey),
-                )),
-                recoveryPassphrase,
+        try {
+            backupMergedAutomationCollectionKey(
+                token, ownerId, deviceId, collection, 1, newKey, recoveryPassphrase,
             )
         } finally { recoveryPassphrase.fill(0.toChar()) }
-        storeAutomationKeyRecoveryBackup(token, deviceId, backup)
         createAutomationKeyRotationIntent(token, deviceId, collection, 0)
         provisionAutomationCollectionEpoch(token, ownerId, deviceId, collection, 1, newKey)
         return try {
@@ -327,11 +322,9 @@ class AIBrainApiClient(baseUrl: String) {
         require(currentEpoch > 0 && currentEpoch < Long.MAX_VALUE && recoveryPassphrase.size >= 16)
         val nextEpoch = currentEpoch + 1
         try {
-            val record = DesktopAutomationCrypto.CollectionKeyRecord(
-                collection, nextEpoch, java.util.Base64.getEncoder().encodeToString(newKey),
+            backupMergedAutomationCollectionKey(
+                token, ownerId, senderDeviceId, collection, nextEpoch, newKey, recoveryPassphrase,
             )
-            val backup = DesktopAutomationCrypto.encryptRecoveryArchive(ownerId, listOf(record), recoveryPassphrase)
-            storeAutomationKeyRecoveryBackup(token, senderDeviceId, backup)
         } finally { recoveryPassphrase.fill(0.toChar()) }
         val existing = runCatching { automationKeyRotationIntent(token, collection) }.getOrNull()
         val prepared = existing?.get("state")?.jsonPrimitive?.content == "prepared" &&
@@ -378,6 +371,25 @@ class AIBrainApiClient(baseUrl: String) {
     fun automationKeyRotationStatus(token: String, collection: String, epoch: Long): JsonObject {
         require(epoch > 0)
         return request("GET", "/api/v1/automation/sync/key-rotation/$collection/$epoch", token = token)
+    }
+
+    private fun backupMergedAutomationCollectionKey(
+        token: String, ownerId: String, deviceId: String, collection: String,
+        epoch: Long, collectionKey: ByteArray, recoveryPassphrase: CharArray,
+    ): JsonObject {
+        val items = automationKeyRecoveryBackups(token)["items"]?.jsonArray
+            ?: error("Recovery backup listing is incomplete")
+        val latestVersion = items.firstOrNull()?.jsonObject?.get("backup_version")
+            ?.jsonPrimitive?.longOrNull
+        val previous = if (latestVersion != null) {
+            restoreAutomationKeyRecoveryBackup(token, ownerId, latestVersion, recoveryPassphrase.copyOf())
+        } else emptyList()
+        val record = DesktopAutomationCrypto.CollectionKeyRecord(
+            collection, epoch, java.util.Base64.getEncoder().encodeToString(collectionKey),
+        )
+        val merged = (previous.filterNot { it.collection == collection } + record).sortedBy { it.collection }
+        val backup = DesktopAutomationCrypto.encryptRecoveryArchive(ownerId, merged, recoveryPassphrase)
+        return storeAutomationKeyRecoveryBackup(token, deviceId, backup)
     }
 
     fun storeAutomationKeyRecoveryBackup(
