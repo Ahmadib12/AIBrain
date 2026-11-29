@@ -83,6 +83,27 @@ class AutomationEncryptionKeyStore(context: Context) {
     }
 
     /**
+     * Builds the API registration request using the existing enrolled device
+     * Ed25519 signer. The callback must sign these exact canonical bytes with
+     * the private key corresponding to the public key already registered for
+     * this device. No alternate signing identity is accepted by this helper.
+     */
+    fun createRegistrationRequest(
+        ownerId: String,
+        deviceId: String,
+        signWithEnrolledDeviceKey: (ByteArray) -> ByteArray,
+    ): AutomationEncryptionKeyRequest {
+        val identity = getOrCreatePublicIdentity()
+        val payload = attestationPayload(ownerId, deviceId, identity.publicKeyBase64)
+        val signature = signWithEnrolledDeviceKey(payload)
+        require(signature.size == 64) { "Ed25519 device signature must be 64 bytes" }
+        return AutomationEncryptionKeyRequest(
+            public_key_b64 = identity.publicKeyBase64,
+            signature_b64 = encode(signature),
+        )
+    }
+
+    /**
      * Canonical JSON bytes signed by the already-enrolled device Ed25519 key.
      * The signer must be supplied by the existing device identity subsystem;
      * this class intentionally does not invent or substitute a signing key.
