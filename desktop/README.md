@@ -31,6 +31,7 @@ The default API URL is intentionally invalid.
 - Bounded in-memory multi-turn context (last 12 user/assistant messages); conversation text is not persisted to the session vault and is cleared on logout.
 - Account profile and active-session listing, with confirmation before revoking another owned session (the current session must be ended through logout).
 - Multi-agent plan creation using backend-provided specialist roles and 2–3 explicit subtasks, saved-plan history/status, review before execution, and explicit confirmation before execution or cancellation.
+- Personal-memory consent status, explicit consent grant, retention updates, record listing, export, individual/all-record deletion, and consent revocation with optional purge.
 - Explicit logout and server-side session revocation attempt.
 - Optional local session persistence encrypted with AES-256-GCM; key material
   is derived from a separate user-supplied vault passphrase with PBKDF2-HMAC-SHA256.
@@ -48,6 +49,6 @@ the user profile directory. Do not use an untrusted shared workstation.
 
 This first M22 slice is not feature parity with Android yet. SSE streaming,
 native OS keychain/credential-manager integration, passkey UX, multi-agent and
-memory-management screens, file attachments, offline queues, auto-updates,
+advanced memory editing/history and candidate-review screens, file attachments, offline queues, auto-updates,
 signed installers, and hardware/device acceptance remain open M22 work or
 release gates. The desktop client does not claim these capabilities are done.
