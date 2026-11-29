@@ -114,6 +114,9 @@ private class DesktopWindow : JFrame("AIBrain") {
         leftActions.add(provider)
         leftActions.add(JLabel("Speech"))
         leftActions.add(voiceProvider)
+        voiceProvider.addActionListener {
+            if (voiceTransport == null) voiceButton.isEnabled = voiceProvider.selectedItem != null
+        }
         voiceButton.addActionListener { toggleVoice() }
         leftActions.add(voiceButton)
         leftActions.add(JButton("Multi-agent").apply { addActionListener { createMultiAgentPlan() } })
@@ -225,7 +228,8 @@ private class DesktopWindow : JFrame("AIBrain") {
                     if (!isCurrentSession(currentToken, requestEpoch)) return@invokeLater
                     voiceProvider.removeAllItems()
                     names.forEach(voiceProvider::addItem)
-                    voiceButton.isEnabled = names.isNotEmpty()
+                    if (names.size != 1) voiceProvider.selectedIndex = -1
+                    voiceButton.isEnabled = names.size == 1
                     voiceButton.toolTipText = if (names.isEmpty()) {
                         "No server-side speech recognition provider is configured"
                     } else {
