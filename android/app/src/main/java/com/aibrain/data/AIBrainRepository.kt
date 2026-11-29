@@ -698,14 +698,18 @@ class AIBrainRepository(
         }
         fun field(name: String) = backup[name]?.toString()?.trim('"')
             ?: throw IllegalStateException("Recovery backup response is incomplete")
-        return AutomationKeyRecoveryCrypto.decryptArchive(
-            ownerId = ownerId,
-            recoveryPassphrase = recoveryPassphrase,
-            saltBase64 = field("salt_b64"),
-            nonceBase64 = field("nonce_b64"),
-            ciphertextBase64 = field("ciphertext_b64"),
-            expectedSha256 = field("ciphertext_sha256"),
-        )
+        return try {
+            AutomationKeyRecoveryCrypto.decryptArchive(
+                ownerId = ownerId,
+                recoveryPassphrase = recoveryPassphrase,
+                saltBase64 = field("salt_b64"),
+                nonceBase64 = field("nonce_b64"),
+                ciphertextBase64 = field("ciphertext_b64"),
+                expectedSha256 = field("ciphertext_sha256"),
+            )
+        } finally {
+            recoveryPassphrase.fill(0.toChar())
+        }
     }
 
     suspend fun automationKeyRotationStatus(
