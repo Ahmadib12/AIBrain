@@ -61,3 +61,26 @@ async def test_openai_speech_adapter_rejects_empty_and_odd_pcm() -> None:
 
     with pytest.raises(ValueError, match="PCM16"):
         await provider.transcribe(odd(), language_code="en")
+
+
+def test_openai_voice_adapter_registers_only_when_server_key_is_configured() -> None:
+    from backend.app.app_state import AppState
+    from backend.app.config import Settings
+
+    state_without_key = AppState(Settings())
+    try:
+        assert all(item.provider_id != "openai" for item in state_without_key.voice_providers.capabilities())
+    finally:
+        state_without_key.close()
+
+    state_with_key = AppState(Settings(openai_api_key="server-only-test-secret"))
+    try:
+        capability = next(
+            item for item in state_with_key.voice_providers.capabilities()
+            if item.provider_id == "openai"
+        )
+        assert capability.speech_to_text is True
+        assert capability.text_to_speech is False
+        assert capability.local_processing is False
+    finally:
+        state_with_key.close()
