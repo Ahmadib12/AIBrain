@@ -19,6 +19,8 @@ from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from backend.app.agli.contracts import DataClassification, ProcessingPreference
+
 
 class LiveTranslationStatus(str, Enum):
     ACTIVE = "active"
@@ -43,6 +45,8 @@ class LiveTranslationCreate(BaseModel):
     target_synthesis_provider_id: str = Field(min_length=1, max_length=100)
     explicit_audio_consent: bool
     max_duration_seconds: int = Field(default=300, ge=30, le=900)
+    data_classification: DataClassification = DataClassification.CONFIDENTIAL
+    processing_preference: ProcessingPreference = ProcessingPreference.LOCAL_ONLY
 
     @field_validator("source_language", "target_language")
     @classmethod
@@ -93,6 +97,18 @@ class LiveTranslationError(ValueError):
     """Sanitized session lifecycle or participant error."""
 
 
+@dataclass(frozen=True)
+class LiveTranslationRuntime:
+    role: LiveParticipantRole
+    source_language: str
+    target_language: str
+    translation_engine_id: str
+    speech_provider_id: str
+    synthesis_provider_id: str
+    data_classification: DataClassification
+    processing_preference: ProcessingPreference
+
+
 @dataclass
 class _Participant:
     user_id: str
@@ -113,6 +129,8 @@ class _LiveSession:
     target_speech_provider_id: str
     source_synthesis_provider_id: str
     target_synthesis_provider_id: str
+    data_classification: DataClassification
+    processing_preference: ProcessingPreference
     invitation_digest: bytes
     created_at: datetime
     expires_at: datetime
@@ -171,6 +189,8 @@ class LiveTranslationSessionManager:
                 target_speech_provider_id=request.target_speech_provider_id,
                 source_synthesis_provider_id=request.source_synthesis_provider_id,
                 target_synthesis_provider_id=request.target_synthesis_provider_id,
+                data_classification=request.data_classification,
+                processing_preference=request.processing_preference,
                 invitation_digest=hashlib.sha256(invitation.encode("utf-8")).digest(),
                 created_at=now,
                 expires_at=now + timedelta(seconds=request.max_duration_seconds),
@@ -210,6 +230,35 @@ class LiveTranslationSessionManager:
             if user_id not in session.participants:
                 raise LiveTranslationError("Live translation session was not found")
             return self._snapshot(session)
+
+    def runtime(self, user_id: str, session_id: UUID) -> LiveTranslationRuntime:
+        """Return the exact server-selected pipeline for one authenticated participant."""
+        with self._lock:
+            session = self._active(session_id)
+            participant = session.participants.get(user_id)
+            if participant is None or not participant.audio_consent:
+                raise LiveTranslationError("Participant audio consent is required")
+            if participant.role == LiveParticipantRole.SOURCE:
+                return LiveTranslationRuntime(
+                    role=participant.role,
+                    source_language=session.source_language,
+                    target_language=session.target_language,
+                    translation_engine_id=session.translation_engine_id,
+                    speech_provider_id=session.source_speech_provider_id,
+                    synthesis_provider_id=session.target_synthesis_provider_id,
+                    data_classification=session.data_classification,
+                    processing_preference=session.processing_preference,
+                )
+            return LiveTranslationRuntime(
+                role=participant.role,
+                source_language=session.target_language,
+                target_language=session.source_language,
+                translation_engine_id=session.translation_engine_id,
+                speech_provider_id=session.target_speech_provider_id,
+                synthesis_provider_id=session.source_synthesis_provider_id,
+                data_classification=session.data_classification,
+                processing_preference=session.processing_preference,
+            )
 
     def attach(self, user_id: str, session_id: UUID) -> tuple[_Participant, _Participant]:
         with self._lock:
