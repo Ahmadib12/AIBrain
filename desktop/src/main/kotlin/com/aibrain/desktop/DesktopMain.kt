@@ -224,6 +224,13 @@ private class DesktopWindow : JFrame("AIBrain") {
         if (!isCurrentSession(expiredToken, expectedEpoch)) return
         sessionEpoch++
         sending = false
+        liveTransport?.disconnect()
+        liveTransport = null
+        liveSessionId = null
+        liveSessionOwner = false
+        liveTalkButton.isEnabled = false
+        liveEndButton.isEnabled = false
+        liveTranslateButton.isEnabled = false
         token = null
         api = null
         runCatching { vault.clear() }
@@ -464,6 +471,7 @@ private class DesktopWindow : JFrame("AIBrain") {
 
     private fun loadVoiceProviders() {
         val currentToken = token ?: return
+        liveTranslateButton.isEnabled = true
         val requestEpoch = sessionEpoch
         val currentClient = api ?: return
         Thread {
