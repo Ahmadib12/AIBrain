@@ -471,7 +471,7 @@ async def live_translation_stream(websocket: WebSocket, session_id: UUID) -> Non
                     if current_owner.get("id") != user.get("id"):
                         await websocket.close(code=4401, reason="Authentication expired")
                         return
-                    sequence = state.agli_live_sessions.next_server_sequence(user["id"], session_id)
+                    sequence = state.agli_live_sessions.next_server_sequence(user["id"], session_id, connection_token)
                     await websocket.send_json({"type": "session.ping", "event_sequence": sequence})
                     continue
                 sequence = state.agli_live_sessions.next_server_sequence(user["id"], session_id)
