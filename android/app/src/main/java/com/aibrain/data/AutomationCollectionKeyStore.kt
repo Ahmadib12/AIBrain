@@ -5,6 +5,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import java.security.KeyStore
+import java.security.MessageDigest
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -87,8 +88,12 @@ class AutomationCollectionKeyStore(context: Context) {
         require(epoch >= 1)
     }
 
-    private fun storageKey(ownerId: String, collection: String, epoch: Long) =
-        "key:${ownerId.hashCode().toUInt().toString(16)}:$collection:$epoch"
+    private fun storageKey(ownerId: String, collection: String, epoch: Long): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest(ownerId.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+        return "key:$digest:$collection:$epoch"
+    }
 
     private fun aad(ownerId: String, collection: String, epoch: Long) =
         "aibrain.automation.collection-key.v1:$ownerId:$collection:$epoch".toByteArray(Charsets.UTF_8)
