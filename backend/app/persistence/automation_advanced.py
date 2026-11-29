@@ -225,14 +225,14 @@ class AdvancedAutomationRepository:
 
     def create_agent_proposal(self, owner_id: str, *, name: str, description: str,
                               trigger_type: str, trigger: dict, graph: dict[str, Any],
-                              planner_id: str) -> dict:
+                              planner_label: str) -> dict:
         normalized = validate_action_graph(graph)
-        if not isinstance(planner_id, str) or not 1 <= len(planner_id) <= 128:
-            raise ValueError("Planner identity is invalid")
+        if not isinstance(planner_label, str) or not 1 <= len(planner_label) <= 128:
+            raise ValueError("Planner label is invalid")
         proposal_id = str(uuid.uuid4())
         now = _now()
         payload = {"name": name, "description": description, "trigger_type": trigger_type,
-                   "trigger": trigger, "graph": normalized, "planner_id": planner_id}
+                   "trigger": trigger, "graph": normalized, "planner_label": planner_label}
         # Validate schedule and text constraints without activating or saving a workflow.
         if trigger_type not in {"interval", "once"} or not isinstance(trigger, dict):
             raise ValueError("Unsupported proposal trigger")
