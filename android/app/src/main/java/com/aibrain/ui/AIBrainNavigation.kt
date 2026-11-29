@@ -1978,14 +1978,25 @@ private fun AutomationScreen(
                             }
                             Row {
                                 Text("$nodeId · $stepStatus", modifier = Modifier.weight(1f))
-                                if (dependenciesComplete &&
-                                    (stepStatus == "awaiting_authorization" || stepStatus == "ready")) {
+                                if (dependenciesComplete && stepStatus == "awaiting_authorization") {
                                     TextButton(enabled = !busy, onClick = {
                                         perform {
                                             repository.requestAutomationStepAuthorization(id, nodeId)
                                             notice = "Gateway authorization request created. Complete its normal approval/passkey flow before execution."
                                         }
                                     }) { Text("Request approval") }
+                                }
+                                if (dependenciesComplete && stepStatus == "ready") {
+                                    TextButton(enabled = !busy, onClick = {
+                                        perform {
+                                            repository.executeAutomationStep(id, nodeId)
+                                            repository.refreshAutomationRun(id)
+                                            val updated = repository.automationRunSteps(id)["items"]?.jsonArray
+                                                ?.mapNotNull { it.jsonObject }.orEmpty()
+                                            runSteps = runSteps + (id to updated)
+                                            notice = "Read-only workflow step executed through the normal tool gateway."
+                                        }
+                                    }) { Text("Execute read-only step") }
                                 }
                             }
                         }
