@@ -47,6 +47,8 @@ class AIBrainRepository(
     private val mutex = Mutex()
 
     val online: StateFlow<Boolean> = onlineState
+    private val localConversationHistory = MutableStateFlow(conversationHistory())
+    val conversationHistoryState: StateFlow<List<ConversationTurn>> = localConversationHistory
 
     suspend fun login(email: String, password: String): String {
         return mutex.withLock {
@@ -186,11 +188,13 @@ class AIBrainRepository(
             created_at = System.currentTimeMillis(),
         )).takeLast(MAX_LOCAL_CONVERSATION_TURNS)
         sessionStore.saveConversationHistory(Json.encodeToString(updated))
+        localConversationHistory.value = updated
         return updated
     }
 
     fun clearConversationHistory() {
         sessionStore.saveConversationHistory("[]")
+        localConversationHistory.value = emptyList()
     }
 
     suspend fun plans(): List<CoordinationPlan> {
