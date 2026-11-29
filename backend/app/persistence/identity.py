@@ -367,6 +367,32 @@ class IdentityRepository:
                 (now, user_id),
             )
 
+            # M26 personal-automation data is owner-owned and must be erased
+            # explicitly before device/workflow cascades. Immutable audit/event
+            # guards permit deletion only after the account tombstone above.
+            # Delete children first so their immutability guards see the tombstone
+            # and no FK cascade is asked to erase records outside this lifecycle.
+            for table in (
+                "automation_sync_events",
+                "automation_trigger_events",
+                "automation_run_steps",
+                "automation_events",
+                "automation_workflow_graphs",
+                "automation_key_envelope_versions",
+                "automation_key_envelopes",
+                "automation_key_recovery_backups",
+                "automation_key_rotation_intents",
+                "automation_sync_state",
+                "automation_device_encryption_keys",
+                "automation_trigger_consents",
+                "automation_agent_proposals",
+                "automation_workflows",
+            ):
+                connection.execute(
+                    f"DELETE FROM {table} WHERE user_id = ?",
+                    (user_id,),
+                )
+
             # Remove integration audit and consent state after owner tombstoning.
             connection.execute(
                 "DELETE FROM devices WHERE user_id = ?",
