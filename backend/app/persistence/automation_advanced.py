@@ -516,6 +516,31 @@ class AdvancedAutomationRepository:
             source_provenance=provenance,
         )
 
+    def list_agent_proposals(self, owner_id: str, *, status: str | None = None,
+                             limit: int = 100) -> dict:
+        if status not in {None, "pending_owner_review", "approved", "rejected"}:
+            raise ValueError("Unsupported agent proposal status")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
+            raise ValueError("Proposal limit must be between 1 and 100")
+        if status is None:
+            rows = self.database.connect().execute(
+                """SELECT * FROM automation_agent_proposals
+                   WHERE user_id=? ORDER BY created_at DESC,id DESC LIMIT ?""",
+                (owner_id, limit),
+            ).fetchall()
+        else:
+            rows = self.database.connect().execute(
+                """SELECT * FROM automation_agent_proposals
+                   WHERE user_id=? AND status=? ORDER BY created_at DESC,id DESC LIMIT ?""",
+                (owner_id, status, limit),
+            ).fetchall()
+        items = []
+        for row in rows:
+            item = dict(row)
+            item["proposal"] = json.loads(item.pop("proposal_json"))
+            items.append(item)
+        return {"items": items, "count": len(items)}
+
     def get_agent_proposal(self, owner_id: str, proposal_id: str) -> dict:
         row = self.database.connect().execute(
             "SELECT * FROM automation_agent_proposals WHERE id=? AND user_id=?",
@@ -590,6 +615,28 @@ class AdvancedAutomationRepository:
                  consent_version, now),
             )
         return self.get_trigger_consent(owner_id, consent_id)
+
+    def list_trigger_consents(self, owner_id: str, *, status: str | None = None,
+                              limit: int = 100) -> dict:
+        if status not in {None, "active", "revoked"}:
+            raise ValueError("Unsupported trigger consent status")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
+            raise ValueError("Consent limit must be between 1 and 100")
+        query = "SELECT * FROM automation_trigger_consents WHERE user_id=?"
+        args: tuple = (owner_id,)
+        if status is not None:
+            query += " AND status=?"
+            args += (status,)
+        query += " ORDER BY created_at DESC,id DESC LIMIT ?"
+        args += (limit,)
+        rows = self.database.connect().execute(query, args).fetchall()
+        return {
+            "items": [
+                {**dict(row), "scopes": json.loads(row["scopes_json"])}
+                for row in rows
+            ],
+            "count": len(rows),
+        }
 
     def get_trigger_consent(self, owner_id: str, consent_id: str) -> dict:
         row = self.database.connect().execute(
