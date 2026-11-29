@@ -414,7 +414,7 @@ async def test_ephemeral_peer_relay_delivers_and_acknowledges_without_persisting
     )
     owner_lease = await store.acquire(session_id, "owner", "owner-relay-lease")
     guest_lease = await store.acquire(session_id, "relay-guest", "guest-relay-lease")
-    subscription = await store.subscribe_peer_events(session_id, "relay-guest")
+    subscription = await store.subscribe_peer_events(session_id, "relay-guest", "guest-relay-lease")
     try:
         publisher = asyncio.create_task(
             store.publish_peer_event(
@@ -434,10 +434,11 @@ async def test_ephemeral_peer_relay_delivers_and_acknowledges_without_persisting
         keys = await redis.keys("*")
         stored_values = []
         for key in keys:
-            stored_values.extend(await redis.hvals(key) if await redis.type(key) == "hash" else [])
-            value = await redis.get(key)
-            if value is not None:
-                stored_values.append(value)
+            key_type = await redis.type(key)
+            if key_type == "hash":
+                stored_values.extend(await redis.hvals(key))
+            elif key_type == "string":
+                stored_values.append(await redis.get(key))
         assert not any("bonjour" in str(value) for value in stored_values)
     finally:
         await subscription.close()
