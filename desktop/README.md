@@ -15,6 +15,7 @@ gradle test
 gradle run
 # Build a native application image (JDK jpackage)
 gradle installDist
+jpackage --type app-image --input build/install/aibrain-desktop/lib --name AIBrain --main-jar aibrain-desktop-0.1.0.jar --main-class com.aibrain.desktop.DesktopMainKt --dest build/package
 ```
 
 Configure the API origin before launch:
