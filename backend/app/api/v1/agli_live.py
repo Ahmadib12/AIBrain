@@ -284,8 +284,10 @@ async def _utterance_audio(websocket: WebSocket) -> AsyncIterator[bytes]:
 @router.websocket("/{session_id}/stream")
 async def live_translation_stream(websocket: WebSocket, session_id: UUID) -> None:
     state = get_app_state()
+    authorization = websocket.headers.get("authorization", "")
+    auth_token = authorization[7:].strip() if authorization.startswith("Bearer ") else ""
     user = _authenticated_owner(websocket)
-    if user is None:
+    if user is None or not auth_token:
         await websocket.close(code=4401, reason="Authentication required")
         return
     if not _origin_is_allowed(websocket):
@@ -330,6 +332,12 @@ async def live_translation_stream(websocket: WebSocket, session_id: UUID) -> Non
 
         async def receive_loop():
             while True:
+                try:
+                    current_owner = state.identity.resolve_token(auth_token)
+                except LookupError:
+                    raise WebSocketDisconnect(4401)
+                if current_owner.get("id") != user.get("id"):
+                    raise WebSocketDisconnect(4401)
                 result = await coordinator.translate_utterance(
                     user_id=user["id"],
                     session_id=session_id,
@@ -360,7 +368,19 @@ async def live_translation_stream(websocket: WebSocket, session_id: UUID) -> Non
 
         async def send_loop():
             while True:
-                event = await participant.outbound.get()
+                try:
+                    event = await asyncio.wait_for(participant.outbound.get(), timeout=30.0)
+                except asyncio.TimeoutError:
+                    try:
+                        current_owner = state.identity.resolve_token(auth_token)
+                    except LookupError:
+                        await websocket.close(code=4401, reason="Authentication expired")
+                        return
+                    if current_owner.get("id") != user.get("id"):
+                        await websocket.close(code=4401, reason="Authentication expired")
+                        return
+                    await websocket.send_json({"type": "session.ping"})
+                    continue
                 if event.get("type") == "audio.chunk":
                     await asyncio.wait_for(
                         websocket.send_bytes(event["bytes"]), timeout=30.0
