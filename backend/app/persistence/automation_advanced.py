@@ -454,7 +454,7 @@ class AdvancedAutomationRepository:
                 """INSERT INTO automation_sync_state
                    (user_id,device_id,collection,version,ciphertext_b64,ciphertext_sha256,updated_at)
                    VALUES (?,?,?,?,?,?,?)
-                   ON CONFLICT(user_id,device_id,collection) DO UPDATE SET
+                   ON CONFLICT(user_id,collection) DO UPDATE SET
                      version=excluded.version,ciphertext_b64=excluded.ciphertext_b64,
                      ciphertext_sha256=excluded.ciphertext_sha256,updated_at=excluded.updated_at""",
                 (owner_id, device_id, collection, version, ciphertext_b64, ciphertext_sha256, now),
@@ -475,9 +475,9 @@ class AdvancedAutomationRepository:
         if device is None or device["status"] != "active":
             raise PermissionError("An active owner device is required")
         row = self.database.connect().execute(
-            """SELECT version,ciphertext_b64,ciphertext_sha256,updated_at
-               FROM automation_sync_state WHERE user_id=? AND device_id=? AND collection=?""",
-            (owner_id, device_id, collection),
+            """SELECT version,device_id,ciphertext_b64,ciphertext_sha256,updated_at
+               FROM automation_sync_state WHERE user_id=? AND collection=?""",
+            (owner_id, collection),
         ).fetchone()
         if row is None:
             return {"version": 0, "ciphertext_b64": None}
