@@ -79,8 +79,9 @@ Migration 59 adds owner-scoped workflow definitions, immutable workflow events, 
 - Proposal graphs pass the same typed DAG validation as owner-authored graphs.
 - Explicit owner approval is required before a proposal can create a workflow.
 - The created workflow remains a draft and still requires explicit activation.
-- Agent identity, generated plan content, and prior approval do not grant tool
-  capabilities or passkey approval.
+- The planner label is caller-supplied metadata, not an authenticated agent identity.
+  Generated plan content and prior approval do not grant tool capabilities or
+  passkey approval.
 - The proposal API accepts a plan from the existing planner boundary; it does
   not claim autonomous coordinator-to-automation execution is connected.
 
