@@ -841,8 +841,12 @@ class ToolRequestRepository:
                 raise PermissionError("Tool execution attempt is no longer active")
         return self.get(user_id, request_id)
 
-    def recover_stale_execution_attempts(self, *, stale_before: str) -> int:
-        """Classify abandoned claims conservatively; never retry an operation."""
+    def recover_stale_execution_attempts(
+        self, *, stale_before: str, limit: int = 100
+    ) -> int:
+        """Classify a bounded batch of abandoned claims; never retry an operation."""
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 500:
+            raise ValueError("Recovery batch limit must be between 1 and 500")
         try:
             cutoff = datetime.fromisoformat(stale_before.replace("Z", "+00:00"))
         except (AttributeError, TypeError, ValueError) as exc:
@@ -861,9 +865,10 @@ class ToolRequestRepository:
             SELECT a.request_id, a.user_id
             FROM tool_execution_attempts AS a
             WHERE a.status = 'claimed' AND a.claimed_at < ?
-            ORDER BY a.user_id, a.request_id
+            ORDER BY a.claimed_at, a.user_id, a.request_id
+            LIMIT ?
             """,
-            (cutoff_text,),
+            (cutoff_text, limit),
         ).fetchall()
 
         recovered = 0
