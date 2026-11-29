@@ -58,6 +58,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 
 @Composable
 fun AIBrainNavigation(
@@ -631,6 +632,7 @@ private fun AccountScreen(
     passkeyAuthenticator: PasskeyAuthenticator?,
     onUnauthorized: () -> Unit,
 ) {
+    var profile by remember { mutableStateOf<Map<String, kotlinx.serialization.json.JsonElement>>(emptyMap()) }
     var sessions by remember { mutableStateOf(listOf<Map<String, kotlinx.serialization.json.JsonElement>>()) }
     var events by remember { mutableStateOf(listOf<Map<String, kotlinx.serialization.json.JsonElement>>()) }
     var pendingRevoke by remember { mutableStateOf<String?>(null) }
@@ -653,6 +655,8 @@ private fun AccountScreen(
         loading = true
         scope.launch {
             try {
+                profile = repository.accountProfile()
+                profile = repository.accountProfile()
                 sessions = repository.sessions()
                 events = repository.sessionSecurityEvents()
                 error = null
@@ -729,6 +733,10 @@ private fun AccountScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+        Text("Account")
+        val userProfile = profile["user"]?.jsonObject
+        Text("Email: ${userProfile?.get("email")?.toString()?.trim('"') ?: "Not loaded"}")
+        Text("Display name: ${userProfile?.get("display_name")?.toString()?.trim('"') ?: "Not set"}")
         Text("Account security")
         if (passkeyAuthenticator != null) {
             Text("Register a passkey")
