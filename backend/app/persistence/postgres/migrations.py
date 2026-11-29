@@ -3866,7 +3866,7 @@ MIGRATIONS: tuple[PostgresMigration, ...] = (
             ON automation_events(user_id,workflow_id,created_at,id);
 
         CREATE FUNCTION aibrain_validate_automation_workflow_immutable_fields()
-        RETURNS trigger LANGUAGE plpgsql AS $
+        RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN
             IF NEW.id IS DISTINCT FROM OLD.id
                OR NEW.user_id IS DISTINCT FROM OLD.user_id
@@ -3881,13 +3881,13 @@ MIGRATIONS: tuple[PostgresMigration, ...] = (
             END IF;
             RETURN NEW;
         END;
-        $;
+        $$;
         CREATE TRIGGER prevent_automation_workflow_definition_mutation
             BEFORE UPDATE ON automation_workflows
             FOR EACH ROW EXECUTE FUNCTION aibrain_validate_automation_workflow_immutable_fields();
 
         CREATE FUNCTION aibrain_validate_automation_run_immutable_fields()
-        RETURNS trigger LANGUAGE plpgsql AS $
+        RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN
             IF NEW.id IS DISTINCT FROM OLD.id
                OR NEW.user_id IS DISTINCT FROM OLD.user_id
@@ -3900,18 +3900,18 @@ MIGRATIONS: tuple[PostgresMigration, ...] = (
             END IF;
             RETURN NEW;
         END;
-        $;
+        $$;
         CREATE TRIGGER prevent_automation_run_snapshot_mutation
             BEFORE UPDATE ON automation_runs
             FOR EACH ROW EXECUTE FUNCTION aibrain_validate_automation_run_immutable_fields();
 
         CREATE FUNCTION aibrain_reject_automation_event_mutation()
-        RETURNS trigger LANGUAGE plpgsql AS $
+        RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN
             RAISE EXCEPTION 'automation events are immutable'
                 USING ERRCODE='23514';
         END;
-        $;
+        $$;
         CREATE TRIGGER prevent_automation_event_update
             BEFORE UPDATE ON automation_events
             FOR EACH ROW EXECUTE FUNCTION aibrain_reject_automation_event_mutation();
@@ -3929,12 +3929,12 @@ MIGRATIONS: tuple[PostgresMigration, ...] = (
                 REFERENCES automation_workflows(user_id,id) ON DELETE CASCADE
         );
         CREATE FUNCTION aibrain_reject_automation_graph_mutation()
-        RETURNS trigger LANGUAGE plpgsql AS $
+        RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN
             RAISE EXCEPTION 'automation action graphs are immutable'
                 USING ERRCODE='23514';
         END;
-        $;
+        $$;
         CREATE TRIGGER prevent_automation_graph_update
             BEFORE UPDATE ON automation_workflow_graphs
             FOR EACH ROW EXECUTE FUNCTION aibrain_reject_automation_graph_mutation();
@@ -3969,7 +3969,7 @@ MIGRATIONS: tuple[PostgresMigration, ...] = (
             ON automation_run_steps(user_id,run_id,created_at);
 
         CREATE FUNCTION aibrain_validate_automation_run_step_definition()
-        RETURNS trigger LANGUAGE plpgsql AS $
+        RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN
             IF NEW.id IS DISTINCT FROM OLD.id
                OR NEW.user_id IS DISTINCT FROM OLD.user_id
@@ -3988,7 +3988,7 @@ MIGRATIONS: tuple[PostgresMigration, ...] = (
             END IF;
             RETURN NEW;
         END;
-        $;
+        $$;
         CREATE TRIGGER prevent_automation_run_step_definition_mutation
             BEFORE UPDATE ON automation_run_steps
             FOR EACH ROW EXECUTE FUNCTION aibrain_validate_automation_run_step_definition();
@@ -4010,7 +4010,7 @@ MIGRATIONS: tuple[PostgresMigration, ...] = (
         CREATE INDEX idx_automation_step_leases_expiry
             ON automation_step_execution_leases(lease_until);
         CREATE FUNCTION aibrain_validate_automation_step_lease_owner()
-        RETURNS trigger LANGUAGE plpgsql AS $
+        RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN
             IF NOT EXISTS (
                 SELECT 1 FROM automation_run_steps s
@@ -4022,12 +4022,12 @@ MIGRATIONS: tuple[PostgresMigration, ...] = (
             END IF;
             RETURN NEW;
         END;
-        $;
+        $$;
         CREATE TRIGGER validate_automation_step_lease_owner
             BEFORE INSERT ON automation_step_execution_leases
             FOR EACH ROW EXECUTE FUNCTION aibrain_validate_automation_step_lease_owner();
         CREATE FUNCTION aibrain_reject_automation_step_lease_identity_mutation()
-        RETURNS trigger LANGUAGE plpgsql AS $
+        RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN
             IF NEW.user_id IS DISTINCT FROM OLD.user_id
                OR NEW.run_id IS DISTINCT FROM OLD.run_id
@@ -4037,7 +4037,7 @@ MIGRATIONS: tuple[PostgresMigration, ...] = (
             END IF;
             RETURN NEW;
         END;
-        $;
+        $$;
         CREATE TRIGGER prevent_automation_step_lease_identity_mutation
             BEFORE UPDATE ON automation_step_execution_leases
             FOR EACH ROW EXECUTE FUNCTION aibrain_reject_automation_step_lease_identity_mutation();
