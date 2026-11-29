@@ -37,11 +37,15 @@ from backend.app.tools.integration_runtime import (
     ReadOnlyIntegrationRuntime,
 )
 from backend.app.tools.integration_orchestrator import IntegrationAgentRunOrchestrator
+from backend.app.voice.session import VoiceSessionManager
+from backend.app.voice.registry import VoiceProviderRegistry
 
 
 class AppState:
     def __init__(self, settings: Settings) -> None:
         self.database = Database(settings.database_url)
+        self.voice_sessions = VoiceSessionManager()
+        self.voice_providers = VoiceProviderRegistry()
         # Runtime engines are registered only by trusted server composition.
         self.agli_engines = LanguageEngineRegistry()
         self.devices = DeviceRepository(self.database)
