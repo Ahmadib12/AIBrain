@@ -213,6 +213,20 @@ async def join_live_translation(
         ) from None
 
 
+@router.delete("/{session_id}/leave", response_model=LiveTranslationSnapshot)
+async def leave_live_translation(
+    session_id: UUID,
+    user: dict = Depends(get_current_user),
+) -> LiveTranslationSnapshot:
+    try:
+        return get_app_state().agli_live_sessions.leave(user["id"], session_id)
+    except LiveTranslationError:
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "LIVE_SESSION_LEAVE_REJECTED", "message": "Live session could not be left"},
+        ) from None
+
+
 @router.get("/{session_id}", response_model=LiveTranslationSnapshot)
 async def get_live_translation(
     session_id: UUID,
