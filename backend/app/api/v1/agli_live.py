@@ -56,26 +56,19 @@ def _validate_pipeline_selection(state, request: LiveTranslationCreate) -> None:
             },
         )
 
-    if request.data_classification.value in {"confidential", "sensitive"}:
-        if profile.execution_location != EngineExecutionLocation.LOCAL:
+    if profile.execution_location == EngineExecutionLocation.CLOUD:
+        if (
+            request.data_classification.value != "public"
+            or request.processing_preference != ProcessingPreference.CLOUD_ALLOWED
+            or not request.explicit_cloud_processing_consent
+        ):
             raise HTTPException(
                 status_code=403,
                 detail={
                     "code": "PROCESSING_POLICY_REJECTED",
-                    "message": "Confidential and sensitive sessions require local processing",
+                    "message": "Cloud translation requires public content, cloud-allowed preference, and separate explicit consent",
                 },
             )
-    elif request.processing_preference in {
-        ProcessingPreference.LOCAL_ONLY,
-        ProcessingPreference.LOCAL_PREFERRED,
-    } and profile.execution_location != EngineExecutionLocation.LOCAL:
-        raise HTTPException(
-            status_code=403,
-            detail={
-                "code": "PROCESSING_POLICY_REJECTED",
-                "message": "The selected engine conflicts with the local-processing preference",
-            },
-        )
 
     languages = {value.lower() for value in profile.supported_languages}
     source_base = request.source_language.split("-")[0]
