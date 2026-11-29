@@ -10,6 +10,7 @@ from backend.app.middleware import RequestBodyLimitMiddleware, SecurityHeadersMi
 from backend.app.app_state import get_app_state, reset_app_state
 from backend.app.tools.recovery import ToolExecutionRecoveryWorker
 from backend.app.persistence.memory_retention import MemoryRetentionWorker
+from backend.app.persistence.automation_worker import AutomationSchedulerWorker
 from backend.app.persistence.integration_expiry import IntegrationConnectionExpiryWorker
 from backend.app.persistence.integration_dispatch_recovery import IntegrationDispatchRecoveryWorker
 from backend.app.persistence.security_notification_transport import SmtpSecurityNotificationTransport
@@ -31,6 +32,9 @@ async def lifespan(app: FastAPI):
     )
     memory_retention_worker = MemoryRetentionWorker(
         state.memory, interval_seconds=settings.memory_retention_interval_seconds,
+    )
+    automation_worker = AutomationSchedulerWorker(
+        state.automations, interval_seconds=settings.automation_scheduler_interval_seconds,
     )
     integration_expiry_worker = IntegrationConnectionExpiryWorker(
         state.integration_connections,
@@ -63,6 +67,7 @@ async def lifespan(app: FastAPI):
         await state.startup(settings)
         await recovery_worker.start()
         await memory_retention_worker.start()
+        await automation_worker.start()
         await integration_expiry_worker.start()
         await integration_dispatch_recovery_worker.start()
         if worker_supervision is not None:
@@ -86,10 +91,13 @@ async def lifespan(app: FastAPI):
                         await integration_expiry_worker.stop()
                     finally:
                         try:
-                            await memory_retention_worker.stop()
+                            await automation_worker.stop()
                         finally:
                             try:
-                                await recovery_worker.stop()
+                                await memory_retention_worker.stop()
+                            finally:
+                                try:
+                                    await recovery_worker.stop()
                             finally:
                                 try:
                                     await state.shutdown()
