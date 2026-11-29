@@ -150,3 +150,36 @@ def test_voice_session_allows_memory_only_with_active_memory_consent(
     )
     assert response.status_code == 201
     assert response.json()["use_memory"] is True
+
+
+
+def test_voice_provider_discovery_requires_authentication(client: TestClient) -> None:
+    response = client.get("/api/v1/voice/providers")
+    assert response.status_code == 401
+
+
+def test_voice_provider_discovery_returns_capabilities_only(
+    client: TestClient,
+    auth_headers: dict[str, str],
+) -> None:
+    from backend.app.app_state import get_app_state
+    from backend.app.voice.contracts import VoiceProviderCapabilities
+    from backend.app.voice.testing import FakeSpeechToTextProvider
+
+    provider = FakeSpeechToTextProvider("A deterministic test transcript")
+    get_app_state().voice_providers.register(
+        VoiceProviderCapabilities(
+            provider_id="discovery-fake",
+            speech_to_text=True,
+            streaming_input=True,
+            supported_languages=("en",),
+        ),
+        speech_to_text=provider,
+    )
+    response = client.get("/api/v1/voice/providers", headers=auth_headers)
+    assert response.status_code == 200
+    payload = response.json()
+    entry = next(item for item in payload if item["provider_id"] == "discovery-fake")
+    assert entry["speech_to_text"] is True
+    assert "provider_secret" not in entry
+    assert "implementation" not in entry
