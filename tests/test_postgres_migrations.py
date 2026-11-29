@@ -152,6 +152,9 @@ def test_postgres_migration_stream_starts_with_identity_schema():
     assert MIGRATIONS[46].version == 47
     assert "safe_worker_reconciliation_evidence" in MIGRATIONS[46].name
     assert "agent_worker_reconciliation_events" in MIGRATIONS[46].sql
+    assert MIGRATIONS[47].version == 48
+    assert "m19_multi_agent_coordination" in MIGRATIONS[47].name
+    assert "agent_coordination_plans" in MIGRATIONS[47].sql
     assert "redrive_count" in MIGRATIONS[35].sql
     assert "claim_token" in MIGRATIONS[35].sql
     assert "security_notification_operator_events" in MIGRATIONS[35].sql

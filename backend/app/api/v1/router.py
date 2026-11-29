@@ -14,6 +14,7 @@ from backend.app.api.v1.personal import router as personal_router
 from backend.app.api.v1.tools import router as tools_router
 from backend.app.api.v1.devices import router as devices_router
 from backend.app.api.v1.security_notifications import router as security_notifications_router
+from backend.app.api.v1.multi_agent import router as multi_agent_router
 
 
 api_router = APIRouter()
@@ -31,3 +32,4 @@ api_router.include_router(agents_router)
 api_router.include_router(agent_control_router)
 api_router.include_router(agent_execution_router)
 api_router.include_router(agent_workers_router)
+api_router.include_router(multi_agent_router)

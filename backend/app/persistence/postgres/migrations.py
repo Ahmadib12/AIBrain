@@ -3633,6 +3633,94 @@ MIGRATIONS: tuple[PostgresMigration, ...] = (
             FOR EACH ROW EXECUTE FUNCTION aibrain_reject_worker_reconciliation_mutation();
         """,
     ),
+    PostgresMigration(
+        version=48,
+        name="m19_multi_agent_coordination",
+        sql="""
+        CREATE TABLE agent_coordination_plans (
+            id TEXT PRIMARY KEY,
+            owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            request_json TEXT NOT NULL CHECK (request_json::jsonb IS NOT NULL),
+            status TEXT NOT NULL CHECK (status IN
+                ('proposed','running','completed','failed','cancelled','conflicted')),
+            result_json TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+            ,UNIQUE(id, owner_id)
+        );
+        CREATE INDEX idx_agent_coordination_plans_owner
+            ON agent_coordination_plans(owner_id, created_at, id);
+        CREATE TABLE agent_coordination_subtasks (
+            id TEXT PRIMARY KEY,
+            owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            plan_id TEXT NOT NULL,
+            agent_id TEXT,
+            role_id TEXT NOT NULL,
+            title TEXT NOT NULL,
+            goal TEXT NOT NULL,
+            ordinal INTEGER NOT NULL CHECK (ordinal >= 0),
+            dependencies_json TEXT NOT NULL CHECK (dependencies_json::jsonb IS NOT NULL),
+            status TEXT NOT NULL CHECK (status IN
+                ('pending','delegated','running','completed','failed','cancelled')),
+            result_json TEXT,
+            task_id TEXT,
+            attempt_count INTEGER NOT NULL DEFAULT 0 CHECK (attempt_count >= 0),
+            max_attempts INTEGER NOT NULL DEFAULT 2 CHECK (max_attempts BETWEEN 1 AND 5),
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            FOREIGN KEY(owner_id, plan_id)
+                REFERENCES agent_coordination_plans(owner_id, id) ON DELETE CASCADE,
+            UNIQUE(plan_id, ordinal)
+        );
+        CREATE INDEX idx_agent_coordination_subtasks_plan
+            ON agent_coordination_subtasks(plan_id, ordinal);
+        CREATE TABLE agent_coordination_events (
+            id TEXT PRIMARY KEY,
+            owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            plan_id TEXT NOT NULL,
+            subtask_id TEXT,
+            event_type TEXT NOT NULL,
+            details_json TEXT NOT NULL CHECK (details_json::jsonb IS NOT NULL),
+            created_at TEXT NOT NULL,
+            FOREIGN KEY(owner_id, plan_id)
+                REFERENCES agent_coordination_plans(owner_id, id) ON DELETE CASCADE
+        );
+        CREATE INDEX idx_agent_coordination_events_plan
+            ON agent_coordination_events(owner_id, plan_id, created_at, id);
+        CREATE FUNCTION aibrain_reject_coordination_plan_mutation()
+        RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            IF NEW.id IS DISTINCT FROM OLD.id
+               OR NEW.owner_id IS DISTINCT FROM OLD.owner_id
+               OR NEW.created_at IS DISTINCT FROM OLD.created_at THEN
+                RAISE EXCEPTION 'coordination plan identity is immutable'
+                    USING ERRCODE='23514';
+            END IF;
+            RETURN NEW;
+        END;
+        $$;
+        CREATE TRIGGER prevent_agent_coordination_plan_mutation
+            BEFORE UPDATE ON agent_coordination_plans
+            FOR EACH ROW EXECUTE FUNCTION aibrain_reject_coordination_plan_mutation();
+        CREATE FUNCTION aibrain_reject_coordination_event_mutation()
+        RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            IF EXISTS (SELECT 1 FROM users u
+                       WHERE u.id=OLD.owner_id AND u.deleted_at IS NULL) THEN
+                RAISE EXCEPTION 'coordination events are immutable'
+                    USING ERRCODE='23514';
+            END IF;
+            RETURN OLD;
+        END;
+        $$;
+        CREATE TRIGGER prevent_agent_coordination_event_update
+            BEFORE UPDATE ON agent_coordination_events
+            FOR EACH ROW EXECUTE FUNCTION aibrain_reject_coordination_event_mutation();
+        CREATE TRIGGER prevent_agent_coordination_event_delete
+            BEFORE DELETE ON agent_coordination_events
+            FOR EACH ROW EXECUTE FUNCTION aibrain_reject_coordination_event_mutation();
+        """,
+    ),
 
 )
 

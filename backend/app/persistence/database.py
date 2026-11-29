@@ -3914,6 +3914,74 @@ created_at TEXT NOT NULL,
                 BEGIN SELECT RAISE(ABORT, 'worker reconciliation events may only be erased with the account'); END;
                 """
             ),
+            (
+                57,
+                """
+                CREATE TABLE agent_coordination_plans (
+                    id TEXT PRIMARY KEY,
+                    owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    request_json TEXT NOT NULL CHECK (json_valid(request_json)),
+                    status TEXT NOT NULL CHECK (status IN
+                        ('proposed','running','completed','failed','cancelled','conflicted')),
+                    result_json TEXT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                    ,UNIQUE(id, owner_id)
+                );
+                CREATE INDEX idx_agent_coordination_plans_owner
+                    ON agent_coordination_plans(owner_id, created_at, id);
+                CREATE TABLE agent_coordination_subtasks (
+                    id TEXT PRIMARY KEY,
+                    owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    plan_id TEXT NOT NULL,
+                    agent_id TEXT,
+                    role_id TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    goal TEXT NOT NULL,
+                    ordinal INTEGER NOT NULL CHECK (ordinal >= 0),
+                    dependencies_json TEXT NOT NULL CHECK (json_valid(dependencies_json)),
+                    status TEXT NOT NULL CHECK (status IN
+                        ('pending','delegated','running','completed','failed','cancelled')),
+                    result_json TEXT,
+                    task_id TEXT,
+                    attempt_count INTEGER NOT NULL DEFAULT 0 CHECK (attempt_count >= 0),
+                    max_attempts INTEGER NOT NULL DEFAULT 2 CHECK (max_attempts BETWEEN 1 AND 5),
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    FOREIGN KEY(owner_id, plan_id)
+                        REFERENCES agent_coordination_plans(owner_id, id) ON DELETE CASCADE,
+                    UNIQUE(plan_id, ordinal)
+                );
+                CREATE INDEX idx_agent_coordination_subtasks_plan
+                    ON agent_coordination_subtasks(plan_id, ordinal);
+                CREATE TABLE agent_coordination_events (
+                    id TEXT PRIMARY KEY,
+                    owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    plan_id TEXT NOT NULL,
+                    subtask_id TEXT,
+                    event_type TEXT NOT NULL,
+                    details_json TEXT NOT NULL CHECK (json_valid(details_json)),
+                    created_at TEXT NOT NULL,
+                    FOREIGN KEY(owner_id, plan_id)
+                        REFERENCES agent_coordination_plans(owner_id, id) ON DELETE CASCADE
+                );
+                CREATE INDEX idx_agent_coordination_events_plan
+                    ON agent_coordination_events(owner_id, plan_id, created_at, id);
+                CREATE TRIGGER prevent_agent_coordination_plan_mutation
+                BEFORE UPDATE ON agent_coordination_plans
+                WHEN NEW.id <> OLD.id OR NEW.owner_id <> OLD.owner_id
+                  OR NEW.created_at <> OLD.created_at
+                BEGIN SELECT RAISE(ABORT, 'coordination plan identity is immutable'); END;
+                CREATE TRIGGER prevent_agent_coordination_event_mutation
+                BEFORE UPDATE ON agent_coordination_events
+                BEGIN SELECT RAISE(ABORT, 'coordination events are immutable'); END;
+                CREATE TRIGGER prevent_agent_coordination_event_delete
+                BEFORE DELETE ON agent_coordination_events
+                WHEN EXISTS (SELECT 1 FROM users u
+                    WHERE u.id=OLD.owner_id AND u.deleted_at IS NULL)
+                BEGIN SELECT RAISE(ABORT, 'coordination events may only be erased with account deletion'); END;
+                """
+            ),
         )
 
         with self._lock:
