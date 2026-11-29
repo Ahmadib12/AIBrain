@@ -381,3 +381,17 @@ data class AutomationKeyRotationIntentRequest(
     val device_id: String,
     val from_epoch: Long,
 )
+
+@Serializable
+data class AutomationDeviceRegistrationRequest(
+    val platform: String,
+    val app_version: String,
+    val display_name: String? = null,
+    val public_key_fingerprint: String,
+)
+
+@Serializable
+data class AutomationDevicePublicKeyRequest(val public_key_b64: String)
+
+@Serializable
+data class AutomationDeviceProofRequest(val nonce: String, val signature_b64: String)
