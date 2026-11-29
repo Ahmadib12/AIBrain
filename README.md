@@ -33,10 +33,14 @@ The API is available at `http://127.0.0.1:8000`. Interactive documentation is av
 - `GET /api/v1/health` — versioned health check
 - `GET /api/v1/agli/languages` — list registered languages
 - `GET /api/v1/agli/languages/{code}` — look up a language
-- `GET /api/v1/providers` — list registered providers
-- `GET /api/v1/providers/status` — provider health monitoring status
-- `POST /api/v1/providers/health/{provider_id}` — run a provider health check
-- `POST /api/v1/providers/chat` — route a test chat request
+- `GET /api/v1/providers` — list registered providers (provider-operator credential required)
+- `GET /api/v1/providers/status` — provider health monitoring status (provider-operator credential required)
+- `GET /api/v1/providers/models` — provider/model catalog (provider-operator credential required)
+- `POST /api/v1/providers/health/{provider_id}` — run a provider health check (provider-operator credential required)
+- `POST /api/v1/providers/chat` — authenticated user chat (`Authorization: Bearer <session-token>` required)
+- `POST /api/v1/providers/chat/stream` — authenticated user streaming chat (`Authorization: Bearer <session-token>` required)
+
+Provider operator routes use the separate `X-AIBrain-Operator-Token` credential configured with `AIBRAIN_PROVIDER_OPERATOR_TOKEN`; a normal user session does not grant operator access. Chat and streaming reject missing, invalid, or revoked/expired user sessions before provider execution.
 
 ## Run tests
 
@@ -107,13 +111,13 @@ Registering a language does not claim that translation, speech recognition, or s
 
 ## Current limitations
 
-- No real external AI provider integration
-- No real provider API credentials or paid-service calls
+- External provider adapters exist, but live credential-backed provider calls have not been verified
+- No production provider credentials or paid-service calls have been verified
 - No language-detection model
 - No speech recognition or synthesis
 - No live-call or mobile functionality
 - No production deployment configuration
-- No Android or desktop application project
+- Android client foundation exists; desktop client is not yet implemented
 - No real local-model runtime
 - No real tool implementations with consequential side effects
 - No complete distributed synchronization system
