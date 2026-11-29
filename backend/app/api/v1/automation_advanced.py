@@ -188,6 +188,60 @@ async def create_step_authorization_request(
         raise HTTPException(status_code=400, detail=str(exc)) from None
 
 
+@router.post("/runs/{run_id}/steps/{node_id}/execute")
+async def execute_read_only_workflow_step(
+    run_id: str, node_id: str, user: dict = Depends(get_current_user),
+) -> dict:
+    """Explicitly execute an already-authorized read-only workflow step.
+
+    State-changing tools remain blocked until the normal gateway grows its
+    complete human/passkey execution lifecycle. This endpoint never dispatches
+    an unapproved request or bypasses the existing gateway.
+    """
+    from backend.app.api.v1.tools import _get_tool_gateway, tool_registry
+    from backend.app.tools import ToolRisk
+
+    state = get_app_state()
+    try:
+        steps = _repo().get_run_steps(user["id"], run_id)
+        if steps["run_status"] != "accepted":
+            raise PermissionError("Workflow run is not accepted")
+        step = next((item for item in steps["items"] if item["node_id"] == node_id), None)
+        if step is None:
+            raise LookupError("Workflow step not found")
+        if step["status"] != "ready" or not step["tool_request_id"]:
+            raise PermissionError("Workflow step is not ready for execution")
+        states = {item["node_id"]: item["status"] for item in steps["items"]}
+        if any(states.get(dep) != "completed" for dep in (step["dependencies"] or [])):
+            raise PermissionError("Workflow step dependencies are not complete")
+        request = state.tool_requests.get(user["id"], step["tool_request_id"])
+        contract = tool_registry.get(request["tool_id"])
+        if contract is None:
+            raise LookupError("Registered tool not found")
+        if contract.risk != ToolRisk.READ_ONLY:
+            raise PermissionError(
+                "Only read-only steps can execute here; state-changing execution remains disabled"
+            )
+        result = _get_tool_gateway().execute(
+            {"id": request["id"], "user_id": user["id"]},
+            user_id=user["id"],
+        )
+        refreshed = _repo().refresh_run_progress(user["id"], run_id, state.tool_requests)
+        return {
+            "run_id": run_id,
+            "node_id": node_id,
+            "status": "completed",
+            "result": result,
+            "steps": refreshed["items"],
+        }
+    except LookupError:
+        raise HTTPException(status_code=404, detail="Workflow step or tool request not found") from None
+    except PermissionError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+
+
 @router.post("/runs/{run_id}/refresh")
 async def refresh_run_progress(run_id: str, user: dict = Depends(get_current_user)) -> dict:
     """Reconcile workflow step states from the existing tool execution ledger."""
