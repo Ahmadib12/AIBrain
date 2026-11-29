@@ -168,17 +168,24 @@ class VoiceTurnCoordinator:
                 async def guarded_audio_output():
                     bounded_output = bounded_audio_chunks(generated_audio)
                     iterator = bounded_output.__aiter__()
-                    while True:
-                        try:
-                            chunk = await self._await_active(
-                                iterator.__anext__(),
-                                cancellation,
-                                timeout_seconds=30.0,
-                            )
-                        except StopAsyncIteration:
-                            break
-                        self._sessions.get(owner_id, session_id)
-                        yield chunk
+                    try:
+                        while True:
+                            try:
+                                chunk = await self._await_active(
+                                    iterator.__anext__(),
+                                    cancellation,
+                                    timeout_seconds=30.0,
+                                )
+                            except StopAsyncIteration:
+                                break
+                            self._sessions.get(owner_id, session_id)
+                            yield chunk
+                    finally:
+                        # Propagate client disconnect/session cancellation to the
+                        # provider iterator so it can release sockets and buffers.
+                        close = getattr(iterator, "aclose", None)
+                        if close is not None:
+                            await close()
 
                 audio_output = guarded_audio_output()
 
