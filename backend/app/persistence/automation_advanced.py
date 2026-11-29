@@ -979,6 +979,15 @@ class AdvancedAutomationRepository:
             rotation = self.key_rotation_status(owner_id, collection=collection, epoch=encryption_epoch)
             if not rotation["ready"]:
                 raise PermissionError("Every active registered device must receive this collection epoch before sync can advance")
+            if row is not None and encryption_epoch == current_epoch + 1:
+                intent = self.database.connect().execute(
+                    """SELECT 1 FROM automation_key_rotation_intents
+                       WHERE user_id=? AND collection=? AND from_epoch=?
+                         AND to_epoch=? AND state='prepared'""",
+                    (owner_id, collection, current_epoch, encryption_epoch),
+                ).fetchone()
+                if intent is None:
+                    raise PermissionError("A prepared owner rotation intent is required to advance an existing collection epoch")
             if current != base_version:
                 return {"status": "conflict", "current_version": current,
                         "current_encryption_epoch": row["encryption_epoch"] if row else None,
