@@ -33,4 +33,21 @@ jobs:
         run: gradle test
       - name: Compile desktop application
         working-directory: desktop
-        run: gradle build
+        run: gradle build installDist
+      - name: Package native application image
+        working-directory: desktop
+        shell: bash
+        run: |
+          jpackage --type app-image \
+            --input build/install/aibrain-desktop/lib \
+            --name AIBrain \
+            --main-jar aibrain-desktop-0.1.0.jar \
+            --main-class com.aibrain.desktop.DesktopMainKt \
+            --dest build/package
+      - name: Upload platform application image
+        uses: actions/upload-artifact@v4
+        with:
+          name: aibrain-desktop-${{ runner.os }}
+          path: desktop/build/package/AIBrain*
+          if-no-files-found: error
+          retention-days: 14
