@@ -1,0 +1,411 @@
+"""Authenticated two-party AGLI live translation API and WebSocket transport."""
+import asyncio
+import json
+from collections.abc import AsyncIterator
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect
+from pydantic import BaseModel, ConfigDict
+
+from backend.app.agli.contracts import (
+    EngineCapabilityState,
+    EngineExecutionLocation,
+    ProcessingPreference,
+)
+from backend.app.agli.live_pipeline import (
+    LiveTranslationCoordinator,
+    LiveTranslationPipelineError,
+)
+from backend.app.agli.live_sessions import (
+    LiveTranslationCreate,
+    LiveTranslationError,
+    LiveTranslationJoin,
+    LiveTranslationSnapshot,
+)
+from backend.app.agli.schemas import LanguageCapability
+from backend.app.api.v1.auth import get_current_user
+from backend.app.app_state import get_app_state
+
+
+router = APIRouter(prefix="/agli/live-sessions", tags=["agli-live-translation"])
+_AUDIO_INPUT_FORMAT = "pcm_s16le_16000_mono"
+_AUDIO_OUTPUT_FORMAT = "pcm_s16le_24000_mono"
+
+
+class LiveTranslationCreateResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    session: LiveTranslationSnapshot
+    invitation_token: str
+
+
+def _validate_pipeline_selection(state, request: LiveTranslationCreate) -> None:
+    registry = state.agli_engines
+    profile = registry.get_profile(
+        LanguageCapability.TEXT_TRANSLATION,
+        request.translation_engine_id,
+    )
+    if profile is None or profile.state not in {
+        EngineCapabilityState.AVAILABLE,
+        EngineCapabilityState.VERIFIED,
+    }:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "TRANSLATION_ENGINE_UNAVAILABLE",
+                "message": "The selected trusted translation engine is unavailable",
+            },
+        )
+
+    if request.data_classification.value in {"confidential", "sensitive"}:
+        if profile.execution_location != EngineExecutionLocation.LOCAL:
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "code": "PROCESSING_POLICY_REJECTED",
+                    "message": "Confidential and sensitive sessions require local processing",
+                },
+            )
+    elif request.processing_preference in {
+        ProcessingPreference.LOCAL_ONLY,
+        ProcessingPreference.LOCAL_PREFERRED,
+    } and profile.execution_location != EngineExecutionLocation.LOCAL:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "PROCESSING_POLICY_REJECTED",
+                "message": "The selected engine conflicts with the local-processing preference",
+            },
+        )
+
+    languages = {value.lower() for value in profile.supported_languages}
+    if profile.supported_language_pairs:
+        pairs = {
+            (pair.source_language.lower(), pair.target_language.lower())
+            for pair in profile.supported_language_pairs
+        }
+        required_pairs = {
+            (request.source_language, request.target_language),
+            (request.target_language, request.source_language),
+        }
+        if not required_pairs.issubset(pairs):
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "LANGUAGE_PAIR_UNSUPPORTED",
+                    "message": "The selected engine must support both translation directions",
+                },
+            )
+    elif not {
+        request.source_language,
+        request.target_language,
+    }.issubset(languages):
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "LANGUAGE_PAIR_UNSUPPORTED",
+                "message": "The selected engine does not declare both session languages",
+            },
+        )
+
+    providers = state.voice_providers
+    try:
+        providers.resolve_speech_to_text(
+            request.source_speech_provider_id,
+            language_code=request.source_language,
+        )
+        providers.resolve_speech_to_text(
+            request.target_speech_provider_id,
+            language_code=request.target_language,
+        )
+        providers.resolve_text_to_speech(
+            request.source_synthesis_provider_id,
+            language_code=request.source_language,
+        )
+        providers.resolve_text_to_speech(
+            request.target_synthesis_provider_id,
+            language_code=request.target_language,
+        )
+    except ValueError:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "SPEECH_PROVIDER_UNAVAILABLE",
+                "message": "A selected speech provider does not satisfy the session languages",
+            },
+        ) from None
+
+    if not providers.supports_audio_format(
+        request.source_speech_provider_id, _AUDIO_INPUT_FORMAT
+    ) or not providers.supports_audio_format(
+        request.target_speech_provider_id, _AUDIO_INPUT_FORMAT
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "AUDIO_FORMAT_UNSUPPORTED",
+                "message": "Both speech providers must support the negotiated input format",
+            },
+        )
+    if not providers.supports_output_audio_format(
+        request.source_synthesis_provider_id, _AUDIO_OUTPUT_FORMAT
+    ) or not providers.supports_output_audio_format(
+        request.target_synthesis_provider_id, _AUDIO_OUTPUT_FORMAT
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "AUDIO_FORMAT_UNSUPPORTED",
+                "message": "Both synthesis providers must support the negotiated output format",
+            },
+        )
+
+
+@router.post("", response_model=LiveTranslationCreateResponse, status_code=201)
+async def create_live_translation(
+    request: LiveTranslationCreate,
+    user: dict = Depends(get_current_user),
+) -> LiveTranslationCreateResponse:
+    state = get_app_state()
+    _validate_pipeline_selection(state, request)
+    try:
+        session, invitation = state.agli_live_sessions.create(user["id"], request)
+    except LiveTranslationError as error:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "LIVE_SESSION_REJECTED", "message": str(error)},
+        ) from None
+    return LiveTranslationCreateResponse(
+        session=session,
+        invitation_token=invitation,
+    )
+
+
+@router.post("/{session_id}/join", response_model=LiveTranslationSnapshot)
+async def join_live_translation(
+    session_id: UUID,
+    request: LiveTranslationJoin,
+    user: dict = Depends(get_current_user),
+) -> LiveTranslationSnapshot:
+    try:
+        return get_app_state().agli_live_sessions.join(
+            user["id"], session_id, request
+        )
+    except LiveTranslationError:
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "code": "LIVE_SESSION_JOIN_REJECTED",
+                "message": "The session is unavailable or the invitation is invalid",
+            },
+        ) from None
+
+
+@router.get("/{session_id}", response_model=LiveTranslationSnapshot)
+async def get_live_translation(
+    session_id: UUID,
+    user: dict = Depends(get_current_user),
+) -> LiveTranslationSnapshot:
+    try:
+        return get_app_state().agli_live_sessions.get(user["id"], session_id)
+    except LiveTranslationError:
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "LIVE_SESSION_NOT_FOUND", "message": "Live session not found"},
+        ) from None
+
+
+@router.delete("/{session_id}", response_model=LiveTranslationSnapshot)
+async def close_live_translation(
+    session_id: UUID,
+    user: dict = Depends(get_current_user),
+) -> LiveTranslationSnapshot:
+    try:
+        return get_app_state().agli_live_sessions.close(user["id"], session_id)
+    except LiveTranslationError:
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "LIVE_SESSION_CLOSE_REJECTED", "message": "Live session could not be closed"},
+        ) from None
+
+
+def _authenticated_owner(websocket: WebSocket) -> dict | None:
+    authorization = websocket.headers.get("authorization", "")
+    if not authorization.startswith("Bearer "):
+        return None
+    token = authorization[7:].strip()
+    if not token:
+        return None
+    try:
+        return get_app_state().identity.resolve_token(token)
+    except LookupError:
+        return None
+
+
+def _origin_is_allowed(websocket: WebSocket) -> bool:
+    origin = websocket.headers.get("origin")
+    if origin is None:
+        return True
+    try:
+        from urllib.parse import urlsplit
+        parsed = urlsplit(origin)
+        return (
+            parsed.scheme in {"https", "http"}
+            and parsed.hostname is not None
+            and parsed.hostname.lower() == (websocket.url.hostname or "").lower()
+            and (parsed.port is None or parsed.port == websocket.url.port)
+        )
+    except ValueError:
+        return False
+
+
+async def _utterance_audio(websocket: WebSocket) -> AsyncIterator[bytes]:
+    total = 0
+    frames = 0
+    while True:
+        message = await websocket.receive()
+        if message.get("type") == "websocket.disconnect":
+            raise WebSocketDisconnect(message.get("code", 1000))
+        payload = message.get("bytes")
+        if payload is not None:
+            if not payload or len(payload) > 65_536:
+                raise LiveTranslationPipelineError("Invalid audio frame")
+            total += len(payload)
+            frames += 1
+            if total > 1_440_000 or frames > 256:
+                raise LiveTranslationPipelineError("Utterance exceeded its resource limits")
+            yield payload
+            continue
+        text = message.get("text")
+        if text is None or len(text.encode("utf-8")) > 1024:
+            raise LiveTranslationPipelineError("Invalid utterance control frame")
+        try:
+            control = json.loads(text)
+        except ValueError:
+            raise LiveTranslationPipelineError("Invalid utterance control frame") from None
+        if not isinstance(control, dict) or set(control) != {"type"} or control["type"] != "utterance.end":
+            raise LiveTranslationPipelineError("Unexpected utterance control frame")
+        if frames == 0:
+            raise LiveTranslationPipelineError("An utterance must contain audio")
+        return
+
+
+@router.websocket("/{session_id}/stream")
+async def live_translation_stream(websocket: WebSocket, session_id: UUID) -> None:
+    state = get_app_state()
+    user = _authenticated_owner(websocket)
+    if user is None:
+        await websocket.close(code=4401, reason="Authentication required")
+        return
+    if not _origin_is_allowed(websocket):
+        await websocket.close(code=4403, reason="Origin is not allowed")
+        return
+    host = (websocket.url.hostname or "").lower()
+    loopback = host in {"localhost", "127.0.0.1", "::1", "testserver"}
+    if websocket.url.scheme != "wss" and not loopback:
+        await websocket.close(code=4403, reason="Secure WebSocket is required")
+        return
+
+    try:
+        participant, _peer = state.agli_live_sessions.attach(user["id"], session_id)
+    except LiveTranslationError:
+        await websocket.close(code=4404, reason="Live session unavailable")
+        return
+
+    await websocket.accept()
+    try:
+        start_text = await websocket.receive_text()
+        if len(start_text.encode("utf-8")) > 1024:
+            raise LiveTranslationPipelineError("Start frame is too large")
+        try:
+            start = json.loads(start_text)
+        except ValueError:
+            raise LiveTranslationPipelineError("Invalid start frame") from None
+        if not isinstance(start, dict) or start != {
+            "type": "start",
+            "audio_format": _AUDIO_INPUT_FORMAT,
+        }:
+            raise LiveTranslationPipelineError("Invalid start frame")
+        await websocket.send_json({"type": "ready", "audio_format": _AUDIO_INPUT_FORMAT})
+
+        coordinator = LiveTranslationCoordinator(
+            sessions=state.agli_live_sessions,
+            voice_providers=state.voice_providers,
+            language_engines=state.agli_engines,
+        )
+
+        async def receive_loop():
+            while True:
+                result = await coordinator.translate_utterance(
+                    user_id=user["id"],
+                    session_id=session_id,
+                    audio_chunks=_utterance_audio(websocket),
+                )
+                await state.agli_live_sessions.publish_to_peer(
+                    user["id"],
+                    session_id,
+                    {
+                        "type": "utterance.translated",
+                        "translated_text": result.translation.translated_text,
+                        "source_language": result.translation.source_language,
+                        "target_language": result.translation.target_language,
+                        "engine_id": result.translation.engine_id,
+                        "engine_version": result.translation.engine_version,
+                        "audio_format": _AUDIO_OUTPUT_FORMAT,
+                    },
+                )
+                async for chunk in result.audio_chunks:
+                    await state.agli_live_sessions.publish_to_peer(
+                        user["id"],
+                        session_id,
+                        {"type": "audio.chunk", "bytes": chunk},
+                    )
+                await state.agli_live_sessions.publish_to_peer(
+                    user["id"], session_id, {"type": "utterance.end"}
+                )
+
+        async def send_loop():
+            while True:
+                event = await participant.outbound.get()
+                if event.get("type") == "audio.chunk":
+                    await asyncio.wait_for(
+                        websocket.send_bytes(event["bytes"]), timeout=30.0
+                    )
+                else:
+                    await asyncio.wait_for(
+                        websocket.send_json(event), timeout=10.0
+                    )
+                if event.get("type") == "session.closed":
+                    return
+
+        receive_task = asyncio.create_task(receive_loop())
+        send_task = asyncio.create_task(send_loop())
+        done, pending = await asyncio.wait(
+            {receive_task, send_task},
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+        for task in pending:
+            task.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
+        for task in done:
+            exception = task.exception()
+            if exception is not None:
+                raise exception
+    except WebSocketDisconnect:
+        pass
+    except LiveTranslationPipelineError:
+        try:
+            await websocket.send_json({
+                "type": "error",
+                "code": "LIVE_TRANSLATION_REJECTED",
+                "message": "The utterance could not be translated",
+            })
+            await websocket.close(code=4400)
+        except RuntimeError:
+            pass
+    except Exception:
+        try:
+            await websocket.close(code=1011, reason="Live translation failed")
+        except RuntimeError:
+            pass
+    finally:
+        state.agli_live_sessions.detach(user["id"], session_id)
