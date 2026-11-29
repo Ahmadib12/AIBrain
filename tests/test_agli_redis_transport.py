@@ -11,7 +11,11 @@ from fakeredis.aioredis import FakeRedis
 
 from backend.app.agli.contracts import DataClassification, ProcessingPreference
 from backend.app.agli.live_sessions import LiveTranslationCreate, LiveTranslationError
-from backend.app.agli.redis_transport import RedisAGLILeaseStore, RedisLiveTranslationLifecycleAdapter
+from backend.app.agli.redis_transport import (
+    RedisAGLICancellationHub,
+    RedisAGLILeaseStore,
+    RedisLiveTranslationLifecycleAdapter,
+)
 
 
 @pytest_asyncio.fixture
@@ -335,3 +339,60 @@ async def test_redis_global_session_quota_is_shared_across_owners(redis_store):
     await adapter.close("global-owner-a", first.session_id)
     replacement, _ = await adapter.create("global-owner-c", request)
     assert replacement.status.value == "active"
+
+
+@pytest.mark.asyncio
+async def test_redis_cancellation_notification_cancels_local_provider_task(redis_store):
+    redis, store, _, _, _ = redis_store
+    session_id = uuid4()
+    await provision(redis, store, session_id)
+    hub = RedisAGLICancellationHub(store)
+    started = asyncio.Event()
+
+    async def provider_work():
+        await hub.register_current_task(session_id)
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            await hub.unregister_task(session_id, asyncio.current_task())
+
+    worker = asyncio.create_task(provider_work())
+    await started.wait()
+    stop = asyncio.Event()
+    watcher = asyncio.create_task(hub.watch_session(session_id, stop))
+    await asyncio.sleep(0.05)
+
+    await store.transition_session(
+        session_id=session_id, actor_id="owner", action="owner_revoke"
+    )
+
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(worker, timeout=2.0)
+    await asyncio.wait_for(watcher, timeout=2.0)
+
+
+@pytest.mark.asyncio
+async def test_redis_cancellation_watcher_detects_terminal_state_before_subscribe(redis_store):
+    redis, store, _, _, _ = redis_store
+    session_id = uuid4()
+    await provision(redis, store, session_id)
+    await store.transition_session(
+        session_id=session_id, actor_id="owner", action="owner_close"
+    )
+    hub = RedisAGLICancellationHub(store)
+    cancelled = asyncio.Event()
+
+    async def provider_work():
+        await hub.register_current_task(session_id)
+        try:
+            await cancelled.wait()
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    worker = asyncio.create_task(provider_work())
+    await asyncio.sleep(0)
+    await asyncio.wait_for(hub.watch_session(session_id, asyncio.Event()), timeout=1.0)
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(worker, timeout=1.0)
