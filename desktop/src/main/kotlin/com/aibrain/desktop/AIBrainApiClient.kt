@@ -536,6 +536,26 @@ class AIBrainApiClient(baseUrl: String) {
         return request("GET", "/api/v1/automation/sync/key-rotation/$collection/$epoch", token = token)
     }
 
+    fun createRecoveryBackupForLocalCollection(
+        token: String, ownerId: String, deviceId: String, collection: String,
+        epoch: Long, recoveryPassphrase: CharArray,
+    ): JsonObject {
+        require(ownerId.isNotBlank() && deviceId.isNotBlank() && epoch > 0)
+        require(collection.matches(Regex("[a-z][a-z0-9_-]{1,63}")))
+        require(recoveryPassphrase.size >= 16)
+        val keyStore = DesktopAutomationCollectionKeyStore.forOwner(ownerId)
+        val key = keyStore.get(ownerId, collection, epoch, recoveryPassphrase.copyOf())
+            ?: error("No local key exists for this collection and epoch")
+        return try {
+            backupMergedAutomationCollectionKey(
+                token, ownerId, deviceId, collection, epoch, key, recoveryPassphrase,
+            )
+        } finally {
+            key.fill(0)
+            recoveryPassphrase.fill(0.toChar())
+        }
+    }
+
     private fun backupMergedAutomationCollectionKey(
         token: String, ownerId: String, deviceId: String, collection: String,
         epoch: Long, collectionKey: ByteArray, recoveryPassphrase: CharArray,
