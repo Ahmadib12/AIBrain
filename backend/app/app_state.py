@@ -20,6 +20,7 @@ from backend.app.agli.redis_transport import (
     RedisAsyncLiveTranslationTransportAdapter,
 )
 from backend.app.agli.call_bridge import CallAudioBridgeRegistry
+from backend.app.automation.trigger_verifier import DeviceTriggerEventVerifier
 from backend.app.auth.webauthn_service import WebAuthnService
 from backend.app.persistence.database import Database
 from backend.app.persistence.automation import AutomationRepository
@@ -174,7 +175,10 @@ class AppState:
         )
         self.memory = MemoryRepository(self.database)
         self.automations = AutomationRepository(self.database)
-        self.automation_advanced = AdvancedAutomationRepository(self.database, self.automations)
+        self.automation_advanced = AdvancedAutomationRepository(
+            self.database, self.automations,
+            trigger_event_verifier=DeviceTriggerEventVerifier(self.database),
+        )
         self.learning = BehavioralLearningRepository(self.database)
         self.agents = AgentRepository(self.database)
         self.agent_control = AgentControlRepository(self.database)
