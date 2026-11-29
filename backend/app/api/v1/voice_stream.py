@@ -3,6 +3,7 @@
 Audio is accepted only as binary frames. Control messages are small JSON text
 frames. The bearer token is accepted only in the Authorization header.
 """
+import asyncio
 import json
 from collections.abc import AsyncIterator
 from uuid import UUID
@@ -162,7 +163,7 @@ async def stream_voice_turn(websocket: WebSocket, session_id: UUID) -> None:
         })
         if result.audio_chunks is not None:
             async for chunk in result.audio_chunks:
-                await websocket.send_bytes(chunk)
+                await asyncio.wait_for(websocket.send_bytes(chunk), timeout=30.0)
         await websocket.send_json({"type": "turn.end"})
     except WebSocketDisconnect:
         return
