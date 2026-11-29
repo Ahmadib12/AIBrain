@@ -53,6 +53,7 @@ def test_provider_health_check(client: TestClient,
 def test_provider_chat(client: TestClient) -> None:
     response = client.post(
         "/api/v1/providers/chat",
+        headers=auth_headers,
         json={"messages": [{"role": "user", "content": "Hello"}]},
     )
 
@@ -66,6 +67,7 @@ def test_provider_chat(client: TestClient) -> None:
 def test_provider_chat_unknown_provider(client: TestClient) -> None:
     response = client.post(
         "/api/v1/providers/chat",
+        headers=auth_headers,
         json={
             "messages": [{"role": "user", "content": "Hello"}],
             "provider": "missing",
@@ -79,6 +81,7 @@ def test_provider_chat_unknown_provider(client: TestClient) -> None:
 def test_provider_chat_invalid_model(client: TestClient) -> None:
     response = client.post(
         "/api/v1/providers/chat",
+        headers=auth_headers,
         json={
             "messages": [{"role": "user", "content": "Hello"}],
             "provider": "mock",
@@ -103,10 +106,12 @@ def test_provider_chat_invalid_model(client: TestClient) -> None:
 )
 def test_provider_chat_metadata_is_validated_safely(
     client: TestClient,
+    auth_headers: dict[str, str],
     metadata: dict,
 ) -> None:
     response = client.post(
         "/api/v1/providers/chat",
+        headers=auth_headers,
         json={
             "messages": [{"role": "user", "content": "Hello"}],
             "metadata": metadata,
@@ -119,6 +124,7 @@ def test_provider_chat_metadata_is_validated_safely(
 
 def test_provider_chat_exhaustion_has_no_routing_or_exception_details(
     client: TestClient,
+    auth_headers: dict[str, str],
     monkeypatch,
 ) -> None:
     async def unavailable_health_check(self):
@@ -140,6 +146,7 @@ def test_provider_chat_exhaustion_has_no_routing_or_exception_details(
 
     response = client.post(
         "/api/v1/providers/chat",
+        headers=auth_headers,
         json={"messages": [{"role": "user", "content": "Hello"}]},
     )
 
@@ -151,6 +158,7 @@ def test_provider_chat_exhaustion_has_no_routing_or_exception_details(
 
 def test_provider_health_exception_is_structured(
     client: TestClient,
+    auth_headers: dict[str, str],
     operator_headers: dict[str, str],
     monkeypatch,
 ) -> None:
@@ -177,6 +185,7 @@ def test_provider_health_exception_is_structured(
 
 def test_provider_reported_unavailable_is_structured(
     client: TestClient,
+    auth_headers: dict[str, str],
     operator_headers: dict[str, str],
     monkeypatch,
 ) -> None:
@@ -213,6 +222,7 @@ async def test_provider_health_cancellation_is_propagated(monkeypatch) -> None:
 
 def test_provider_health_timeout_is_structured(
     client: TestClient,
+    auth_headers: dict[str, str],
     operator_headers: dict[str, str],
     monkeypatch,
 ) -> None:
