@@ -437,6 +437,7 @@ class AIBrainRepositoryTest {
 private class InMemorySessionStorage : SessionStorage {
     private var accessToken: String? = null
     private var localDraft: String = ""
+    private var localHistory: String = "[]"
 
     override fun saveToken(token: String) {
         accessToken = token
@@ -447,6 +448,7 @@ private class InMemorySessionStorage : SessionStorage {
     override fun clear() {
         accessToken = null
         localDraft = ""
+        localHistory = "[]"
     }
 
     override fun saveDraft(draft: String) {
@@ -458,4 +460,10 @@ private class InMemorySessionStorage : SessionStorage {
     override fun clearDraft() {
         localDraft = ""
     }
+
+    override fun saveConversationHistory(history: String) {
+        localHistory = history
+    }
+
+    override fun conversationHistory(): String = localHistory
 }
