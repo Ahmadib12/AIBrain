@@ -81,6 +81,58 @@ async def prepare_run(run_id: str, user: dict = Depends(get_current_user)) -> di
 
 
 
+@router.post("/runs/{run_id}/steps/{node_id}/authorization-request", status_code=201)
+async def create_step_authorization_request(
+    run_id: str, node_id: str, user: dict = Depends(get_current_user)
+) -> dict:
+    """Create a normal tool-gateway request for one step; never dispatch it."""
+    from backend.app.api.v1.tools import _get_tool_gateway, tool_registry
+
+    try:
+        steps = _repo().get_run_steps(user["id"], run_id)
+        step = next((item for item in steps["items"] if item["node_id"] == node_id), None)
+        if step is None:
+            raise LookupError("Automation step not found")
+        if step["tool_request_id"]:
+            request = get_app_state().tool_requests.get(
+                user["id"], step["tool_request_id"]
+            )
+            return {
+                "run_id": run_id, "node_id": node_id,
+                "tool_request_id": request["id"],
+                "tool_status": request["status"], "reused": True,
+                "dispatch_started": False,
+            }
+        contract = tool_registry.get(step["tool_id"])
+        if contract is None:
+            raise LookupError("Tool is not registered in the application gateway")
+        proposal = _get_tool_gateway().propose(
+            user["id"], tool_id=step["tool_id"], arguments=step["arguments"]
+        )
+        bound = _repo().bind_step_tool_request(
+            user["id"], run_id, node_id, proposal["id"]
+        )
+        return {
+            "run_id": run_id, "node_id": node_id,
+            "tool_request_id": proposal["id"],
+            "tool_status": proposal["status"],
+            "step_status": next(
+                item["status"] for item in bound["items"] if item["node_id"] == node_id
+            ),
+            "authorization_policy": (
+                "read_only" if contract.risk.value == "read_only" else "passkey"
+            ),
+            "dispatch_started": False,
+            "note": "This request uses the existing tool gateway. It is not workflow execution approval.",
+        }
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from None
+    except PermissionError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+
+
 @router.post("/runs/{run_id}/cancel")
 async def cancel_run(run_id: str, user: dict = Depends(get_current_user)) -> dict:
     try:
