@@ -867,6 +867,18 @@ class RedisAGLIWebSocketPeerConnection:
             self._closed = True
             raise LiveTranslationError("AGLI shared transport lease renewal failed") from exc
 
+    async def accept_client_sequence(self, sequence: int) -> int:
+        if self._closed:
+            raise LiveTranslationError("AGLI shared transport is closed")
+        return await self._store.accept_client_sequence(self.lease, sequence)
+
+    async def next_server_sequence(self, *, terminal: bool = False) -> int:
+        if self._closed and not terminal:
+            raise LiveTranslationError("AGLI shared transport is closed")
+        return await self._store.allocate_server_sequence(
+            self.lease, terminal=terminal
+        )
+
     async def publish(self, event: dict) -> int:
         if self._closed:
             raise LiveTranslationError("AGLI shared transport is closed")
