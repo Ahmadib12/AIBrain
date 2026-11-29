@@ -330,6 +330,69 @@ data: {"content":"world","provider_id":"mock","model_id":"mock-v1","done":true,"
         }
     }
 
+    @Test fun submitsWebAuthnRegistrationAndAuthenticationCeremonyPayloadsToBackend() {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val calls = mutableListOf<String>()
+        server.createContext("/api/v1/auth/passkeys/registration/options") { exchange ->
+            assertEquals("POST", exchange.requestMethod)
+            assertEquals("Bearer ceremony-token", exchange.requestHeaders.getFirst("Authorization"))
+            val body = exchange.requestBody.readBytes().toString(StandardCharsets.UTF_8)
+            assertTrue(body.contains("\"password\":\"account-password\""))
+            calls += "registration-options"
+            val response = """{"challenge_record_id":"registration-challenge","options":{"challenge":"abc"}}"""
+            exchange.sendResponseHeaders(200, response.toByteArray().size.toLong())
+            exchange.responseBody.use { it.write(response.toByteArray()) }
+        }
+        server.createContext("/api/v1/auth/passkeys/registration/verify") { exchange ->
+            assertEquals("Bearer ceremony-token", exchange.requestHeaders.getFirst("Authorization"))
+            val body = exchange.requestBody.readBytes().toString(StandardCharsets.UTF_8)
+            assertTrue(body.contains("\"challenge_record_id\":\"registration-challenge\""))
+            assertTrue(body.contains("\"credential\":{\"id\":\"credential-id\"}"))
+            calls += "registration-verify"
+            val response = """{"passkey":{"id":"record-1","name":"Desktop"}}"""
+            exchange.sendResponseHeaders(200, response.toByteArray().size.toLong())
+            exchange.responseBody.use { it.write(response.toByteArray()) }
+        }
+        server.createContext("/api/v1/auth/passkeys/authentication/options") { exchange ->
+            val body = exchange.requestBody.readBytes().toString(StandardCharsets.UTF_8)
+            assertTrue(body.contains("\"email\":\"test@example.com\""))
+            calls += "authentication-options"
+            val response = """{"challenge_record_id":"authentication-challenge","options":{"challenge":"def"}}"""
+            exchange.sendResponseHeaders(200, response.toByteArray().size.toLong())
+            exchange.responseBody.use { it.write(response.toByteArray()) }
+        }
+        server.createContext("/api/v1/auth/passkeys/authentication/verify") { exchange ->
+            val body = exchange.requestBody.readBytes().toString(StandardCharsets.UTF_8)
+            assertTrue(body.contains("\"challenge_record_id\":\"authentication-challenge\""))
+            assertTrue(body.contains("\"assertion\":{\"id\":\"credential-id\"}"))
+            calls += "authentication-verify"
+            val response = """{"access_token":"passkey-session-token","user":{}}"""
+            exchange.sendResponseHeaders(200, response.toByteArray().size.toLong())
+            exchange.responseBody.use { it.write(response.toByteArray()) }
+        }
+        server.start()
+        try {
+            val client = AIBrainApiClient("http://127.0.0.1:" + server.address.port)
+            val registration = client.passkeyRegistrationOptions("ceremony-token", "account-password".toCharArray())
+            assertEquals("registration-challenge", registration["challenge_record_id"]?.jsonPrimitive?.content)
+            val credential = buildJsonObject { put("id", "credential-id") }
+            assertEquals("Desktop", client.verifyPasskeyRegistration(
+                "ceremony-token", "registration-challenge", credential, "Desktop"
+            )["passkey"]?.jsonObject?.get("name")?.jsonPrimitive?.content)
+            val authentication = client.passkeyAuthenticationOptions("test@example.com")
+            assertEquals("authentication-challenge", authentication["challenge_record_id"]?.jsonPrimitive?.content)
+            assertEquals("passkey-session-token", client.verifyPasskeyAuthentication(
+                "test@example.com", "authentication-challenge", credential
+            ))
+            assertEquals(listOf(
+                "registration-options", "registration-verify",
+                "authentication-options", "authentication-verify",
+            ), calls)
+        } finally {
+            server.stop(0)
+        }
+    }
+
     @Test fun unauthorizedResponsesBecomeSessionExpired() {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         server.createContext("/api/v1/providers/catalog") { exchange ->
