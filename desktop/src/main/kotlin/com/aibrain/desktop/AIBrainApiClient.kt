@@ -903,6 +903,66 @@ class AIBrainApiClient(baseUrl: String) {
         )
     }
 
+    fun createDeviceAutomationTriggerConsent(
+        token: String, deviceId: String, workflowId: String, scope: String,
+    ): JsonObject {
+        require(deviceId.matches(Regex("[0-9a-fA-F-]{36}")) && workflowId.isNotBlank())
+        require(scope.matches(Regex("[a-z][a-z0-9_.:-]{1,95}")))
+        val body = buildJsonObject {
+            put("source_type", "device")
+            put("source_id", deviceId)
+            put("scopes", buildJsonArray { add(JsonPrimitive(scope)) })
+            put("consent_version", "1")
+            put("workflow_id", workflowId)
+        }
+        return request("POST", "/api/v1/automation/trigger-consents", body, token)
+    }
+
+    fun submitSignedDeviceAutomationTriggerEvent(
+        token: String, ownerId: String, deviceId: String, consentId: String,
+        scope: String, identity: DesktopDeviceIdentityVault.Identity, provenance: JsonObject,
+    ): JsonObject {
+        val eventId = java.util.UUID.randomUUID().toString()
+        val issuedAt = java.time.OffsetDateTime.now(java.time.ZoneOffset.UTC).format(
+            java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSSSSSxxx"),
+        )
+        val payload = buildJsonObject {
+            put("version", 1)
+            put("owner_id", ownerId)
+            put("consent_id", consentId)
+            put("device_id", deviceId)
+            put("scope", scope)
+            put("source_event_id", eventId)
+            put("issued_at", issuedAt)
+            put("provenance", provenance)
+        }
+        val signature = identity.sign(canonicalJson(payload).toByteArray(Charsets.UTF_8))
+        val signatureB64 = java.util.Base64.getEncoder().encodeToString(signature)
+        signature.fill(0)
+        val body = buildJsonObject {
+            put("consent_id", consentId)
+            put("scope", scope)
+            put("source_event_id", eventId)
+            put("provenance", provenance)
+            put("signed_event", buildJsonObject {
+                put("device_id", deviceId)
+                put("issued_at", issuedAt)
+                put("nonce", eventId)
+                put("signature_b64", signatureB64)
+            })
+        }
+        return request("POST", "/api/v1/automation/trigger-events", body, token)
+    }
+
+    private fun canonicalJson(element: JsonElement): String = when (element) {
+        is JsonObject -> element.keys.sorted().joinToString(prefix = "{", postfix = "}") { key ->
+            "${json.encodeToString(JsonPrimitive.serializer(), JsonPrimitive(key))}:${canonicalJson(element.getValue(key))}"
+        }
+        is JsonArray -> element.joinToString(prefix = "[", postfix = "]") { canonicalJson(it) }
+        is JsonPrimitive -> if (element.isString) json.encodeToString(JsonPrimitive.serializer(), element) else element.content
+        else -> "null"
+    }
+
     fun automationTriggerConsents(token: String, status: String? = "active"): List<JsonObject> {
         require(status == null || status in setOf("active", "revoked"))
         val suffix = status?.let { "?status=$it" } ?: ""
