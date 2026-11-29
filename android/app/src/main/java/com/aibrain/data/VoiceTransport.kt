@@ -37,6 +37,7 @@ class VoiceTransport(
     @Volatile private var socket: WebSocket? = null
     @Volatile private var recorder: AudioRecord? = null
     @Volatile private var captureThread: Thread? = null
+    @Volatile private var sessionId: String? = null
 
     fun start() {
         require(token.isNotBlank()) { "An authenticated session is required" }
@@ -55,7 +56,7 @@ class VoiceTransport(
                 .header("Authorization", "Bearer $token")
                 .post(createBody)
                 .build()
-            val sessionId = client.newCall(createRequest).execute().use { response ->
+            val createdSessionId = client.newCall(createRequest).execute().use { response ->
                 if (!response.isSuccessful) {
                     throw IllegalStateException("Could not create voice session (HTTP ${response.code})")
                 }
@@ -63,9 +64,10 @@ class VoiceTransport(
                 Json.parseToJsonElement(body).jsonObject["session_id"]?.jsonPrimitive?.content
                     ?: error("Voice session response was invalid")
             }
+            sessionId = createdSessionId
             val wsUrl = base.replaceFirst("https://", "wss://")
                 .replaceFirst("http://", "ws://") +
-                "/api/v1/voice/sessions/$sessionId/stream"
+                "/api/v1/voice/sessions/$createdSessionId/stream"
             val request = Request.Builder()
                 .url(wsUrl)
                 .header("Authorization", "Bearer $token")
@@ -90,6 +92,7 @@ class VoiceTransport(
                         "turn.end" -> {
                             stopCapture()
                             socket = null
+                            sessionId = null
                             onStatus("Voice turn complete")
                             onComplete()
                         }
@@ -128,7 +131,9 @@ class VoiceTransport(
         stopped.set(true)
         stopCapture()
         socket?.close(1000, "User cancelled")
+        sessionId?.let(::closeRemoteSession)
         socket = null
+        sessionId = null
         onStatus("Voice turn cancelled")
         onComplete()
     }
@@ -183,6 +188,16 @@ class VoiceTransport(
         }
     }
 
+    private fun closeRemoteSession(id: String) {
+        runCatching {
+            val request = Request.Builder()
+                .url("$base/api/v1/voice/sessions/$id")
+                .header("Authorization", "Bearer $token")
+                .delete()
+                .build()
+            client.newCall(request).execute().close()
+        }
+    }
     private fun stopCapture() {
         val active = recorder
         recorder = null
