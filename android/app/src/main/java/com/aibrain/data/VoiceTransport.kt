@@ -51,6 +51,9 @@ class VoiceTransport(
             baseUri.scheme == "https" ||
                 (baseUri.scheme == "http" && baseUri.host in setOf("localhost", "127.0.0.1", "::1")),
         ) { "Voice transport requires HTTPS outside loopback" }
+        require(baseUri.path.isNullOrEmpty() || baseUri.path == "/") {
+            "Voice API base URL must be an origin only"
+        }
         require(baseUri.userInfo == null && baseUri.query == null && baseUri.fragment == null) {
             "Voice API base URL must not contain credentials, query, or fragment"
         }
@@ -152,8 +155,12 @@ class VoiceTransport(
                             audioTrack = output
                         }
                         val chunk = bytes.toByteArray()
-                        val written = output.write(chunk, 0, chunk.size, AudioTrack.WRITE_BLOCKING)
-                        check(written >= 0) { "Audio output failed" }
+                        var offset = 0
+                        while (offset < chunk.size) {
+                            val written = output.write(chunk, offset, chunk.size - offset, AudioTrack.WRITE_BLOCKING)
+                            check(written > 0) { "Audio output failed" }
+                            offset += written
+                        }
                     } catch (failure: Throwable) {
                         onError("Could not play the assistant voice response")
                         stopPlayback()
