@@ -260,6 +260,23 @@ class AIBrainRepository(
         return authenticated { token -> api.deleteMemory(authorization(token), memoryId) }
     }
 
+    suspend fun sessions(): List<Map<String, kotlinx.serialization.json.JsonElement>> {
+        return authenticated { token -> api.sessions(authorization(token)) }
+    }
+
+    suspend fun revokeSession(
+        sessionRef: String,
+    ): Map<String, kotlinx.serialization.json.JsonElement> {
+        require(sessionRef.isNotBlank()) { "Session reference is required" }
+        return authenticated { token ->
+            api.revokeSession(authorization(token), sessionRef)
+        }
+    }
+
+    suspend fun sessionSecurityEvents(): List<Map<String, kotlinx.serialization.json.JsonElement>> {
+        return authenticated { token -> api.sessionSecurityEvents(authorization(token)) }
+    }
+
     suspend fun logout() {
         val token = sessionStore.token()
         try {
