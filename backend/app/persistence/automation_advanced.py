@@ -361,6 +361,33 @@ class AdvancedAutomationRepository:
                 )
         return self.get_run_steps(owner_id, run_id)
 
+    def reconcile_accepted_runs(self, tool_requests, *, limit: int = 100) -> int:
+        """Refresh accepted prepared runs from the authoritative tool ledger.
+
+        This worker is deliberately reconciliation-only. It cannot create
+        authorization requests, approve tools, dispatch providers, or retry an
+        unknown outcome. Owner actions remain required for each step.
+        """
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 500:
+            raise ValueError("Reconciliation limit must be between 1 and 500")
+        rows = self.database.connect().execute(
+            """SELECT r.user_id,r.id
+               FROM automation_runs r
+               WHERE r.status='accepted'
+                 AND EXISTS (
+                     SELECT 1 FROM automation_run_steps s
+                     WHERE s.user_id=r.user_id AND s.run_id=r.id
+                       AND s.status NOT IN ('completed','failed','blocked','cancelled')
+                 )
+               ORDER BY r.created_at,r.id LIMIT ?""",
+            (limit,),
+        ).fetchall()
+        reconciled = 0
+        for row in rows:
+            self.refresh_run_progress(row["user_id"], row["id"], tool_requests)
+            reconciled += 1
+        return reconciled
+
     def cancel_run(self, owner_id: str, run_id: str) -> dict:
         """Cancel unstarted workflow intents; never conceal a possibly-running action."""
         with self.database.transaction(immediate=True):
