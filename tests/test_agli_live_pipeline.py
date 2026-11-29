@@ -138,7 +138,7 @@ def test_live_pipeline_rejects_wrong_language_transcript():
         )
 
     speech.transcribe = wrong_language
-    with pytest.raises(LiveTranslationPipelineError, match="capability is unavailable"):
+    with pytest.raises(LiveTranslationPipelineError, match="Speech language does not match"):
         asyncio.run(
             coordinator.translate_utterance(
                 user_id="owner",
