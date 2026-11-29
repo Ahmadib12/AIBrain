@@ -5,6 +5,7 @@ routes. Adapters are resolved only from an application-configured trusted
 registry, never supplied by an untrusted dispatch caller.
 """
 from typing import Any
+from datetime import datetime, timedelta, timezone
 
 from backend.app.persistence.tool_requests import ToolRequestRepository
 from backend.app.tools.contracts import (
@@ -254,6 +255,26 @@ class ExternalToolDispatcher:
         capabilities = adapter.capabilities
         if not capabilities.supports_outcome_lookup:
             raise PermissionError("Adapter does not support outcome lookup")
+        if capabilities.idempotency_retention_seconds is None:
+            raise PermissionError(
+                "Provider lookup is unavailable without a declared idempotency retention window"
+            )
+        created_at = binding.get("created_at")
+        try:
+            binding_created = datetime.fromisoformat(
+                created_at.replace("Z", "+00:00")
+            )
+        except (AttributeError, TypeError, ValueError) as exc:
+            raise PermissionError("Persisted dispatch binding timestamp is invalid") from exc
+        if binding_created.tzinfo is None or binding_created.utcoffset() is None:
+            raise PermissionError("Persisted dispatch binding timestamp must include a timezone")
+        lookup_deadline = binding_created.astimezone(timezone.utc) + timedelta(
+            seconds=capabilities.idempotency_retention_seconds
+        )
+        if datetime.now(timezone.utc) >= lookup_deadline:
+            raise PermissionError(
+                "Provider idempotency retention has expired; lookup cannot safely establish the outcome"
+            )
         snapshot = _capability_snapshot(adapter)
         if (
             binding["adapter_id"] != capabilities.adapter_id
