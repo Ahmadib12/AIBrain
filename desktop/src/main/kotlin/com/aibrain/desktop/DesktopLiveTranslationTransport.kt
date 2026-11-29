@@ -250,7 +250,25 @@ class DesktopLiveTranslationTransport(
                             ready.set(true)
                             onStatus("Connected — hold a conversation using Push to talk")
                         }
-                        "waiting" -> onStatus("Waiting for the other participant to connect…")
+                        "waiting" -> {
+                            ready.set(false)
+                            capturing.set(false)
+                            stopMicrophone()
+                            stopPlayback()
+                            onStatus("Waiting for the other participant to connect…")
+                        }
+                        "peer.disconnected" -> {
+                            ready.set(false)
+                            capturing.set(false)
+                            stopMicrophone()
+                            stopPlayback()
+                            onStatus("Other participant disconnected — waiting for them to reconnect")
+                        }
+                        "peer.connected" -> {
+                            ready.set(true)
+                            onStatus("Connected — the other participant reconnected; ready for translation")
+                        }
+                        "session.ping" -> Unit
                         "utterance.translated" -> {
                             event["translated_text"]?.jsonPrimitive?.contentOrNull?.let(onTranslatedText)
                             onStatus("Translated audio is being delivered to the other participant")
