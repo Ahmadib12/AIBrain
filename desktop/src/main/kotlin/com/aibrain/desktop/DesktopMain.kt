@@ -170,6 +170,7 @@ private class DesktopWindow : JFrame("AIBrain") {
                     api = client; token = newToken; status.text = "Signed in"
                     password.text = ""; vaultPassphrase.text = ""
                     loadProviders()
+                    loadVoiceProviders()
                     transcript.append("Connected to AIBrain. Your session is encrypted locally.\n")
                     busy(false)
                 }
@@ -317,7 +318,7 @@ private class DesktopWindow : JFrame("AIBrain") {
                     if (isCurrentSession(currentToken, requestEpoch)) {
                         voiceTransport = null
                         voiceButton.text = "Push to talk"
-                        voiceButton.isEnabled = voiceProvider.itemCount > 0
+                        voiceButton.isEnabled = voiceProvider.selectedItem != null
                         status.text = "Voice unavailable"
                         showError(IllegalStateException(message))
                     }
