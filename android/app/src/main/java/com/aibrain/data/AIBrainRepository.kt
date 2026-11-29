@@ -473,6 +473,14 @@ class AIBrainRepository(
         }
     }
 
+    suspend fun ownedDevices(): List<kotlinx.serialization.json.JsonObject> =
+        authenticated { token -> api.ownedDevices(authorization(token)) }
+
+    suspend fun revokeOwnedDevice(deviceId: String): kotlinx.serialization.json.JsonObject {
+        require(deviceId.matches(Regex("[0-9a-fA-F-]{36}")))
+        return authenticated { token -> api.revokeOwnedDevice(authorization(token), deviceId) }
+    }
+
     suspend fun registerLocalAutomationEncryptionKey(
         ownerId: String,
         deviceId: String,
