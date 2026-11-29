@@ -4,7 +4,7 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from uuid import UUID
 
-from backend.app.intelligence.core import CentralIntelligenceCore
+from backend.app.intelligence.core import CentralIntelligenceCore, OrchestrationCore
 from backend.app.intelligence.memory_context import MemoryContextAssembler
 from backend.app.intelligence.schemas import (
     ContextRole,
@@ -14,11 +14,8 @@ from backend.app.intelligence.schemas import (
     ResponseStatus,
 )
 from backend.app.persistence.memory import MemoryRepository
-from backend.app.voice.providers import (
-    SpeechRecognitionResult,
-    bounded_audio_chunks,
-)
-from backend.app.voice.registry import VoiceProviderRegistry, VoiceProviderError
+from backend.app.voice.providers import SpeechRecognitionResult, bounded_audio_chunks
+from backend.app.voice.registry import VoiceProviderError, VoiceProviderRegistry
 from backend.app.voice.session import VoiceSessionError, VoiceSessionManager
 
 
@@ -65,10 +62,9 @@ class VoiceTurnCoordinator:
                 speech_provider_id,
                 language_code=session.language_code,
             )
-            bounded_input = bounded_audio_chunks(audio_chunks)
             transcript = await asyncio.wait_for(
                 speech_provider.transcribe(
-                    bounded_input,
+                    bounded_audio_chunks(audio_chunks),
                     language_code=session.language_code,
                 ),
                 timeout=30.0,
@@ -77,6 +73,9 @@ class VoiceTurnCoordinator:
             transcript = SpeechRecognitionResult.model_validate(
                 transcript.model_dump()
             )
+            if not transcript.is_final:
+                raise VoiceTurnError("A final speech transcript is required")
+
             memory_context = None
             if session.use_memory:
                 if self._memory is None:
@@ -102,19 +101,16 @@ class VoiceTurnCoordinator:
             if memory_context is None:
                 response = await core.process(request)
             else:
-                # The existing orchestration core owns how approved memory is
-                # passed to providers. Other core implementations fail closed.
-                from backend.app.intelligence.core import OrchestrationCore
-                if not transcript.is_final:
-                raise VoiceTurnError("A final speech transcript is required")
-            if not isinstance(core, OrchestrationCore):
+                if not isinstance(core, OrchestrationCore):
                     raise VoiceTurnError("Approved memory context is unavailable")
                 response = await core.process(request, memory_context=memory_context)
 
             audio_output = None
             if speech_output_provider_id is not None:
                 if response.status != ResponseStatus.COMPLETED or not response.content:
-                    raise VoiceTurnError("Speech output requires a completed assistant response")
+                    raise VoiceTurnError(
+                        "Speech output requires a completed assistant response"
+                    )
                 output_provider = self._providers.resolve_text_to_speech(
                     speech_output_provider_id,
                     language_code=session.language_code,
@@ -141,8 +137,9 @@ class VoiceTurnCoordinator:
                         ) from None
 
                 audio_output = guarded_audio_output()
-            # Re-check after slow provider/core work. A logout, close, or TTL
-            # expiry during the turn prevents stale output from being delivered.
+
+            # A logout, close, or TTL expiry during slow provider/core work
+            # prevents stale output from being delivered.
             self._sessions.get(owner_id, session_id)
             return VoiceTurnResult(
                 transcript=transcript,
