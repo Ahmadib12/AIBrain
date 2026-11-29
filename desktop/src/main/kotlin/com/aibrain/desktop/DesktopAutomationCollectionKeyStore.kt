@@ -145,6 +145,16 @@ class DesktopAutomationCollectionKeyStore(private val file: Path) {
     }
 
     companion object {
+        fun forOwner(ownerId: String): DesktopAutomationCollectionKeyStore {
+            require(ownerId.isNotBlank() && ownerId.length <= 128)
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+                .digest(ownerId.toByteArray(Charsets.UTF_8))
+                .joinToString("") { "%02x".format(it) }
+            return DesktopAutomationCollectionKeyStore(
+                Path.of(System.getProperty("user.home"), ".aibrain", "collection-keys-$digest.enc"),
+            )
+        }
+
         private val random = SecureRandom()
         private val MAGIC = "AIBCKV01".toByteArray(Charsets.US_ASCII)
         private const val SALT_BYTES = 16
