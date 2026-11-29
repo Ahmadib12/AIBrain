@@ -46,7 +46,10 @@ class AppState:
         self.database = Database(settings.database_url)
         self.voice_sessions = VoiceSessionManager()
         self.voice_providers = VoiceProviderRegistry()
-        if settings.openai_api_key is not None:
+        if (
+            settings.openai_api_key is not None
+            and settings.openai_api_key.get_secret_value().strip()
+        ):
             from backend.app.voice.openai_provider import OpenAISpeechToTextProvider
             from backend.app.voice.contracts import VoiceProviderCapabilities
 
