@@ -110,14 +110,16 @@ class LiveTranslationTransport(
                     fail(IllegalStateException("Server event is missing its sequence"))
                     return
                 }
+                if (type == "ready" || type == "waiting") {
+                    if (event.has("next_client_sequence")) {
+                        clientSequence.set(event.optLong("next_client_sequence", 1L))
+                    }
+                    if (event.has("next_server_event_sequence")) {
+                        serverSequence.set(event.optLong("next_server_event_sequence", 1L))
+                    }
+                }
                 when (type) {
                     "ready", "participant.connected" -> {
-                        if (event.has("next_client_sequence")) {
-                            clientSequence.set(event.optLong("next_client_sequence", 1L))
-                        }
-                        if (event.has("next_server_event_sequence")) {
-                            serverSequence.set(event.optLong("next_server_event_sequence", 1L))
-                        }
                         ready = true
                         onStatus("Connected — ready for live translation")
                     }
