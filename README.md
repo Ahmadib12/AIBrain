@@ -464,3 +464,22 @@ M23 now includes metadata-only session contracts, bounded owner-scoped lifecycle
 ## Personal automation — M26A
 
 M26A adds authenticated, owner-scoped workflow definitions with bounded interval and one-time schedules, explicit owner activation, a lifespan-managed scheduler, immutable workflow audit events, and a review queue. A due schedule creates a snapshot proposal; accepting it records review only and does not dispatch a tool or external action. Any future execution must use the existing tool authorization, passkey, risk, conformance, and reconciliation boundaries. Tests are authored but not run; verification is deferred. See [M26 Advanced Personal Automation](docs/architecture/M26_ADVANCED_PERSONAL_AUTOMATION.md).
+
+
+## M26 — Advanced personal automation
+
+M26 now includes owner-reviewed schedules, typed workflow action graphs,
+agent-generated workflow proposals, source-specific trigger consent, and
+device-bound encrypted continuity foundations. Typed graph steps are stored
+as immutable intents and remain blocked pending per-tool authorization.
+Workflow approval is never treated as passkey approval or permission to execute
+a consequential action.
+
+External dispatch remains disabled until every step is connected to the
+existing tool authorization, conformance, execution-attempt, and unknown-outcome
+reconciliation lifecycle. Trigger event ingestion fails closed until a trusted
+cryptographic source verifier is configured. Cross-device sync stores opaque
+client ciphertext and rejects stale versions rather than silently merging them.
+
+See [M26 Advanced Personal Automation](docs/architecture/M26_ADVANCED_PERSONAL_AUTOMATION.md)
+for the API surface, security boundaries, and deferred acceptance gates.
