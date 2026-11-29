@@ -881,6 +881,9 @@ private fun AccountScreen(
     val context = LocalContext.current
     val deviceSigningKeyStore = remember(context) { com.aibrain.data.AutomationDeviceSigningKeyStore(context) }
     val encryptionKeyStore = remember(context) { com.aibrain.data.AutomationEncryptionKeyStore(context) }
+    val collectionKeyStore = remember(context) {
+        com.aibrain.data.AutomationCollectionKeyStore(context)
+    }
 
     fun displayValue(
         item: Map<String, kotlinx.serialization.json.JsonElement>,
@@ -1630,6 +1633,9 @@ private fun AutomationScreen(
     var toolId by remember { mutableStateOf("") }
     var argumentsText by remember { mutableStateOf("{}") }
     var intervalSeconds by remember { mutableStateOf("3600") }
+    var recoveryCollection by remember { mutableStateOf("") }
+    var recoveryEpoch by remember { mutableStateOf("1") }
+    var recoveryPhrase by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
     var notice by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -1724,6 +1730,74 @@ private fun AutomationScreen(
                         }
                     },
                 ) { Text(if (busy) "Working…" else "Create draft") }
+            }
+        }
+
+        Card(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+            Column(modifier = Modifier.padding(12.dp)) {
+                Text("Create encrypted recovery backup")
+                Text("Back up a locally stored collection key with a passphrase you control. The passphrase never leaves this device.")
+                OutlinedTextField(
+                    value = recoveryCollection,
+                    onValueChange = { recoveryCollection = it.take(64) },
+                    label = { Text("Collection ID (for example, memory)") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = recoveryEpoch,
+                    onValueChange = { recoveryEpoch = it.filter(Char::isDigit).take(12) },
+                    label = { Text("Current encryption epoch") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = recoveryPhrase,
+                    onValueChange = { recoveryPhrase = it.take(256) },
+                    label = { Text("New or existing recovery passphrase (16+ characters)") },
+                    modifier = Modifier.fillMaxWidth(),
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                )
+                Button(
+                    enabled = !busy && recoveryCollection.matches(Regex("[a-z][a-z0-9_-]{1,63}")) &&
+                        recoveryEpoch.toLongOrNull()?.let { it > 0 } == true && recoveryPhrase.length >= 16,
+                    onClick = {
+                        val phrase = recoveryPhrase.toCharArray()
+                        recoveryPhrase = ""
+                        perform {
+                            val deviceId = triggerSigningStore.deviceId()
+                                ?: error("Enroll this device before creating a recovery backup")
+                            val account = repository.accountProfile()
+                            val ownerId = account["user"]?.jsonObject?.get("id")?.toString()?.trim('"')
+                                ?: error("Account identity is unavailable")
+                            val epoch = recoveryEpoch.toLong()
+                            val localKey = collectionKeyStore.get(ownerId, recoveryCollection, epoch)
+                                ?: error("No local key exists for this collection and epoch on this device")
+                            try {
+                                val existing = repository.automationKeyRecoveryBackups()["items"]?.jsonArray
+                                    ?.firstOrNull()?.jsonObject
+                                val previous = if (existing == null) emptyList() else {
+                                    val version = existing["backup_version"]?.jsonPrimitive?.longOrNull
+                                        ?: error("Existing recovery backup version is invalid")
+                                    repository.restoreAutomationKeyRecoveryBackup(
+                                        ownerId, version, phrase.copyOf(),
+                                    )
+                                }
+                                val records = previous.filterNot { it.collection == recoveryCollection } +
+                                    com.aibrain.data.AutomationKeyRecoveryCrypto.CollectionKeyRecord(
+                                        recoveryCollection, epoch,
+                                        android.util.Base64.encodeToString(localKey, android.util.Base64.NO_WRAP),
+                                    )
+                                repository.createAndStoreAutomationKeyRecoveryBackup(
+                                    ownerId, deviceId, phrase.copyOf(), records,
+                                )
+                                notice = "Encrypted recovery backup created. Keep the passphrase somewhere safe; it cannot be recovered by AIBrain."
+                                recoveryCollection = ""
+                            } finally {
+                                localKey.fill(0)
+                                phrase.fill(0.toChar())
+                            }
+                        }
+                    },
+                ) { Text(if (busy) "Creating backup…" else "Create encrypted backup") }
             }
         }
 
