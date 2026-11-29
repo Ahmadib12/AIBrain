@@ -289,10 +289,10 @@ def test_disconnect_discards_queued_peer_events_without_resetting_sequence():
             explicit_audio_consent=True,
         ),
     )
-    manager.attach("owner", snapshot.session_id)
+    owner, _ = manager.attach("owner", snapshot.session_id)
     guest, _ = manager.attach("guest", snapshot.session_id)
     # Consume the connection notification before adding an undelivered event.
-    manager._sessions[snapshot.session_id].participants["owner"].outbound.get_nowait()
+    owner.outbound.get_nowait()
     asyncio.run(
         manager.publish_to_peer(
             "owner", snapshot.session_id, {"type": "utterance.translated", "translated_text": "stale"}
