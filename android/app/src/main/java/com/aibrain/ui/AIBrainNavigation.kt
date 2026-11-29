@@ -1609,12 +1609,18 @@ private fun AutomationScreen(
     repository: AIBrainRepository,
     onUnauthorized: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val triggerSigningStore = remember(context) {
+        com.aibrain.data.AutomationDeviceSigningKeyStore(context)
+    }
     var workflows by remember { mutableStateOf(emptyList<JsonObject>()) }
     var runs by remember { mutableStateOf(emptyList<JsonObject>()) }
     var proposals by remember { mutableStateOf(emptyList<JsonObject>()) }
     var triggerConsents by remember { mutableStateOf(emptyList<JsonObject>()) }
     var coordinatorPlanId by remember { mutableStateOf("") }
     var coordinatorWorkflowName by remember { mutableStateOf("") }
+    var triggerWorkflowId by remember { mutableStateOf("") }
+    var triggerScope by remember { mutableStateOf("device.event") }
     var runSteps by remember { mutableStateOf<Map<String, List<JsonObject>>>(emptyMap()) }
     var name by remember { mutableStateOf("") }
     var toolId by remember { mutableStateOf("") }
@@ -1805,6 +1811,38 @@ private fun AutomationScreen(
                                 }
                             },
                         ) { Text("Submit mapped plan for review") }
+                    }
+                }
+            }
+            item {
+                Card(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                    Column(modifier = Modifier.padding(10.dp)) {
+                        Text("Grant device trigger permission")
+                        Text("Bind this enrolled device to an already-active workflow. A signed event creates a review proposal, never an execution.")
+                        OutlinedTextField(
+                            value = triggerWorkflowId,
+                            onValueChange = { triggerWorkflowId = it.take(128) },
+                            label = { Text("Active workflow ID") },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = triggerScope,
+                            onValueChange = { triggerScope = it.take(96) },
+                            label = { Text("Trigger scope") },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Button(
+                            enabled = !busy && triggerWorkflowId.isNotBlank() &&
+                                triggerScope.matches(Regex("[a-z][a-z0-9_.:-]{1,95}")),
+                            onClick = {
+                                perform {
+                                    repository.createDeviceAutomationTriggerConsent(
+                                        triggerSigningStore, triggerWorkflowId.trim(), triggerScope.trim(),
+                                    )
+                                    notice = "Device trigger permission granted and bound to the selected active workflow."
+                                }
+                            },
+                        ) { Text("Grant device trigger permission") }
                     }
                 }
             }
