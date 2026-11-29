@@ -97,7 +97,7 @@ def test_live_translation_create_and_join_require_separate_consent(
     assert len(invitation) >= 32
 
     guest_email = f"agli-live-{uuid4().hex}@example.com"
-    password = "strong-live-test-password"
+    password = "safe-password-123"
     registered = client.post(
         "/api/v1/auth/register",
         json={"email": guest_email, "password": password},
