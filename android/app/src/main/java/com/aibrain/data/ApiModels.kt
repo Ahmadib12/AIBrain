@@ -211,3 +211,16 @@ data class PasskeyRegistrationVerifyRequest(
     val credential: JsonObject,
     val name: String? = null,
 )
+
+@Serializable
+data class ProviderCatalog(
+    val providers: List<ProviderCatalogEntry>,
+)
+
+@Serializable
+data class ProviderCatalogEntry(
+    val id: String,
+    val name: String,
+    val models: List<String>,
+    val capabilities: List<String> = emptyList(),
+)
