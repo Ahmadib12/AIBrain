@@ -42,6 +42,17 @@ interface AIBrainApi {
     @GET("/api/v1/auth/me")
     suspend fun me(@Header("Authorization") authorization: String): Map<String, JsonElement>
 
+    @GET("/api/v1/auth/passkeys")
+    suspend fun passkeys(
+        @Header("Authorization") authorization: String,
+    ): List<Map<String, JsonElement>>
+
+    @DELETE("/api/v1/auth/passkeys/{credentialRecordId}")
+    suspend fun revokePasskey(
+        @Header("Authorization") authorization: String,
+        @Path("credentialRecordId") credentialRecordId: String,
+    ): Map<String, JsonElement>
+
     @POST("/api/v1/auth/logout")
     suspend fun logout(@Header("Authorization") authorization: String)
 
