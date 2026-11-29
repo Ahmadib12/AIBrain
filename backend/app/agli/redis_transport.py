@@ -1034,25 +1034,34 @@ class RedisAGLIWebSocketPeerConnection:
             while not self._closed:
                 await asyncio.sleep(interval)
                 retry_delay = 0.05
+                last_renewal_error: Exception | None = None
                 while not self._closed:
                     now = asyncio.get_running_loop().time()
                     if now >= self._lease_deadline:
+                        if last_renewal_error is not None and any(
+                            marker in str(last_renewal_error).lower()
+                            for marker in ("redis", "coordination", "shared transport")
+                        ):
+                            raise LiveTranslationError(
+                                "AGLI shared coordination unavailable during lease renewal"
+                            ) from None
                         raise LiveTranslationError(
-                            "AGLI shared transport lease could not be renewed before expiry"
+                            "AGLI shared transport lease expired before renewal"
                         )
                     attempt_started = now
                     try:
                         await self._store.renew(self.lease)
                     except asyncio.CancelledError:
                         raise
-                    except Exception:
+                    except Exception as error:
                         # A short Redis/network interruption may recover while
                         # this exact fencing lease is still valid. Retry only
                         # inside the original lease's conservative monotonic
                         # deadline; never extend the deadline on a failed call.
+                        last_renewal_error = error
                         remaining = self._lease_deadline - asyncio.get_running_loop().time()
                         if remaining <= 0:
-                            raise
+                            continue
                         await asyncio.sleep(min(retry_delay, remaining))
                         retry_delay = min(retry_delay * 2, 0.5)
                         continue
