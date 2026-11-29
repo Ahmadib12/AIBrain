@@ -625,3 +625,63 @@ async def test_shared_peer_connection_resolves_peer_from_lifecycle_membership():
     )
     assert connection.peer_id == "directory-resolved-peer"
     await connection.close()
+
+
+@pytest.mark.asyncio
+async def test_redis_websocket_close_attempts_lease_release_when_subscription_close_fails():
+    from types import SimpleNamespace
+    from backend.app.agli.redis_transport import RedisAGLIWebSocketPeerConnection
+
+    class BrokenSubscription:
+        async def close(self):
+            raise RuntimeError("subscription close failed")
+
+    class Store:
+        _lease_ttl_ms = 10_000
+
+        def __init__(self):
+            self.released = False
+            self.lease = SimpleNamespace(session_id=uuid4(), fencing_token="fence")
+
+        async def release(self, lease):
+            self.released = True
+            return True
+
+    store = Store()
+    connection = RedisAGLIWebSocketPeerConnection(
+        store, store.lease, "peer", BrokenSubscription()
+    )
+    with pytest.raises(LiveTranslationError, match="cleanup was incomplete"):
+        await connection.close()
+    assert store.released is True
+
+
+@pytest.mark.asyncio
+async def test_redis_websocket_close_closes_subscription_when_lease_release_fails():
+    from types import SimpleNamespace
+    from backend.app.agli.redis_transport import RedisAGLIWebSocketPeerConnection
+
+    class Subscription:
+        def __init__(self):
+            self.closed = False
+
+        async def close(self):
+            self.closed = True
+
+    class Store:
+        _lease_ttl_ms = 10_000
+
+        def __init__(self):
+            self.lease = SimpleNamespace(session_id=uuid4(), fencing_token="fence")
+
+        async def release(self, lease):
+            raise RuntimeError("redis unavailable")
+
+    subscription = Subscription()
+    store = Store()
+    connection = RedisAGLIWebSocketPeerConnection(
+        store, store.lease, "peer", subscription
+    )
+    with pytest.raises(LiveTranslationError, match="cleanup was incomplete"):
+        await connection.close()
+    assert subscription.closed is True
