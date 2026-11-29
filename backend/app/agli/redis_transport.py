@@ -226,6 +226,7 @@ class RedisAGLILeaseStore:
         participant_hmac_key: bytes,
         lease_ttl_ms: int = 30_000,
         max_owner_sessions: int = 3,
+        max_global_sessions: int = 100,
     ) -> None:
         if not key_prefix or len(key_prefix) > 100 or not re.fullmatch(r"[a-zA-Z0-9:_-]+", key_prefix):
             raise ValueError("AGLI Redis key prefix is invalid")
@@ -240,6 +241,12 @@ class RedisAGLILeaseStore:
         if not 1 <= max_owner_sessions <= 20:
             raise ValueError("AGLI owner session quota is outside supported bounds")
         self._max_owner_sessions = max_owner_sessions
+        if not 1 <= max_global_sessions <= 10_000:
+            raise ValueError("AGLI global session quota is outside supported bounds")
+        self._max_global_sessions = max_global_sessions
+
+    def _global_index_key(self) -> str:
+        return f"{self._prefix}:global:sessions"
 
     def _owner_index_key(self, owner_key: str) -> str:
         return f"{self._prefix}:owner:{owner_key}:sessions"
@@ -308,6 +315,29 @@ class RedisAGLILeaseStore:
             raise LiveTranslationError("Owner has reached the active live-session quota")
         if status != "ok":
             self._raise_status(status)
+
+
+    async def reserve_global_session(self, session_id: UUID, expires_at_ms: int) -> None:
+        try:
+            result = await self._redis.eval(
+                _RESERVE_OWNER_SESSION, 1, self._global_index_key(),
+                str(session_id), expires_at_ms, self._max_global_sessions, 86_400_000,
+            )
+        except RedisError:
+            raise LiveTranslationError("AGLI shared coordination is unavailable") from None
+        status = self._text(result[0])
+        if status == "quota":
+            raise LiveTranslationError("Global active live-session capacity has been reached")
+        if status != "ok":
+            self._raise_status(status)
+
+    async def release_global_session(self, session_id: UUID) -> None:
+        try:
+            await self._redis.eval(
+                _RELEASE_OWNER_SESSION, 1, self._global_index_key(), str(session_id)
+            )
+        except RedisError:
+            raise LiveTranslationError("AGLI shared coordination is unavailable") from None
 
     async def release_owner_session(self, owner_id: str, session_id: UUID) -> None:
         owner_key = self._participant_field_prefix(owner_id)
@@ -603,6 +633,14 @@ class RedisLiveTranslationLifecycleAdapter(AsyncLiveTranslationLifecycleStore):
         # keep the reservation until its expiry rather than risk an active,
         # unindexed session that would evade owner-wide revocation.
         await self._store.reserve_owner_session(owner_id, session_id, expires_ms)
+        try:
+            await self._store.reserve_global_session(session_id, expires_ms)
+        except LiveTranslationError:
+            # A definitive quota rejection releases the owner reservation. A
+            # shared-store outage is ambiguous and deliberately retains it.
+            if "capacity has been reached" in str(__import__('sys').exc_info()[1]):
+                await self._store.release_owner_session(owner_id, session_id)
+            raise
         await self._store.provision_session(
             session_id=session_id, owner_id=owner_id,
             source_language=request.source_language,
@@ -663,6 +701,7 @@ class RedisLiveTranslationLifecycleAdapter(AsyncLiveTranslationLifecycleStore):
         before = await self.get(user_id, session_id)
         await self._store.transition_session(session_id=session_id, actor_id=user_id, action="owner_close")
         await self._store.release_session_owner_index(session_id)
+        await self._store.release_global_session(session_id)
         return before.model_copy(update={"status": LiveTranslationStatus.CLOSED})
 
     async def leave(self, user_id: str, session_id: UUID) -> LiveTranslationSnapshot:
@@ -687,6 +726,7 @@ class RedisLiveTranslationLifecycleAdapter(AsyncLiveTranslationLifecycleStore):
                 if not any(token in message for token in ("not active", "expired", "not found")):
                     raise
             await self._store.release_owner_session(owner_id, session_id)
+            await self._store.release_global_session(session_id)
         return revoked
 
     async def allocate_server_sequence(
