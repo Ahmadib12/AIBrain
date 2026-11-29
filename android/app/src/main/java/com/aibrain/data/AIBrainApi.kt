@@ -75,6 +75,17 @@ interface AIBrainApi {
         @Query("limit") limit: Int = 50,
     ): List<Map<String, JsonElement>>
 
+    @GET("/api/v1/voice/providers")
+    suspend fun voiceProviders(
+        @Header("Authorization") authorization: String,
+    ): List<VoiceProviderCapability>
+
+    @POST("/api/v1/voice/sessions")
+    suspend fun createVoiceSession(
+        @Header("Authorization") authorization: String,
+        @Body request: VoiceSessionCreateRequest,
+    ): VoiceSessionResponse
+
     @GET("/api/v1/providers/catalog")
     suspend fun providerCatalog(
         @Header("Authorization") authorization: String,

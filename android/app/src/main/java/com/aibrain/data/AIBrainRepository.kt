@@ -46,6 +46,9 @@ class AIBrainRepository(
     onlineState: StateFlow<Boolean> = MutableStateFlow(true),
 ) {
     private val mutex = Mutex()
+    val voiceHttpClient: OkHttpClient? get() = httpClient
+    val voiceBaseUrl: String get() = baseUrl
+
 
     val online: StateFlow<Boolean> = onlineState
     private val localConversationHistory = MutableStateFlow(conversationHistory())
@@ -351,6 +354,22 @@ class AIBrainRepository(
                 authorization(token),
                 credentialRecordId,
                 PasskeyRevokeRequest(password),
+            )
+        }
+    }
+
+    suspend fun voiceProviders(): List<VoiceProviderCapability> {
+        return authenticated { token -> api.voiceProviders(authorization(token)) }
+    }
+
+    suspend fun createVoiceSession(useMemory: Boolean = false): VoiceSessionResponse {
+        return authenticated { token ->
+            api.createVoiceSession(
+                authorization(token),
+                VoiceSessionCreateRequest(
+                    explicit_audio_consent = true,
+                    use_memory = useMemory,
+                ),
             )
         }
     }

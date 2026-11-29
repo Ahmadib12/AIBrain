@@ -454,3 +454,8 @@ See [Desktop README](desktop/README.md). M22 remains in progress: WebAuthn
 enrollment/authentication ceremonies, native OS credential storage, advanced
 multi-agent and memory workflows, packaging/signing, accessibility, and
 desktop runtime acceptance remain outstanding.
+
+
+## Voice intelligence — M23
+
+M23 now includes metadata-only session contracts, bounded owner-scoped lifecycle and explicit audio consent; provider-neutral STT/TTS protocols; authenticated session and provider-discovery APIs; and a one-turn authenticated WebSocket transport. The transport requires bearer authentication in headers, validates Origin and TLS, bounds PCM16/16 kHz/mono microphone frames, negotiates provider-supported input/output formats, and cancels sessions on close, expiry, logout or disconnect. Final transcripts pass through the existing intelligence core, and optional TTS returns bounded PCM16/24 kHz/mono audio. Android and desktop clients now include explicit microphone consent, push-to-talk capture, authenticated streaming, local speaker playback and lifecycle cleanup. An optional OpenAI STT/TTS adapter is registered only when the server-side `OPENAI_API_KEY` is configured; no provider key is sent to clients and audio/transcripts are not persisted by the voice subsystem. Provider discovery reports configured capabilities, not live health. Voice sessions are currently process-local, so deployments need sticky routing or a shared session/cancellation backend before multi-worker scale-out. Real-device acceptance and final CI remain required. See [M23 Voice Intelligence Architecture](docs/architecture/M23_VOICE_INTELLIGENCE.md) for boundaries, workstreams, and acceptance gates.

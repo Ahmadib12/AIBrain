@@ -1,6 +1,8 @@
 package com.aibrain.ui
 
 import android.Manifest
+import android.os.Handler
+import android.os.Looper
 import android.app.Activity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -30,6 +32,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -57,7 +60,10 @@ import com.aibrain.data.MemoryRecord
 import com.aibrain.data.MemorySyncChange
 import com.aibrain.data.PasskeyAuthenticator
 import com.aibrain.data.ProviderCatalogEntry
+import com.aibrain.data.VoiceProviderCapability
+import com.aibrain.data.VoiceTransport
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
@@ -337,47 +343,123 @@ private fun ConversationScreen(
     val online by repository.online.collectAsState()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
     val lifecycleOwner = LocalLifecycleOwner.current
     val voice = remember(context) { VoiceController(context) }
     var listening by remember { mutableStateOf(false) }
+    var voiceStatus by remember { mutableStateOf("Voice not started") }
+    var voiceProviders by remember { mutableStateOf(emptyList<VoiceProviderCapability>()) }
+    var selectedVoiceProviderId by remember { mutableStateOf<String?>(null) }
+    var voiceProviderMenuExpanded by remember { mutableStateOf(false) }
+    var showVoiceConsent by remember { mutableStateOf(false) }
+    var voiceTransport by remember { mutableStateOf<VoiceTransport?>(null) }
+    val currentVoiceTransport by rememberUpdatedState(voiceTransport)
+    val currentStreamJob by rememberUpdatedState(streamJob)
+
+    fun startVoiceTransport() {
+        val providerId = selectedVoiceProviderId
+        if (providerId == null) {
+            error = "Select an available speech provider before using voice"
+            return
+        }
+        val httpClient = repository.voiceHttpClient
+        if (httpClient == null || repository.voiceBaseUrl.isBlank()) {
+            error = "Authenticated voice transport is not configured"
+            return
+        }
+        val token = repository.sessionStore.token()
+        if (token.isNullOrBlank()) {
+            onUnauthorized()
+            return
+        }
+        val transport = VoiceTransport(
+            client = httpClient,
+            baseUrl = repository.voiceBaseUrl,
+            token = token,
+            speechProviderId = providerId,
+            speechOutputProviderId = voiceProviders.firstOrNull {
+                it.provider_id == providerId &&
+                    it.text_to_speech &&
+                    "pcm_s16le_24000_mono" in it.supported_output_audio_formats
+            }?.provider_id,
+            onStatus = { status ->
+                mainHandler.post {
+                    voiceStatus = status
+                    listening = status.startsWith("Listening")
+                }
+            },
+            onTranscript = { transcript ->
+                mainHandler.post {
+                    repository.appendConversationTurn("user", transcript)
+                    message = ""
+                }
+            },
+            onResponse = { response ->
+                mainHandler.post {
+                    if (response.isNotBlank()) {
+                        repository.appendConversationTurn("assistant", response)
+                        lastResponseText = response
+                    }
+                }
+            },
+            onError = { message ->
+                mainHandler.post {
+                    error = message
+                    listening = false
+                    voiceTransport = null
+                }
+            },
+            onComplete = {
+                mainHandler.post {
+                    listening = false
+                    voiceTransport = null
+                }
+            },
+        )
+        voiceTransport = transport
+        scope.launch(Dispatchers.IO) { transport.start() }
+    }
+
     val microphonePermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
-        if (granted) {
-            voice.startListening()
-        } else {
-            error = "Microphone permission was denied"
-        }
+        if (granted) startVoiceTransport()
+        else error = "Microphone permission was denied"
     }
 
     LaunchedEffect(repository) {
         try {
             providerCatalog = repository.providerCatalog().providers
+            voiceProviders = repository.voiceProviders().filter {
+                it.speech_to_text &&
+                    it.streaming_input &&
+                    "pcm_s16le_16000_mono" in it.supported_audio_formats
+            }
+            selectedVoiceProviderId = voiceProviders.singleOrNull()?.provider_id
         } catch (failure: Exception) {
             if (failure is CancellationException) throw failure
             if (repository.handleUnauthorizedIfNeeded(failure)) {
                 onUnauthorized()
             } else {
-                error = "Provider list unavailable; automatic routing remains available"
+                error = "Provider discovery unavailable"
             }
         }
     }
 
-    voice.onTranscript = { transcript -> message = transcript }
     voice.onError = { error = it }
-    voice.onListeningChanged = { listening = it }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) {
-                voice.stopListening()
+                currentVoiceTransport?.cancel()
                 voice.stopSpeaking()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            streamJob?.cancel()
+            currentStreamJob?.cancel()
+            currentVoiceTransport?.cancel()
             voice.release()
         }
     }
@@ -389,23 +471,64 @@ private fun ConversationScreen(
         Row(modifier = Modifier.fillMaxWidth()) {
             Button(onClick = onLogout) { Text("Logout") }
             Button(
-                enabled = !sending,
+                enabled = !sending && (listening || (voiceTransport == null && selectedVoiceProviderId != null)),
                 onClick = {
-                    val permissionGranted = ContextCompat.checkSelfPermission(
-                        context,
-                        Manifest.permission.RECORD_AUDIO,
-                    ) == PackageManager.PERMISSION_GRANTED
-                    if (listening) {
-                        voice.stopListening()
-                    } else if (permissionGranted) {
-                        voice.startListening()
+                    if (voiceTransport != null) {
+                        voiceTransport?.stop()
                     } else {
-                        microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
+                        showVoiceConsent = true
                     }
                 },
             ) {
-                Text(if (listening) "Stop listening" else "Push to talk")
+                Text(if (listening || voiceTransport != null) "Stop voice" else "Push to talk")
             }
+        }
+        Text(voiceStatus)
+        if (voiceProviders.size > 1) {
+            Box {
+                TextButton(onClick = { voiceProviderMenuExpanded = true }) {
+                    Text("Speech: ${selectedVoiceProviderId ?: "Choose provider"}")
+                }
+                DropdownMenu(
+                    expanded = voiceProviderMenuExpanded,
+                    onDismissRequest = { voiceProviderMenuExpanded = false },
+                ) {
+                    voiceProviders.forEach { capability ->
+                        DropdownMenuItem(
+                            text = { Text(capability.provider_id) },
+                            onClick = {
+                                selectedVoiceProviderId = capability.provider_id
+                                voiceProviderMenuExpanded = false
+                            },
+                        )
+                    }
+                }
+            }
+        } else if (voiceProviders.isEmpty()) {
+            Text("No server speech provider is configured")
+        }
+        if (showVoiceConsent) {
+            AlertDialog(
+                onDismissRequest = { showVoiceConsent = false },
+                title = { Text("Microphone and audio consent") },
+                text = {
+                    Text("Allow AIBrain to capture microphone audio for this turn and stream it to the selected speech provider? Audio is processed ephemerally and is not stored by the voice session. Personal memory is not used.")
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        showVoiceConsent = false
+                        val permissionGranted = ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.RECORD_AUDIO,
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (permissionGranted) startVoiceTransport()
+                        else microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
+                    }) { Text("Allow this turn") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showVoiceConsent = false }) { Text("Cancel") }
+                },
+            )
         }
         Row(modifier = Modifier.fillMaxWidth()) {
             Box {

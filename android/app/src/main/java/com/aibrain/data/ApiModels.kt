@@ -228,3 +228,33 @@ data class ProviderCatalogEntry(
 
 @Serializable
 data class PasskeyRevokeRequest(val password: String)
+
+
+@Serializable
+data class VoiceProviderCapability(
+    val provider_id: String,
+    val speech_to_text: Boolean = false,
+    val text_to_speech: Boolean = false,
+    val streaming_input: Boolean = false,
+    val streaming_output: Boolean = false,
+    val supported_languages: List<String> = emptyList(),
+    val supported_audio_formats: List<String> = emptyList(),
+    val supported_output_audio_formats: List<String> = emptyList(),
+)
+
+@Serializable
+data class VoiceSessionCreateRequest(
+    val mode: String = "push_to_talk",
+    val language_code: String = "en",
+    val explicit_audio_consent: Boolean,
+    val use_memory: Boolean = false,
+)
+
+@Serializable
+data class VoiceSessionResponse(
+    val session_id: String,
+    val status: String,
+    val mode: String,
+    val language_code: String,
+    val use_memory: Boolean = false,
+)
