@@ -9,8 +9,9 @@ import pytest
 import pytest_asyncio
 from fakeredis.aioredis import FakeRedis
 
-from backend.app.agli.live_sessions import LiveTranslationError
-from backend.app.agli.redis_transport import RedisAGLILeaseStore
+from backend.app.agli.contracts import DataClassification, ProcessingPreference
+from backend.app.agli.live_sessions import LiveTranslationCreate, LiveTranslationError
+from backend.app.agli.redis_transport import RedisAGLILeaseStore, RedisLiveTranslationLifecycleAdapter
 
 
 @pytest_asyncio.fixture
@@ -232,3 +233,48 @@ async def test_redis_lifecycle_owner_close_and_participant_leave(redis_store):
     await store.transition_session(session_id=second, actor_id="guest", action="participant_leave")
     with pytest.raises(LiveTranslationError, match="not active"):
         await store.read_session(second, "owner")
+
+
+@pytest.mark.asyncio
+async def test_async_lifecycle_adapter_maps_create_join_and_runtime(redis_store):
+    _, store, _, _, _ = redis_store
+    adapter = RedisLiveTranslationLifecycleAdapter(store)
+    request = LiveTranslationCreate(
+        source_language="en",
+        target_language="fr",
+        translation_engine_id="agli-local",
+        source_speech_provider_id="local",
+        target_speech_provider_id="local",
+        source_synthesis_provider_id="local",
+        target_synthesis_provider_id="local",
+        explicit_audio_consent=True,
+        data_classification=DataClassification.CONFIDENTIAL,
+        processing_preference=ProcessingPreference.LOCAL_ONLY,
+    )
+    snapshot, invitation = await adapter.create("adapter-owner", request)
+    assert snapshot.status.value == "active"
+    assert snapshot.source_language == "en"
+    assert invitation
+
+    from backend.app.agli.live_sessions import LiveTranslationJoin
+    joined = await adapter.join(
+        "adapter-guest",
+        snapshot.session_id,
+        LiveTranslationJoin(
+            invitation_token=invitation,
+            explicit_audio_consent=True,
+        ),
+    )
+    assert joined.status.value == "active"
+    runtime = await adapter.runtime("adapter-guest", snapshot.session_id)
+    assert runtime.role.value == "target"
+    assert runtime.source_language == "fr"
+    assert runtime.target_language == "en"
+
+
+@pytest.mark.asyncio
+async def test_async_lifecycle_adapter_rejects_unimplemented_owner_revocation(redis_store):
+    _, store, _, _, _ = redis_store
+    adapter = RedisLiveTranslationLifecycleAdapter(store)
+    with pytest.raises(LiveTranslationError, match="owner-wide revocation"):
+        await adapter.revoke_owner("owner")
