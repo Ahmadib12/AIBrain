@@ -176,6 +176,7 @@ class DesktopVoiceTransport(
     private fun fail(failure: Throwable) {
         stopped.set(true)
         stopCapture()
+        stopPlayback()
         runCatching { socket?.sendClose(WebSocket.NORMAL_CLOSURE, "Voice client stopped") }
         sessionId?.let(::closeRemoteSession)
         socket = null
