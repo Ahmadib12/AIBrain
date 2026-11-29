@@ -190,7 +190,7 @@ class AIBrainRepository(
         }
     }
 
-    private fun buildConversationMessages(
+    internal fun buildConversationMessages(
         history: List<ConversationTurn>,
         message: String,
     ): List<ChatMessage> {
