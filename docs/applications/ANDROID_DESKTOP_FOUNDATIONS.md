@@ -6,8 +6,9 @@ The Android application is implemented under `android/`. The first desktop appli
 
 Future clients should use:
 
-- `/api/v1/auth/*` for registration, login, session, and account operations.
-- `/api/v1/personal/*` for memory and learning controls.
+- `/api/v1/auth/*` for registration, login, session, account, passkey, and security-event operations.
+- `/api/v1/personal/*` for consent, memory, export, retention, and learning controls.
+- `/api/v1/multi-agent/*` for owner-scoped specialist roles and coordination plans.
 - `/api/v1/tools` for tool discovery.
 - `/api/v1/intelligence/process` for bounded request/response intelligence.
 - `/api/v1/intelligence/process/stream` for the current SSE-style response foundation.
@@ -39,13 +40,20 @@ This repository has not tested:
 ## M22 desktop implementation boundary
 
 The desktop client is a Kotlin/JVM application using the JDK HTTP client and
-Swing. It uses the shared authentication, provider-catalog, and chat endpoints.
-The local session vault uses PBKDF2-HMAC-SHA256 key derivation and AES-256-GCM;
-the vault passphrase is never persisted. HTTP redirects are disabled and the
-client requires HTTPS except for loopback development.
+Swing. It uses the shared authentication, provider-catalog, streamed chat,
+account/session, passkey inventory/revocation, multi-agent coordination, and
+personal-memory APIs. The desktop exposes explicit consent and confirmation
+before enabling personal-memory retrieval, executing multi-agent plans, or
+revoking account credentials.
 
-The first desktop slice is not a complete Android feature-parity release.
-Streaming, native OS keychain integration, passkeys, multi-agent workflows,
-personal-memory controls, accessibility validation, signed installers, and
-offline synchronization require implementation and acceptance before M22
-can close.
+The local session vault uses PBKDF2-HMAC-SHA256 key derivation and AES-256-GCM;
+the vault passphrase is never persisted. Its directory and file permissions are
+restricted on POSIX systems. This is an interim encrypted vault, not native OS
+keychain integration. HTTP redirects are disabled and the client requires
+HTTPS except for loopback development.
+
+M22 is not a complete Android feature-parity release. WebAuthn enrollment and
+authentication ceremonies, native OS keychain integration, advanced memory
+editing/history and sync, live multi-agent progress/retry, accessibility
+validation, signed installers, offline synchronization, and platform runtime
+acceptance remain release gates.
