@@ -4076,7 +4076,7 @@ created_at TEXT NOT NULL,
                     last_run_at TEXT,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL,
-                    UNIQUE(id, user_id)
+                    UNIQUE(user_id, id)
                 );
                 CREATE INDEX idx_automation_workflows_due
                     ON automation_workflows(status, next_run_at);
