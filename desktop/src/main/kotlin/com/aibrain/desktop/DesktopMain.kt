@@ -180,18 +180,16 @@ private class DesktopWindow : JFrame("AIBrain") {
         if (currentToken == null || client == null) {
             showError(IllegalStateException("Sign in before creating a multi-agent plan")); return
         }
-        val requestText = JOptionPane.showInputDialog(this,
-            "Describe the task to coordinate across AIBrain specialist roles (maximum 4,000 characters):",
-            "New multi-agent plan", JOptionPane.QUESTION_MESSAGE)?.trim() ?: return
-        if (requestText.isBlank()) return
-        if (requestText.length > 4_000) {
-            showError(IllegalArgumentException("The plan request must be 4,000 characters or fewer")); return
-        }
-        status.text = "Creating owner-scoped multi-agent plan…"
+        status.text = "Loading specialist roles…"
         Thread {
             try {
-                val plan = client.createMultiAgentPlan(currentToken, requestText)
-                SwingUtilities.invokeLater { reviewMultiAgentPlan(plan, client, currentToken) }
+                val roles = client.multiAgentRoles(currentToken).mapNotNull { item ->
+                    val id = item["role_id"]?.jsonPrimitive?.contentOrNull
+                    val name = item["name"]?.jsonPrimitive?.contentOrNull
+                    if (id == null || name == null) null else AgentRole(id, name)
+                }
+                if (roles.isEmpty()) throw IllegalStateException("The backend returned no available specialist roles")
+                SwingUtilities.invokeLater { showMultiAgentPlanForm(client, currentToken, roles) }
             } catch (error: Throwable) {
                 if (error is SessionExpiredException) {
                     token = null
@@ -200,6 +198,66 @@ private class DesktopWindow : JFrame("AIBrain") {
                     SwingUtilities.invokeLater { status.text = "Session expired; sign in again" }
                 }
                 SwingUtilities.invokeLater { showError(error) }
+            }
+        }.start()
+    }
+
+    private fun showMultiAgentPlanForm(
+        client: AIBrainApiClient,
+        currentToken: String,
+        roles: List<AgentRole>,
+    ) {
+        val form = JPanel(GridLayout(0, 2, 8, 6))
+        val overall = JTextArea(2, 32)
+        val titles = (1..3).map { JTextField(if (it <= 2) "Subtask $it" else "") }
+        val goals = (1..3).map { JTextArea(3, 32) }
+        val assignments = (1..3).map { JComboBox(roles.toTypedArray()) }
+        form.add(JLabel("Overall objective (required)"))
+        form.add(JScrollPane(overall))
+        for (index in 0..2) {
+            form.add(JLabel("Specialist task " + (index + 1) + " title"))
+            form.add(titles[index])
+            form.add(JLabel("Specialist role"))
+            form.add(assignments[index])
+            form.add(JLabel("Task goal"))
+            form.add(JScrollPane(goals[index]))
+        }
+        val result = JOptionPane.showConfirmDialog(this, JScrollPane(form),
+            "Build a multi-agent plan (2–3 specialist tasks)",
+            JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE)
+        if (result != JOptionPane.OK_OPTION) {
+            status.text = "Ready"
+            return
+        }
+        val overallText = overall.text.trim()
+        val tasks = (0..2).mapNotNull { index ->
+            val title = titles[index].text.trim()
+            val goal = goals[index].text.trim()
+            if (title.isEmpty() && goal.isEmpty()) null
+            else {
+                val role = assignments[index].selectedItem as? AgentRole
+                if (title.isEmpty() || goal.isEmpty() || role == null) {
+                    showError(IllegalArgumentException("Each specialist task needs a title, role, and goal"))
+                    return
+                }
+                Triple(role.id, title, goal)
+            }
+        }
+        if (overallText.isEmpty() || overallText.length > 4_000 || tasks.size < 2) {
+            showError(IllegalArgumentException("Provide an overall objective and at least two complete specialist tasks"))
+            return
+        }
+        if (tasks.any { it.second.length > 160 || it.third.length > 4_000 }) {
+            showError(IllegalArgumentException("Task titles are limited to 160 characters and goals to 4,000"))
+            return
+        }
+        status.text = "Creating multi-agent plan…"
+        Thread {
+            try {
+                val plan = client.createMultiAgentPlan(currentToken, overallText, tasks)
+                SwingUtilities.invokeLater { reviewMultiAgentPlan(plan, client, currentToken) }
+            } catch (error: Throwable) {
+                SwingUtilities.invokeLater { showError(error); status.text = "Plan creation failed" }
             }
         }.start()
     }
@@ -361,6 +419,7 @@ private class DesktopWindow : JFrame("AIBrain") {
         }.start()
     }
 
+    private data class AgentRole(val id: String, val name: String) { override fun toString() = name }
     private data class SessionRow(val ref: String, val current: Boolean, val label: String)
 
     private fun sendMessage() {
