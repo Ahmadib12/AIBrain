@@ -51,6 +51,19 @@ class AIBrainRepository(
     private val localConversationHistory = MutableStateFlow(conversationHistory())
     val conversationHistoryState: StateFlow<List<ConversationTurn>> = localConversationHistory
 
+    suspend fun registerAndLogin(
+        email: String,
+        password: String,
+        displayName: String?,
+    ): String {
+        return mutex.withLock {
+            api.register(RegisterRequest(email, password, displayName))
+            val response = api.login(LoginRequest(email, password))
+            sessionStore.saveToken(response.access_token)
+            response.access_token
+        }
+    }
+
     suspend fun login(email: String, password: String): String {
         return mutex.withLock {
             val response = api.login(LoginRequest(email, password))
