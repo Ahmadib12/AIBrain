@@ -30,6 +30,7 @@ The default API URL is intentionally invalid.
 - Authenticated chat with backend SSE streaming and enabled-provider selection.
 - Bounded in-memory multi-turn context (last 12 user/assistant messages); conversation text is not persisted to the session vault and is cleared on logout.
 - Account profile and active-session listing, with confirmation before revoking another owned session (the current session must be ended through logout).
+- Passkey inventory, recovery-code count, recent session security events, and password-reauthenticated passkey revocation.
 - Multi-agent plan creation using backend-provided specialist roles and 2–3 explicit subtasks, saved-plan history/status, review before execution, and explicit confirmation before execution or cancellation.
 - Personal-memory consent status, explicit consent grant, retention updates, record listing, export, individual/all-record deletion, and consent revocation with optional purge.
 - Explicit logout and server-side session revocation attempt.
@@ -47,6 +48,6 @@ session. Protect the OS user account and home directory; the vault is not a
 substitute for full-disk encryption. On Windows, file ACLs are inherited from
 the user profile directory. Do not use an untrusted shared workstation.
 
-This M22 client is not feature parity with Android yet. Native OS keychain/credential-manager integration, passkey UX, advanced multi-agent live progress/retry/dependency editing, advanced memory record editing/history and candidate-review screens, file attachments, offline queues, auto-updates,
+This M22 client is not feature parity with Android yet. Native OS keychain/credential-manager integration, passkey enrollment/authentication ceremonies, advanced multi-agent live progress/retry/dependency editing, advanced memory record editing/history and candidate-review screens, file attachments, offline queues, auto-updates,
 signed installers, and hardware/device acceptance remain open M22 work or
 release gates. The desktop client does not claim these capabilities are done.
