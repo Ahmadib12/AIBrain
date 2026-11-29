@@ -80,6 +80,13 @@ class VoiceTransport(
                 .build()
             socket = client.newWebSocket(request, object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: okhttp3.Response) {
+                    if (stopped.get()) {
+                        webSocket.close(1000, "Cancelled before connection")
+                        sessionId?.let(::closeRemoteSession)
+                        sessionId = null
+                        onComplete()
+                        return
+                    }
                     val startPayload = buildJsonObject {
                         put("type", "start")
                         put("speech_provider_id", speechProviderId)
