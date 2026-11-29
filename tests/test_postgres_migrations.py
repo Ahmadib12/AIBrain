@@ -186,6 +186,18 @@ def test_postgres_migration_stream_starts_with_identity_schema():
     assert "aibrain_validate_dispatch_audit_event" in MIGRATIONS[2].sql
 
 
+def test_m26_postgres_workflow_migration_preserves_trigger_bodies():
+    sql = MIGRATIONS[49].sql
+    openings = re.findall(r"\\bAS\\s+\\$\\$", sql)
+    closings = re.findall(r"\\$\\$;", sql)
+    assert len(openings) == 8
+    assert len(closings) == 8
+    statements = _split_sql_statements(sql)
+    assert any("CREATE TABLE automation_runs" in item for item in statements)
+    assert any("CREATE TABLE automation_run_steps" in item for item in statements)
+    assert any("CREATE TABLE automation_step_execution_leases" in item for item in statements)
+
+
 def test_postgres_migration_versions_must_be_unique_and_increasing():
     migration = PostgresMigration(1, "one", "SELECT 1")
     try:
