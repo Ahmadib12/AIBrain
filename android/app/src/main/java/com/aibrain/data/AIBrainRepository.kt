@@ -473,6 +473,19 @@ class AIBrainRepository(
         }
     }
 
+    suspend fun registerLocalAutomationEncryptionKey(
+        ownerId: String,
+        deviceId: String,
+        keyStore: AutomationEncryptionKeyStore,
+        signWithEnrolledDeviceKey: (ByteArray) -> ByteArray,
+    ): kotlinx.serialization.json.JsonObject {
+        require(ownerId.isNotBlank() && deviceId.isNotBlank())
+        val request = keyStore.createRegistrationRequest(
+            ownerId, deviceId, signWithEnrolledDeviceKey,
+        )
+        return registerAutomationEncryptionKey(request)
+    }
+
     suspend fun registerAutomationEncryptionKey(
         request: AutomationEncryptionKeyRequest,
     ): kotlinx.serialization.json.JsonObject {
