@@ -1126,6 +1126,53 @@ class AIBrainRepository(
         return AutomationSyncConflictSnapshot(version, epoch, plaintext)
     }
 
+    suspend fun syncAutomationCollectionFromLocalVault(
+        ownerId: String,
+        deviceId: String,
+        collection: String,
+        baseVersion: Long,
+        encryptionEpoch: Long,
+        plaintext: ByteArray,
+        keyStore: AutomationCollectionKeyStore,
+    ): kotlinx.serialization.json.JsonObject {
+        val collectionKey = keyStore.get(ownerId, collection, encryptionEpoch)
+            ?: throw IllegalStateException("No local key exists for this collection epoch")
+        return try {
+            encryptAndSyncAutomationState(
+                ownerId, deviceId, collection, baseVersion,
+                encryptionEpoch, collectionKey, plaintext,
+            )
+        } finally {
+            collectionKey.fill(0)
+            plaintext.fill(0)
+        }
+    }
+
+    suspend fun decryptAutomationCollectionFromLocalVault(
+        ownerId: String,
+        deviceId: String,
+        collection: String,
+        keyStore: AutomationCollectionKeyStore,
+    ): AutomationSyncConflictSnapshot {
+        val remote = readAutomationState(deviceId, collection)
+        val epoch = remote["encryption_epoch"]?.toString()?.toLongOrNull()
+            ?: throw IllegalStateException("Remote encryption epoch is missing")
+        val version = remote["version"]?.toString()?.toLongOrNull()
+            ?: throw IllegalStateException("Remote sync version is missing")
+        val ciphertext = remote["ciphertext_b64"]?.toString()?.trim('"')
+            ?: throw IllegalStateException("Remote encrypted collection is missing")
+        val digest = remote["ciphertext_sha256"]?.toString()?.trim('"')
+            ?: throw IllegalStateException("Remote ciphertext digest is missing")
+        val key = keyStore.get(ownerId, collection, epoch)
+            ?: throw IllegalStateException("No local key exists for the remote collection epoch")
+        return try {
+            val plaintext = decryptAutomationSyncState(
+                ciphertext, digest, ownerId, deviceId, collection, epoch, key,
+            )
+            AutomationSyncConflictSnapshot(version, epoch, plaintext)
+        } finally { key.fill(0) }
+    }
+
     suspend fun readAutomationState(
         deviceId: String, collection: String,
     ): kotlinx.serialization.json.JsonObject {
