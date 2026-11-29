@@ -13,6 +13,7 @@ import java.nio.ByteBuffer
 import java.time.Duration
 import java.util.concurrent.CompletionStage
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.TimeUnit
 import javax.sound.sampled.AudioFormat
 import javax.sound.sampled.AudioSystem
 import javax.sound.sampled.DataLine
@@ -98,7 +99,8 @@ class DesktopLiveTranslationTransport(
                         val count = line.read(buffer, 0, buffer.size)
                         if (count < 0) throw IllegalStateException("Microphone read failed")
                         if (count > 0 && capturing.get() && !stopped.get()) {
-                            socket?.sendBinary(ByteBuffer.wrap(buffer.copyOf(count)), true)?.join()
+                            socket?.sendBinary(ByteBuffer.wrap(buffer.copyOf(count)), true)
+                                ?.get(5, TimeUnit.SECONDS)
                         }
                     }
                 } catch (failure: Throwable) {
@@ -141,8 +143,12 @@ class DesktopLiveTranslationTransport(
         microphone = null
         runCatching { line?.stop() }
         runCatching { line?.close() }
-        captureThread?.interrupt()
+        val thread = captureThread
         captureThread = null
+        thread?.interrupt()
+        if (thread != null && thread !== Thread.currentThread()) {
+            runCatching { thread.join(1_000) }
+        }
     }
 
     private fun playAudio(bytes: ByteArray) {
