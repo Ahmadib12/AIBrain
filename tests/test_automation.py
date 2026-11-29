@@ -516,3 +516,73 @@ def test_expired_workflow_execution_lease_is_reclaimed_without_dispatch(client, 
     ).fetchone()
     assert row["worker_id"] is None
     assert row["lease_until"] is None
+
+def test_workflow_tool_claim_rejects_reclaimed_fencing_generation(
+    client, auth_headers, monkeypatch
+):
+    from backend.app.app_state import get_app_state
+    from backend.app.tools.runtime import ToolExecutionGateway
+
+    state = get_app_state()
+    owner_id = state.identity.resolve_token(
+        auth_headers["Authorization"].removeprefix("Bearer ")
+    )["id"]
+    created = state.automation_advanced.create_graph_workflow(
+        owner_id,
+        name="Fenced workflow claim",
+        description="A stale lease generation must not claim a tool request",
+        trigger_type="interval",
+        trigger={"interval_seconds": 3600},
+        graph={
+            "version": 1,
+            "nodes": [{
+                "id": "fenced-claim",
+                "tool_id": "echo",
+                "arguments": {"text": "must not execute under stale fencing"},
+                "depends_on": [],
+            }],
+        },
+    )
+    workflow_id = created["workflow"]["id"]
+    activated = state.automations.activate(owner_id, workflow_id, confirmed=True)
+    due = datetime.fromisoformat(activated["next_run_at"]) + timedelta(seconds=1)
+    assert state.automations.enqueue_due(now=due) == 1
+    run = state.automations.list_runs(owner_id)[0]
+    state.automations.review_run(owner_id, run["id"], decision="accept")
+    state.automation_advanced.prepare_run(owner_id, run["id"])
+
+    authorized = client.post(
+        f"/api/v1/automation/runs/{run['id']}/steps/fenced-claim/authorization-request",
+        headers=auth_headers,
+    )
+    assert authorized.status_code == 201
+    request_id = authorized.json()["tool_request_id"]
+
+    original_execute = ToolExecutionGateway.execute
+
+    def reclaim_before_claim(gateway, proposal, *, user_id=None, execution_fence=None):
+        assert execution_fence is not None
+        with state.database.transaction(immediate=True):
+            state.database.connect().execute(
+                """UPDATE automation_step_execution_leases
+                   SET fencing_token=fencing_token+1
+                   WHERE user_id=? AND run_id=? AND node_id='fenced-claim'""",
+                (owner_id, run["id"]),
+            )
+        return original_execute(
+            gateway, proposal, user_id=user_id, execution_fence=execution_fence
+        )
+
+    monkeypatch.setattr(ToolExecutionGateway, "execute", reclaim_before_claim)
+    response = client.post(
+        f"/api/v1/automation/runs/{run['id']}/steps/fenced-claim/execute",
+        headers=auth_headers,
+    )
+    assert response.status_code == 409
+    assert state.tool_requests.get(owner_id, request_id)["status"] == "approved"
+    attempt_count = state.database.connect().execute(
+        "SELECT COUNT(*) FROM tool_execution_attempts WHERE request_id=?",
+        (request_id,),
+    ).fetchone()[0]
+    assert attempt_count == 0
+
