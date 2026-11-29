@@ -53,6 +53,23 @@ redis.call('HSET', KEYS[1],
 return {'ok'}
 """
 
+
+_READ_SESSION = """
+local status = redis.call('HGET', KEYS[1], 'status')
+if not status then return {'missing'} end
+local now_parts = redis.call('TIME')
+local now_ms = (tonumber(now_parts[1]) * 1000) + math.floor(tonumber(now_parts[2]) / 1000)
+if tonumber(redis.call('HGET', KEYS[1], 'expires_at_ms') or '0') <= now_ms and status == 'active' then
+  redis.call('HSET', KEYS[1], 'status', 'expired', 'closed_at_ms', tostring(now_ms))
+  status = 'expired'
+end
+if status ~= 'active' then return {status} end
+local prefix = ARGV[1]
+if redis.call('HGET', KEYS[1], prefix .. ':participant') ~= '1' then return {'forbidden'} end
+local values = redis.call('HGETALL', KEYS[1])
+return {'ok', unpack(values)}
+"""
+
 _CLOSE_SESSION = """
 if redis.call('HGET', KEYS[1], 'status') ~= 'active' then return {'inactive'} end
 local now_parts = redis.call('TIME')
@@ -221,6 +238,28 @@ class RedisAGLILeaseStore:
             # Never fall back to process-local state after a shared-store failure.
             raise LiveTranslationError("AGLI shared coordination is unavailable") from None
 
+
+
+    async def read_session(self, session_id: UUID, participant_id: str) -> dict[str, str]:
+        """Read active session metadata for an authenticated participant."""
+        if not participant_id or len(participant_id) > 200:
+            raise LiveTranslationError("An authenticated participant is required")
+        prefix = self._participant_field_prefix(participant_id)
+        result = await self._eval(_READ_SESSION, session_id, prefix)
+        status = self._text(result[0])
+        if status != "ok":
+            self._raise_status(status)
+        values = result[1:]
+        if len(values) % 2:
+            raise LiveTranslationError("AGLI shared session state is malformed")
+        state = {
+            self._text(values[index]): self._text(values[index + 1])
+            for index in range(0, len(values), 2)
+        }
+        # Internal authorization material must never escape the lifecycle store.
+        state.pop("invitation_digest", None)
+        state.pop("owner_key", None)
+        return state
 
     async def provision_session(
         self,
