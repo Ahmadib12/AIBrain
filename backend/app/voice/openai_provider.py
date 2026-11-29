@@ -96,7 +96,7 @@ class OpenAISpeechToTextProvider:
         text: str,
         *,
         language_code: str,
-    ):
+    ) -> AsyncIterator[bytes]:
         del language_code
         if not text.strip() or len(text) > 8_000:
             raise ValueError("Speech output text is outside supported bounds")
