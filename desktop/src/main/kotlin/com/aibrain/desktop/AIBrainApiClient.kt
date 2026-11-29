@@ -233,6 +233,87 @@ class AIBrainApiClient(baseUrl: String) {
         return request("POST", "/api/v1/multi-agent/plans/$planId/cancel", token = token)
     }
 
+    // M26E encrypted collection continuity and recovery APIs.
+    fun automationEncryptionKeys(token: String): JsonObject =
+        request("GET", "/api/v1/automation/sync/encryption-keys", token = token)
+
+    fun storeAutomationKeyEnvelope(
+        token: String, senderDeviceId: String, recipientDeviceId: String,
+        collection: String, epoch: Long, envelopeBase64: String, digest: String,
+    ): JsonObject {
+        require(epoch > 0 && digest.matches(Regex("[a-f0-9]{64}")))
+        val body = buildJsonObject {
+            put("sender_device_id", senderDeviceId); put("recipient_device_id", recipientDeviceId)
+            put("collection", collection); put("epoch", epoch)
+            put("envelope_b64", envelopeBase64); put("envelope_sha256", digest)
+        }
+        return request("PUT", "/api/v1/automation/sync/key-envelope", body, token)
+    }
+
+    fun automationKeyEnvelopes(token: String, deviceId: String, collection: String, afterEpoch: Long = 0): JsonObject {
+        require(deviceId.isNotBlank() && collection.matches(Regex("[a-z][a-z0-9_-]{1,63}")) && afterEpoch >= 0)
+        return request("GET", "/api/v1/automation/sync/key-envelopes/$deviceId/$collection?after_epoch=$afterEpoch", token = token)
+    }
+
+    fun createAutomationKeyRotationIntent(token: String, deviceId: String, collection: String, fromEpoch: Long): JsonObject {
+        require(deviceId.isNotBlank() && fromEpoch >= 0)
+        val body = buildJsonObject { put("device_id", deviceId); put("from_epoch", fromEpoch) }
+        return request("POST", "/api/v1/automation/sync/key-rotation/$collection", body, token)
+    }
+
+    fun automationKeyRotationIntent(token: String, collection: String): JsonObject =
+        request("GET", "/api/v1/automation/sync/key-rotation/$collection", token = token)
+
+    fun automationKeyRotationStatus(token: String, collection: String, epoch: Long): JsonObject {
+        require(epoch > 0)
+        return request("GET", "/api/v1/automation/sync/key-rotation/$collection/$epoch", token = token)
+    }
+
+    fun storeAutomationKeyRecoveryBackup(
+        token: String, deviceId: String, backup: DesktopAutomationCrypto.RecoveryBackup,
+    ): JsonObject {
+        val body = buildJsonObject {
+            put("device_id", deviceId); put("kdf_id", "argon2id-v1")
+            put("salt_b64", backup.saltBase64); put("nonce_b64", backup.nonceBase64)
+            put("ciphertext_b64", backup.ciphertextBase64); put("ciphertext_sha256", backup.sha256)
+        }
+        return request("PUT", "/api/v1/automation/sync/recovery-backup", body, token)
+    }
+
+    fun automationKeyRecoveryBackups(token: String): JsonObject =
+        request("GET", "/api/v1/automation/sync/recovery-backups", token = token)
+
+    fun automationKeyRecoveryBackup(token: String, version: Long): JsonObject {
+        require(version > 0)
+        return request("GET", "/api/v1/automation/sync/recovery-backups/$version", token = token)
+    }
+
+    fun syncEncryptedAutomationCollection(
+        token: String, deviceId: String, ownerId: String, collection: String,
+        baseVersion: Long, epoch: Long, collectionKey: ByteArray, plaintext: ByteArray,
+    ): JsonObject {
+        val encrypted = DesktopAutomationCrypto.encryptSyncPayload(
+            plaintext, collectionKey, ownerId, collection, epoch,
+        )
+        val body = buildJsonObject {
+            put("device_id", deviceId); put("collection", collection)
+            put("base_version", baseVersion); put("encryption_epoch", epoch)
+            put("ciphertext_b64", encrypted.ciphertextBase64); put("ciphertext_sha256", encrypted.sha256)
+        }
+        return request("PUT", "/api/v1/automation/sync", body, token)
+    }
+
+    fun readEncryptedAutomationCollection(token: String, deviceId: String, collection: String): JsonObject =
+        request("GET", "/api/v1/automation/sync/$deviceId/$collection", token = token)
+
+    fun ownedDevices(token: String): List<JsonObject> =
+        requestArray("GET", "/api/v1/devices", token).map { it.jsonObject }
+
+    fun revokeOwnedDevice(token: String, deviceId: String): JsonObject {
+        require(deviceId.matches(Regex("[0-9a-fA-F-]{36}")))
+        return request("DELETE", "/api/v1/devices/$deviceId", token = token)
+    }
+
     fun memoryConsent(token: String): JsonObject =
         request("GET", "/api/v1/personal/memory/consent", token = token)
 
@@ -368,6 +449,7 @@ class AIBrainApiClient(baseUrl: String) {
             "GET" -> builder.GET()
             "POST" -> builder.POST(HttpRequest.BodyPublishers.ofString(body?.let { json.encodeToString(it) } ?: "{}"))
             "PATCH" -> builder.method("PATCH", HttpRequest.BodyPublishers.ofString(body?.let { json.encodeToString(it) } ?: "{}"))
+            "PUT" -> builder.PUT(HttpRequest.BodyPublishers.ofString(body?.let { json.encodeToString(it) } ?: "{}"))
             "DELETE" -> if (body == null) builder.DELETE()
                 else builder.method("DELETE", HttpRequest.BodyPublishers.ofString(json.encodeToString(body)))
             else -> error("Unsupported HTTP method")
