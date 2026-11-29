@@ -28,13 +28,13 @@ class AIBrainApiClient(baseUrl: String) {
         val body = buildJsonObject { put("email", email); put("password", password) }
         val response = request("POST", "/api/v1/auth/login", body)
         return response["access_token"]?.jsonPrimitive?.content
-            ?.takeIf(String::isNotBlank) ?: error("Login response did not contain a session token")
+            ?.takeIf { it.isNotBlank() } ?: error("Login response did not contain a session token")
     }
 
     fun providers(token: String): List<String> {
         val response = request("GET", "/api/v1/providers/catalog", token = token)
         return response["providers"]?.jsonArray?.mapNotNull {
-            it.jsonObject["name"]?.jsonPrimitive?.content
+            it.jsonObject["id"]?.jsonPrimitive?.content
         } ?: emptyList()
     }
 
@@ -69,7 +69,7 @@ class AIBrainApiClient(baseUrl: String) {
         if (body != null) builder.header("Content-Type", "application/json")
         when (method) {
             "GET" -> builder.GET()
-            "POST" -> builder.POST(HttpRequest.BodyPublishers.ofString(body?.let(json::encodeToString) ?: "{}"))
+            "POST" -> builder.POST(HttpRequest.BodyPublishers.ofString(body?.let { json.encodeToString(it) } ?: "{}"))
             else -> error("Unsupported HTTP method")
         }
         val response = http.send(builder.build(), HttpResponse.BodyHandlers.ofString())
