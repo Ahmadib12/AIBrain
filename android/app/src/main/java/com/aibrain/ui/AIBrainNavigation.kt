@@ -172,7 +172,7 @@ fun AIBrainNavigation(
                 MemoryScreen(repository, ::navigateToLogin)
             }
             composable("account") {
-                AccountScreen(repository, ::navigateToLogin)
+                AccountScreen(repository, passkeyAuthenticator, ::navigateToLogin)
             }
         }
         if (loggedIn) {
@@ -622,14 +622,22 @@ private fun AgentsScreen(repository: AIBrainRepository, onUnauthorized: () -> Un
 }
 
 @Composable
-private fun AccountScreen(repository: AIBrainRepository, onUnauthorized: () -> Unit) {
+private fun AccountScreen(
+    repository: AIBrainRepository,
+    passkeyAuthenticator: PasskeyAuthenticator?,
+    onUnauthorized: () -> Unit,
+) {
     var sessions by remember { mutableStateOf(listOf<Map<String, kotlinx.serialization.json.JsonElement>>()) }
     var events by remember { mutableStateOf(listOf<Map<String, kotlinx.serialization.json.JsonElement>>()) }
     var pendingRevoke by remember { mutableStateOf<String?>(null) }
     var showClearHistoryDialog by remember { mutableStateOf(false) }
+    var passkeyPassword by remember { mutableStateOf("") }
+    var registeringPasskey by remember { mutableStateOf(false) }
+    var passkeyNotice by remember { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
 
     fun displayValue(
         item: Map<String, kotlinx.serialization.json.JsonElement>,
@@ -718,6 +726,47 @@ private fun AccountScreen(repository: AIBrainRepository, onUnauthorized: () -> U
 
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
         Text("Account security")
+        if (passkeyAuthenticator != null) {
+            Text("Register a passkey")
+            OutlinedTextField(
+                value = passkeyPassword,
+                onValueChange = { passkeyPassword = it },
+                label = { Text("Confirm password") },
+                visualTransformation = PasswordVisualTransformation(),
+                enabled = !registeringPasskey,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Button(
+                enabled = !registeringPasskey && passkeyPassword.isNotEmpty(),
+                onClick = {
+                    val activity = context as? Activity
+                    if (activity == null) {
+                        passkeyNotice = "Passkey registration is unavailable in this context"
+                    } else {
+                        registeringPasskey = true
+                        scope.launch {
+                            try {
+                                passkeyAuthenticator.register(activity, passkeyPassword, null)
+                                passkeyPassword = ""
+                                passkeyNotice = "Passkey registered successfully"
+                            } catch (failure: Exception) {
+                                if (failure is CancellationException) throw failure
+                                if (repository.handleUnauthorizedIfNeeded(failure)) {
+                                    onUnauthorized()
+                                } else {
+                                    passkeyNotice = "Passkey registration failed or was cancelled"
+                                }
+                            } finally {
+                                registeringPasskey = false
+                            }
+                        }
+                    }
+                },
+            ) {
+                Text(if (registeringPasskey) "Waiting for passkey..." else "Register passkey")
+            }
+            passkeyNotice?.let { Text(it) }
+        }
         Button(enabled = !loading, onClick = ::refresh) {
             Text(if (loading) "Refreshing..." else "Refresh sessions and security events")
         }
