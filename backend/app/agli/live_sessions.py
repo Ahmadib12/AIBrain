@@ -364,7 +364,15 @@ class LiveTranslationSessionManager:
         with self._lock:
             session = self._sessions.get(session_id)
             if session is not None and user_id in session.participants:
-                session.participants[user_id].connected = False
+                participant = session.participants[user_id]
+                participant.connected = False
+                # Never replay queued transcript/audio/control events into a new
+                # transport after reconnect. Sequence cursors remain monotonic.
+                while True:
+                    try:
+                        participant.outbound.get_nowait()
+                    except asyncio.QueueEmpty:
+                        break
 
     async def publish_to_peer(self, user_id: str, session_id: UUID, event: dict) -> None:
         with self._lock:
