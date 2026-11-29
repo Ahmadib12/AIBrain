@@ -45,4 +45,4 @@ jobs:
               echo "KVM unavailable; using explicitly enabled TCG software emulation"
             fi
           disable-animations: true
-          script: cd android && ./gradlew connectedDebugAndroidTest
+          script: cd android && ./gradlew connectedDebugAndroidTest --stacktrace --info
