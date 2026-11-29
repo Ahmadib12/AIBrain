@@ -135,7 +135,13 @@ class VoiceTransport(
         stopped.set(true)
         stopCapture()
         socket?.close(1000, "User cancelled")
-        sessionId?.let(::closeRemoteSession)
+        val activeSessionId = sessionId
+        if (activeSessionId != null) {
+            Thread({ closeRemoteSession(activeSessionId) }, "aibrain-voice-revoke").apply {
+                isDaemon = true
+                start()
+            }
+        }
         socket = null
         sessionId = null
         onStatus("Voice turn cancelled")
