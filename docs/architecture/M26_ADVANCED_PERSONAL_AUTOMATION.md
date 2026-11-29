@@ -595,3 +595,11 @@ An owner can now explicitly execute a workflow step only after the step has a no
 - Cancellation refuses to mark a run cancelled while any step lease is still active. This prevents owner cancellation from hiding a live execution attempt whose step projection has not yet been reconciled from the gateway ledger.
 - Lease acquisition rechecks that the run remains accepted after taking the same run lock. A cancellation that wins the lock therefore prevents a subsequent lease claim; a lease claim that wins prevents cancellation until it is released or expires.
 - Added regression coverage for refusal during an active lease and successful cancellation after release. The test is authored but intentionally unrun.
+
+### M26B execution-attempt crash recovery — bounded processing
+
+- The existing tool_execution_attempts ledger remains authoritative for interrupted tool claims. Recovery distinguishes a durable external binding with no dispatch_started marker (definitively not dispatched) from a dispatch marker or generic execution (provider outcome may be unknown).
+- Recovery never retries or redispatches. Uncertain outcomes remain outcome_unknown until the established provider lookup or explicit reconciliation lifecycle resolves them.
+- Stale candidate discovery is now bounded to a method-level batch limit (default 100, maximum 500), ordered by claim time and stable owner/request identifiers. Each candidate is still revalidated while holding the normal owner/request transaction locks, so concurrent recovery workers cannot transition the same attempt twice.
+- The supervised recovery worker passes its bounded batch size on every sweep. Subsequent sweeps drain remaining stale candidates; already terminal attempts are not selected again.
+- Regression coverage has been added for bounded batch draining, invalid limits, and worker batch propagation. Tests remain intentionally unrun.
