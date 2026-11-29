@@ -4435,6 +4435,34 @@ created_at TEXT NOT NULL,
                 BEGIN SELECT RAISE(ABORT,'trigger run links may only be erased with account deletion'); END;
                 """
             ),
+            (
+                66,
+                """
+                ALTER TABLE automation_agent_proposals ADD COLUMN workflow_id TEXT;
+                CREATE UNIQUE INDEX idx_automation_agent_proposals_workflow
+                    ON automation_agent_proposals(workflow_id)
+                    WHERE workflow_id IS NOT NULL;
+                CREATE TRIGGER validate_automation_agent_proposal_workflow_binding
+                BEFORE UPDATE OF workflow_id ON automation_agent_proposals
+                WHEN NEW.workflow_id IS NOT NULL AND (
+                    OLD.workflow_id IS NOT NULL
+                    OR NEW.status <> 'approved'
+                    OR NOT EXISTS (
+                        SELECT 1 FROM automation_workflows w
+                        WHERE w.id=NEW.workflow_id AND w.user_id=NEW.user_id
+                    )
+                )
+                BEGIN
+                    SELECT RAISE(ABORT,'proposal workflow binding requires one same-owner approved workflow');
+                END;
+                CREATE TRIGGER prevent_automation_agent_proposal_workflow_rebind
+                BEFORE UPDATE OF workflow_id ON automation_agent_proposals
+                WHEN OLD.workflow_id IS NOT NULL AND NEW.workflow_id IS NOT OLD.workflow_id
+                BEGIN
+                    SELECT RAISE(ABORT,'proposal workflow binding is immutable');
+                END;
+                """
+            ),
         )
 
         with self._lock:
