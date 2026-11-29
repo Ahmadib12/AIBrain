@@ -17,6 +17,18 @@ interface AIBrainApi {
     @POST("/api/v1/auth/login")
     suspend fun login(@Body request: LoginRequest): AuthResponse
 
+    @POST("/api/v1/auth/passkeys/registration/options")
+    suspend fun passkeyRegistrationOptions(
+        @Header("Authorization") authorization: String,
+        @Body request: PasskeyRegistrationOptionsRequest,
+    ): PasskeyAuthenticationOptionsResponse
+
+    @POST("/api/v1/auth/passkeys/registration/verify")
+    suspend fun verifyPasskeyRegistration(
+        @Header("Authorization") authorization: String,
+        @Body request: PasskeyRegistrationVerifyRequest,
+    ): Map<String, JsonElement>
+
     @POST("/api/v1/auth/passkeys/authentication/options")
     suspend fun passkeyAuthenticationOptions(
         @Body request: PasskeyAuthenticationOptionsRequest,
