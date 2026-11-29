@@ -137,6 +137,38 @@ class AIBrainApiClient(baseUrl: String) {
         return request("POST", "/api/v1/multi-agent/plans/$planId/cancel", token = token)
     }
 
+    fun memoryConsent(token: String): JsonObject =
+        request("GET", "/api/v1/personal/memory/consent", token = token)
+
+    fun grantMemoryConsent(token: String, retentionDays: Int = 365): JsonObject {
+        require(retentionDays in 1..3650)
+        val body = buildJsonObject { put("retention_days", retentionDays) }
+        return request("POST", "/api/v1/personal/memory/consent", body, token)
+    }
+
+    fun updateMemoryRetention(token: String, retentionDays: Int): JsonObject {
+        require(retentionDays in 1..3650)
+        val body = buildJsonObject { put("retention_days", retentionDays) }
+        return request("PATCH", "/api/v1/personal/memory/consent/retention", body, token)
+    }
+
+    fun revokeMemoryConsent(token: String, purgeExisting: Boolean): JsonObject =
+        request("DELETE", "/api/v1/personal/memory/consent?purge_existing=$purgeExisting", token = token)
+
+    fun listMemories(token: String): List<JsonObject> =
+        requestArray("GET", "/api/v1/personal/memory", token).map { it.jsonObject }
+
+    fun exportMemories(token: String): JsonObject =
+        request("POST", "/api/v1/personal/memory/export", token = token)
+
+    fun deleteAllMemories(token: String): JsonObject =
+        request("DELETE", "/api/v1/personal/memory", token = token)
+
+    fun deleteMemory(token: String, memoryId: String) {
+        require(memoryId.matches(Regex("[0-9a-fA-F-]{36}")))
+        request("DELETE", "/api/v1/personal/memory/$memoryId", token = token)
+    }
+
     fun accountProfile(token: String): JsonObject =
         request("GET", "/api/v1/auth/me", token = token)["user"]?.jsonObject
             ?: error("Account profile response was incomplete")
@@ -180,6 +212,7 @@ class AIBrainApiClient(baseUrl: String) {
         when (method) {
             "GET" -> builder.GET()
             "POST" -> builder.POST(HttpRequest.BodyPublishers.ofString(body?.let { json.encodeToString(it) } ?: "{}"))
+            "PATCH" -> builder.method("PATCH", HttpRequest.BodyPublishers.ofString(body?.let { json.encodeToString(it) } ?: "{}"))
             "DELETE" -> builder.DELETE()
             else -> error("Unsupported HTTP method")
         }
