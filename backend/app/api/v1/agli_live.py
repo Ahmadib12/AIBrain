@@ -414,12 +414,18 @@ async def live_translation_stream(websocket: WebSocket, session_id: UUID) -> Non
                         "audio_format": _AUDIO_OUTPUT_FORMAT,
                     },
                 )
-                async for chunk in result.audio_chunks:
-                    await state.agli_live_sessions.publish_to_peer(
-                        user["id"],
-                        session_id,
-                        {"type": "audio.chunk", "bytes": chunk},
-                    )
+                audio_stream = result.audio_chunks
+                try:
+                    async for chunk in audio_stream:
+                        await state.agli_live_sessions.publish_to_peer(
+                            user["id"],
+                            session_id,
+                            {"type": "audio.chunk", "bytes": chunk},
+                        )
+                finally:
+                    close_audio = getattr(audio_stream, "aclose", None)
+                    if close_audio is not None:
+                        await close_audio()
                 await state.agli_live_sessions.publish_to_peer(
                     user["id"], session_id, {"type": "utterance.end"}
                 )
