@@ -528,6 +528,10 @@ Implemented foundations are not the same as M26 acceptance completion. The follo
 All of this remains M26. Do not start M27 until the remaining implementation and later acceptance gates are closed.
 
 
+## M26B follow-through — explicit read-only step execution
+
+An owner can now explicitly execute a workflow step only after the step has a normal gateway-created request, the request is approved under the existing policy, and every dependency is definitively completed. The API delegates execution to the existing ToolExecutionGateway and checks the registered tool contract is READ_ONLY. Android and desktop expose an explicit owner action for this path. State-changing and consequential workflow steps remain non-executable until the full human/passkey execution lifecycle and trusted runner/dispatcher are implemented; workflow acceptance never substitutes for those controls.
+
 ## M26 follow-through — trigger proposals and local collection-key custody
 
 - Trigger consent can now be explicitly bound to one owner-activated workflow. The consent record is owner-scoped and source-specific; a paused or archived workflow does not receive new run proposals.
