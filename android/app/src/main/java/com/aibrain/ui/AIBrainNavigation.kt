@@ -1776,9 +1776,18 @@ private fun AutomationScreen(
                         runSteps[id].orEmpty().forEach { step ->
                             val nodeId = step["node_id"]?.jsonPrimitive?.contentOrNull.orEmpty()
                             val stepStatus = step["status"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                            val dependencies = step["dependencies"]?.jsonArray.orEmpty()
+                            val dependenciesComplete = dependencies.all { dependency ->
+                                val dependencyId = dependency.jsonPrimitive.contentOrNull
+                                runSteps[id].orEmpty().any { candidate ->
+                                    candidate["node_id"]?.jsonPrimitive?.contentOrNull == dependencyId &&
+                                        candidate["status"]?.jsonPrimitive?.contentOrNull == "completed"
+                                }
+                            }
                             Row {
                                 Text("$nodeId · $stepStatus", modifier = Modifier.weight(1f))
-                                if (stepStatus == "awaiting_authorization" || stepStatus == "ready") {
+                                if (dependenciesComplete &&
+                                    (stepStatus == "awaiting_authorization" || stepStatus == "ready")) {
                                     TextButton(enabled = !busy, onClick = {
                                         perform {
                                             repository.requestAutomationStepAuthorization(id, nodeId)
