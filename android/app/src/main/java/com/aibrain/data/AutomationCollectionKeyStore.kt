@@ -26,6 +26,15 @@ class AutomationCollectionKeyStore(context: Context) {
     fun put(ownerId: String, collection: String, epoch: Long, key: ByteArray) {
         validate(ownerId, collection, epoch)
         require(key.size == 32) { "Collection key must be 256 bits" }
+        val existing = get(ownerId, collection, epoch)
+        if (existing != null) {
+            try {
+                check(java.security.MessageDigest.isEqual(existing, key)) {
+                    "A different key is already stored for this immutable collection epoch"
+                }
+                return
+            } finally { existing.fill(0) }
+        }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, wrappingKey(create = true))
         cipher.updateAAD(aad(ownerId, collection, epoch))
