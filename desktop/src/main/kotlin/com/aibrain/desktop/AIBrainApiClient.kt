@@ -33,8 +33,10 @@ class AIBrainApiClient(baseUrl: String) {
 
     fun providers(token: String): List<String> {
         val response = request("GET", "/api/v1/providers/catalog", token = token)
-        return response["providers"]?.jsonArray?.mapNotNull {
-            it.jsonObject["id"]?.jsonPrimitive?.content
+        return response["providers"]?.jsonArray?.mapNotNull { item ->
+            val provider = item.jsonObject
+            val enabled = provider["enabled"]?.jsonPrimitive?.booleanOrNull == true
+            if (enabled) provider["id"]?.jsonPrimitive?.content else null
         } ?: emptyList()
     }
 
