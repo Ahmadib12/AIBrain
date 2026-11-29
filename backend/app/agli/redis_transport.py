@@ -534,6 +534,7 @@ class RedisAGLILeaseStore:
         if not invitation_token or len(invitation_token) > 128:
             raise LiveTranslationError("Invalid invitation token")
         prefix = self._participant_field_prefix(participant_id)
+        encrypted_identity = self._encrypt_identity(session_id, prefix, participant_id)
         digest = hashlib.sha256(invitation_token.encode("utf-8")).hexdigest()
         result = await self._eval(
             _JOIN_SESSION,
@@ -589,9 +590,8 @@ class RedisAGLILeaseStore:
         if state.get(f"{own_key}:audio_consent") != "1":
             raise LiveTranslationError("Participant audio consent is required")
         peers = [
-            key[len("identity:"):] for key in state
-            if key.startswith("identity:") and key[len("identity:"):] != own_key
-            and state.get(f"{key[len('identity:') :]}:participant") == "1"
+            key[:-len(":participant")] for key, value in state.items()
+            if key.endswith(":participant") and value == "1" and key[:-len(":participant")] != own_key
         ]
         if len(peers) != 1:
             raise LiveTranslationError("The other live-session participant is not available")
