@@ -562,3 +562,12 @@ An owner can now explicitly execute a workflow step only after the step has a no
 - The passphrase is used locally for Argon2id/AES-GCM archive encryption and is never included in API requests. Temporary passphrase and key buffers are cleared on success and error paths. Recovery remains impossible if the owner loses the passphrase.
 - Android account recovery now owns its collection-key store instance explicitly, avoiding a missing local-store reference in the restore path.
 - Backup creation requires the selected collection/epoch key to already exist locally. It does not invent a key or silently create a new encryption epoch.
+
+
+### M26C follow-through — atomic proposal approval
+
+- Added migration 66 with a unique proposal-to-workflow binding. The binding is owner-validated and immutable after creation.
+- Proposal approval now creates the draft workflow, immutable typed graph, workflow audit events, approval status and binding inside one immediate database transaction. Concurrent reviewers serialize on the proposal row; failure rolls back the entire approval instead of leaving a half-approved proposal or orphaned graph.
+- Repeating an already successful approval returns the same linked draft. Rejection remains a terminal review decision and creates no workflow.
+- The workflow remains a draft: approval does not activate a schedule, authorize a tool, or execute an action.
+- Regression coverage is planned for concurrent approvals, repeated approval, rollback on workflow-capacity failure, and rejection. Verification remains deferred; no tests or migrations were run.
