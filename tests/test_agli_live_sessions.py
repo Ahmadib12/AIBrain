@@ -378,3 +378,35 @@ def test_transport_detach_cancels_only_that_participants_pipeline():
         await asyncio.gather(guest_task, return_exceptions=True)
 
     asyncio.run(scenario())
+
+
+
+def test_logout_revocation_cancels_registered_provider_pipeline_tasks():
+    async def scenario():
+        manager = LiveTranslationSessionManager()
+        snapshot, invitation = manager.create("owner", create_request())
+        manager.join(
+            "guest",
+            snapshot.session_id,
+            LiveTranslationJoin(
+                invitation_token=invitation,
+                explicit_audio_consent=True,
+            ),
+        )
+        started = asyncio.Event()
+
+        async def provider_work():
+            task = manager.register_pipeline_task("owner", snapshot.session_id)
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                manager.unregister_pipeline_task("owner", snapshot.session_id, task)
+
+        task = asyncio.create_task(provider_work())
+        await started.wait()
+        assert manager.revoke_owner("owner") == 1
+        result = (await asyncio.gather(task, return_exceptions=True))[0]
+        assert isinstance(result, asyncio.CancelledError)
+
+    asyncio.run(scenario())
