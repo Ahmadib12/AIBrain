@@ -677,6 +677,7 @@ class AIBrainRepository(
         newCollectionKey: ByteArray,
         currentCiphertextBase64: String,
         currentCiphertextSha256: String,
+        activeDevicePublicKeys: Map<String, String>,
     ): kotlinx.serialization.json.JsonObject {
         require(currentEpoch > 0 && currentEpoch < Long.MAX_VALUE)
         val plaintext = AutomationSyncPayloadCrypto.decrypt(
@@ -690,10 +691,20 @@ class AIBrainRepository(
         )
         try {
             val nextEpoch = currentEpoch + 1
-            val readiness = automationKeyRotationStatus(collection, nextEpoch)
-            require(readiness["ready"]?.toString() == "true") {
-                "Key rotation is not ready: every active registered device needs the new epoch envelope"
+            val existingIntent = runCatching { automationKeyRotationIntent(collection) }.getOrNull()
+            val intentMatches = existingIntent?.get("state")?.toString()?.trim('"') == "prepared" &&
+                existingIntent["from_epoch"]?.toString() == currentEpoch.toString()
+            if (!intentMatches) {
+                createAutomationKeyRotationIntent(collection, deviceId, currentEpoch)
             }
+            provisionAutomationCollectionEpoch(
+                ownerId = ownerId,
+                senderDeviceId = deviceId,
+                collection = collection,
+                epoch = nextEpoch,
+                collectionKey = newCollectionKey,
+                activeDevicePublicKeys = activeDevicePublicKeys,
+            )
             return encryptAndSyncAutomationState(
                 ownerId = ownerId,
                 deviceId = deviceId,
