@@ -787,7 +787,8 @@ private fun AccountScreen(
     fun revokePasskey(credentialRecordId: String) {
         scope.launch {
             try {
-                repository.revokePasskey(credentialRecordId)
+                repository.revokePasskey(credentialRecordId, passkeyPassword)
+                passkeyPassword = ""
                 passkeys = repository.passkeys()
                 passkeyNotice = "Passkey revoked"
                 error = null
@@ -810,9 +811,22 @@ private fun AccountScreen(
         AlertDialog(
             onDismissRequest = { pendingPasskeyRevoke = null },
             title = { Text("Revoke this passkey?") },
-            text = { Text("This passkey will no longer be accepted for sign-in. Make sure you have another sign-in method.") },
+            text = {
+                Column {
+                    Text("This passkey will no longer be accepted for sign-in. Make sure you have another sign-in method.")
+                    OutlinedTextField(
+                        value = passkeyPassword,
+                        onValueChange = { passkeyPassword = it.take(128) },
+                        label = { Text("Confirm your password") },
+                        visualTransformation = PasswordVisualTransformation(),
+                    )
+                }
+            },
             confirmButton = {
-                TextButton(onClick = { pendingPasskeyRevoke?.let(::revokePasskey) }) {
+                TextButton(
+                    enabled = passkeyPassword.isNotEmpty(),
+                    onClick = { pendingPasskeyRevoke?.let(::revokePasskey) },
+                ) {
                     Text("Revoke passkey")
                 }
             },
