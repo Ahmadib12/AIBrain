@@ -73,6 +73,7 @@ class Settings(BaseSettings):
     integration_expiry_interval_seconds: int = Field(default=60, gt=0)
     integration_dispatch_recovery_interval_seconds: int = Field(default=60, gt=0)
     integration_dispatch_stale_after_seconds: int = Field(default=300, gt=0)
+    automation_scheduler_interval_seconds: int = Field(default=30, ge=5, le=3600)
     security_notification_smtp_host: str | None = None
     security_notification_smtp_port: int = Field(default=587, ge=1, le=65535)
     security_notification_smtp_username: str | None = None

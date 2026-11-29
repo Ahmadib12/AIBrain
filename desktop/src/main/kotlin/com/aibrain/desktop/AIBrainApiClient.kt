@@ -233,6 +233,480 @@ class AIBrainApiClient(baseUrl: String) {
         return request("POST", "/api/v1/multi-agent/plans/$planId/cancel", token = token)
     }
 
+    data class DesktopDeviceSession(val deviceId: String, val accessToken: String)
+
+    /**
+     * Enrolls a desktop Ed25519 identity, proves possession, and returns a
+     * device-bound session. Account token is used only for enrollment; the
+     * returned token is required for encrypted collection key operations.
+     */
+    fun enrollDesktopDevice(
+        accountToken: String,
+        platform: String,
+        appVersion: String,
+        displayName: String?,
+        identity: DesktopDeviceIdentityVault.Identity,
+        onDeviceIdCreated: (String) -> Unit = {},
+    ): DesktopDeviceSession {
+        require(platform in setOf("windows", "macos", "linux"))
+        require(appVersion.isNotBlank() && appVersion.length <= 50)
+        val enrollment = buildJsonObject {
+            put("platform", platform); put("app_version", appVersion)
+            if (!displayName.isNullOrBlank()) put("display_name", displayName.take(80))
+            put("public_key_fingerprint", identity.signingFingerprint)
+        }
+        val created = request("POST", "/api/v1/devices", enrollment, accountToken)
+        val deviceId = created["device_id"]?.jsonPrimitive?.content
+            ?: error("Device enrollment response did not contain an ID")
+        onDeviceIdCreated(deviceId)
+        val publicKeyBody = buildJsonObject {
+            put("public_key_b64", identity.signingPublicKeyBase64)
+        }
+        request("PUT", "/api/v1/devices/$deviceId/key", publicKeyBody, accountToken)
+
+        fun prove(challengePath: String, verifyPath: String): JsonObject {
+            val challenge = request("POST", challengePath, token = accountToken)
+            val challengeId = challenge["challenge_id"]?.jsonPrimitive?.content
+                ?: error("Device proof challenge is incomplete")
+            val nonce = challenge["nonce"]?.jsonPrimitive?.content
+                ?: error("Device proof nonce is missing")
+            val message = challenge["message_b64"]?.jsonPrimitive?.content
+                ?: error("Device proof message is missing")
+            val signature = Base64.getEncoder().encodeToString(
+                identity.sign(Base64.getDecoder().decode(message)),
+            )
+            val body = buildJsonObject { put("nonce", nonce); put("signature_b64", signature) }
+            return request("POST", "$verifyPath?challenge_id=$challengeId", body, accountToken)
+        }
+
+        prove("/api/v1/devices/$deviceId/challenge", "/api/v1/devices/$deviceId/verify")
+        val sessionChallenge = request("POST", "/api/v1/devices/$deviceId/session/challenge", token = accountToken)
+        val challengeId = sessionChallenge["challenge_id"]?.jsonPrimitive?.content
+            ?: error("Device session challenge is incomplete")
+        val nonce = sessionChallenge["nonce"]?.jsonPrimitive?.content
+            ?: error("Device session nonce is missing")
+        val message = sessionChallenge["message_b64"]?.jsonPrimitive?.content
+            ?: error("Device session message is missing")
+        val signature = Base64.getEncoder().encodeToString(identity.sign(Base64.getDecoder().decode(message)))
+        val proof = buildJsonObject { put("nonce", nonce); put("signature_b64", signature) }
+        val session = request(
+            "POST", "/api/v1/devices/$deviceId/session/verify?challenge_id=$challengeId",
+            proof, accountToken,
+        )
+        val deviceToken = session["access_token"]?.jsonPrimitive?.content
+            ?.takeIf { it.isNotBlank() } ?: error("Device-bound session was not issued")
+        return DesktopDeviceSession(deviceId, deviceToken)
+    }
+
+    fun registerAutomationEncryptionKey(
+        token: String, ownerId: String, deviceId: String,
+        x25519PublicKeyBase64: String, enrolledEd25519PrivateKey: PrivateKey,
+    ): JsonObject {
+        require(ownerId.isNotBlank() && deviceId.isNotBlank() && x25519PublicKeyBase64.isNotBlank())
+        // Match backend canonical JSON ordering exactly. This signer is the
+        // existing enrolled device identity, not a newly-created identity.
+        val payload = "{\\"device_id\\":\\"$deviceId\\",\\"owner_id\\":\\"$ownerId\\","
+            + "\\"purpose\\":\\"aibrain.automation.sync.encryption-key\\","
+            + "\\"version\\":1,\\"x25519_public_key_b64\\":\\"$x25519PublicKeyBase64\\"}"
+        val signer = Signature.getInstance("Ed25519")
+        signer.initSign(enrolledEd25519PrivateKey)
+        signer.update(payload.toByteArray(Charsets.UTF_8))
+        val signature = java.util.Base64.getEncoder().encodeToString(signer.sign())
+        val body = buildJsonObject {
+            put("public_key_b64", x25519PublicKeyBase64)
+            put("signature_b64", signature)
+        }
+        return request("POST", "/api/v1/automation/sync/encryption-key", body, token)
+    }
+
+    fun resumeDesktopDeviceEnrollment(
+        accountToken: String,
+        deviceId: String,
+        identity: DesktopDeviceIdentityVault.Identity,
+    ): DesktopDeviceSession {
+        require(deviceId.matches(Regex("[0-9a-fA-F-]{36}")))
+        request(
+            "PUT", "/api/v1/devices/$deviceId/key",
+            buildJsonObject { put("public_key_b64", identity.signingPublicKeyBase64) },
+            accountToken,
+        )
+        val challenge = request("POST", "/api/v1/devices/$deviceId/challenge", token = accountToken)
+        val challengeId = challenge["challenge_id"]?.jsonPrimitive?.content
+            ?: error("Device enrollment challenge is incomplete")
+        val nonce = challenge["nonce"]?.jsonPrimitive?.content
+            ?: error("Device enrollment nonce is missing")
+        val message = challenge["message_b64"]?.jsonPrimitive?.content
+            ?: error("Device enrollment message is missing")
+        val signature = Base64.getEncoder().encodeToString(identity.sign(Base64.getDecoder().decode(message)))
+        val proof = buildJsonObject { put("nonce", nonce); put("signature_b64", signature) }
+        request("POST", "/api/v1/devices/$deviceId/verify?challenge_id=$challengeId", proof, accountToken)
+        return createDesktopDeviceSession(accountToken, deviceId, identity)
+    }
+
+    fun createDesktopDeviceSession(
+        accountToken: String,
+        deviceId: String,
+        identity: DesktopDeviceIdentityVault.Identity,
+    ): DesktopDeviceSession {
+        require(deviceId.matches(Regex("[0-9a-fA-F-]{36}")))
+        val challenge = request("POST", "/api/v1/devices/$deviceId/session/challenge", token = accountToken)
+        val challengeId = challenge["challenge_id"]?.jsonPrimitive?.content
+            ?: error("Device session challenge is incomplete")
+        val nonce = challenge["nonce"]?.jsonPrimitive?.content
+            ?: error("Device session nonce is missing")
+        val message = challenge["message_b64"]?.jsonPrimitive?.content
+            ?: error("Device session message is missing")
+        val signature = Base64.getEncoder().encodeToString(identity.sign(Base64.getDecoder().decode(message)))
+        val proof = buildJsonObject { put("nonce", nonce); put("signature_b64", signature) }
+        val session = request(
+            "POST", "/api/v1/devices/$deviceId/session/verify?challenge_id=$challengeId",
+            proof, accountToken,
+        )
+        val deviceToken = session["access_token"]?.jsonPrimitive?.content
+            ?.takeIf { it.isNotBlank() } ?: error("Device-bound session was not issued")
+        return DesktopDeviceSession(deviceId, deviceToken)
+    }
+
+    fun registerDesktopAutomationEncryptionKey(
+        session: DesktopDeviceSession,
+        ownerId: String,
+        identity: DesktopDeviceIdentityVault.Identity,
+    ): JsonObject = registerAutomationEncryptionKey(
+        token = session.accessToken,
+        ownerId = ownerId,
+        deviceId = session.deviceId,
+        x25519PublicKeyBase64 = identity.encryptionPublicKeyBase64,
+        enrolledEd25519PrivateKey = identity.signingPrivateKey,
+    )
+
+    // M26E encrypted collection continuity and recovery APIs.
+    fun automationEncryptionKeys(token: String): JsonObject =
+        request("GET", "/api/v1/automation/sync/encryption-keys", token = token)
+
+    fun provisionAutomationCollectionEpoch(
+        token: String, ownerId: String, senderDeviceId: String,
+        collection: String, epoch: Long, collectionKey: ByteArray,
+    ): JsonObject {
+        val response = automationEncryptionKeys(token)
+        val devices = response["items"]?.jsonArray
+            ?: error("Encryption-key registry response is incomplete")
+        require(devices.isNotEmpty())
+        val initialStatus = automationKeyRotationStatus(token, collection, epoch)
+        val missing = initialStatus["missing_device_ids"]?.jsonArray
+            ?.map { it.jsonPrimitive.content }?.toSet()
+            ?: error("Rotation readiness response is incomplete")
+        devices.forEach { value ->
+            val item = value.jsonObject
+            val recipient = item["device_id"]?.jsonPrimitive?.content
+                ?: error("Device registry entry is incomplete")
+            if (recipient !in missing) return@forEach
+            val publicKey = item["public_key_b64"]?.jsonPrimitive?.content
+                ?: error("Device public key is unavailable")
+            val envelope = DesktopAutomationCrypto.encryptKeyEnvelope(
+                collectionKey, ownerId, senderDeviceId, recipient,
+                collection, epoch, publicKey,
+            )
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+                .digest(java.util.Base64.getDecoder().decode(envelope))
+                .joinToString("") { "%02x".format(it) }
+            storeAutomationKeyEnvelope(token, senderDeviceId, recipient, collection, epoch, envelope, digest)
+        }
+        val status = automationKeyRotationStatus(token, collection, epoch)
+        require(status["ready"]?.jsonPrimitive?.booleanOrNull == true) {
+            "Not every active registered device has the new key epoch"
+        }
+        return status
+    }
+
+    fun initializeEncryptedAutomationCollection(
+        token: String, ownerId: String, deviceId: String, collection: String,
+        plaintext: ByteArray, collectionKey: ByteArray, recoveryPassphrase: CharArray,
+    ): JsonObject {
+        require(collectionKey.size == 32 && recoveryPassphrase.size >= 16)
+        try {
+            backupMergedAutomationCollectionKey(
+                token, ownerId, deviceId, collection, 1, collectionKey, recoveryPassphrase,
+            )
+            DesktopAutomationCollectionKeyStore.forOwner(ownerId).put(ownerId, collection, 1, collectionKey, recoveryPassphrase)
+        } finally { recoveryPassphrase.fill(0.toChar()) }
+        return try {
+            provisionAutomationCollectionEpoch(token, ownerId, deviceId, collection, 1, collectionKey)
+            syncEncryptedAutomationCollection(token, deviceId, ownerId, collection, 0, 1, collectionKey, plaintext)
+        } finally { plaintext.fill(0) }
+    }
+
+    fun migrateLegacyAutomationCollection(
+        token: String, ownerId: String, deviceId: String, collection: String,
+        legacyVersion: Long, recoveredPlaintext: ByteArray, newKey: ByteArray,
+        recoveryPassphrase: CharArray,
+    ): JsonObject {
+        require(legacyVersion >= 1 && newKey.size == 32 && recoveryPassphrase.size >= 16)
+        try {
+            backupMergedAutomationCollectionKey(
+                token, ownerId, deviceId, collection, 1, newKey, recoveryPassphrase,
+            )
+            DesktopAutomationCollectionKeyStore.forOwner(ownerId).put(ownerId, collection, 1, newKey, recoveryPassphrase)
+        } finally { recoveryPassphrase.fill(0.toChar()) }
+        createAutomationKeyRotationIntent(token, deviceId, collection, 0)
+        provisionAutomationCollectionEpoch(token, ownerId, deviceId, collection, 1, newKey)
+        return try {
+            syncEncryptedAutomationCollection(
+                token, deviceId, ownerId, collection, legacyVersion, 1, newKey, recoveredPlaintext,
+            )
+        } finally { recoveredPlaintext.fill(0) }
+    }
+
+    fun rotateAutomationCollectionKey(
+        token: String, ownerId: String, senderDeviceId: String, collection: String,
+        baseVersion: Long, currentEpoch: Long, oldKey: ByteArray, newKey: ByteArray,
+        oldCiphertextBase64: String, oldCiphertextSha256: String,
+        recoveryPassphrase: CharArray,
+    ): JsonObject {
+        require(currentEpoch > 0 && currentEpoch < Long.MAX_VALUE && recoveryPassphrase.size >= 16)
+        val nextEpoch = currentEpoch + 1
+        try {
+            backupMergedAutomationCollectionKey(
+                token, ownerId, senderDeviceId, collection, nextEpoch, newKey, recoveryPassphrase,
+            )
+            DesktopAutomationCollectionKeyStore.forOwner(ownerId).put(ownerId, collection, nextEpoch, newKey, recoveryPassphrase)
+        } finally { recoveryPassphrase.fill(0.toChar()) }
+        val existing = runCatching { automationKeyRotationIntent(token, collection) }.getOrNull()
+        val prepared = existing?.get("state")?.jsonPrimitive?.content == "prepared" &&
+            existing["from_epoch"]?.jsonPrimitive?.longOrNull == currentEpoch
+        if (!prepared) createAutomationKeyRotationIntent(token, senderDeviceId, collection, currentEpoch)
+        val plaintext = DesktopAutomationCrypto.decryptSyncPayload(
+            oldCiphertextBase64, oldCiphertextSha256, oldKey, ownerId, collection, currentEpoch,
+        )
+        try {
+            provisionAutomationCollectionEpoch(token, ownerId, senderDeviceId, collection, nextEpoch, newKey)
+            return syncEncryptedAutomationCollection(
+                token, senderDeviceId, ownerId, collection, baseVersion, nextEpoch, newKey, plaintext,
+            )
+        } finally { plaintext.fill(0) }
+    }
+
+    fun storeAutomationKeyEnvelope(
+        token: String, senderDeviceId: String, recipientDeviceId: String,
+        collection: String, epoch: Long, envelopeBase64: String, digest: String,
+    ): JsonObject {
+        require(epoch > 0 && digest.matches(Regex("[a-f0-9]{64}")))
+        val body = buildJsonObject {
+            put("sender_device_id", senderDeviceId); put("recipient_device_id", recipientDeviceId)
+            put("collection", collection); put("epoch", epoch)
+            put("envelope_b64", envelopeBase64); put("envelope_sha256", digest)
+        }
+        return request("PUT", "/api/v1/automation/sync/key-envelope", body, token)
+    }
+
+    fun automationKeyEnvelopes(token: String, deviceId: String, collection: String, afterEpoch: Long = 0): JsonObject {
+        require(deviceId.isNotBlank() && collection.matches(Regex("[a-z][a-z0-9_-]{1,63}")) && afterEpoch >= 0)
+        return request("GET", "/api/v1/automation/sync/key-envelopes/$deviceId/$collection?after_epoch=$afterEpoch", token = token)
+    }
+
+    fun restoreAutomationCollectionKeyFromEnvelope(
+        token: String, ownerId: String, deviceId: String, collection: String,
+        epoch: Long, identity: DesktopDeviceIdentityVault.Identity,
+    ): ByteArray {
+        require(epoch > 0)
+        val response = automationKeyEnvelopes(token, deviceId, collection, epoch - 1)
+        val item = response["items"]?.jsonArray?.firstOrNull { value ->
+            value.jsonObject["epoch"]?.jsonPrimitive?.longOrNull == epoch
+        }?.jsonObject ?: error("Collection key envelope is unavailable for this device")
+        val sender = item["created_by_device_id"]?.jsonPrimitive?.content
+            ?: error("Key envelope sender is missing")
+        val envelope = item["envelope_b64"]?.jsonPrimitive?.content
+            ?: error("Key envelope ciphertext is missing")
+        return DesktopAutomationCrypto.decryptKeyEnvelope(
+            envelope, ownerId, sender, deviceId, collection, epoch,
+            identity.encryptionPrivateKey,
+        )
+    }
+
+    fun createAutomationKeyRotationIntent(token: String, deviceId: String, collection: String, fromEpoch: Long): JsonObject {
+        require(deviceId.isNotBlank() && fromEpoch >= 0)
+        val body = buildJsonObject { put("device_id", deviceId); put("from_epoch", fromEpoch) }
+        return request("POST", "/api/v1/automation/sync/key-rotation/$collection", body, token)
+    }
+
+    fun automationKeyRotationIntent(token: String, collection: String): JsonObject =
+        request("GET", "/api/v1/automation/sync/key-rotation/$collection", token = token)
+
+    fun automationKeyRotationStatus(token: String, collection: String, epoch: Long): JsonObject {
+        require(epoch > 0)
+        return request("GET", "/api/v1/automation/sync/key-rotation/$collection/$epoch", token = token)
+    }
+
+    fun createRecoveryBackupForLocalCollection(
+        token: String, ownerId: String, deviceId: String, collection: String,
+        epoch: Long, recoveryPassphrase: CharArray,
+    ): JsonObject {
+        require(ownerId.isNotBlank() && deviceId.isNotBlank() && epoch > 0)
+        require(collection.matches(Regex("[a-z][a-z0-9_-]{1,63}")))
+        require(recoveryPassphrase.size >= 16)
+        val keyStore = DesktopAutomationCollectionKeyStore.forOwner(ownerId)
+        val vaultPassphrase = recoveryPassphrase.copyOf()
+        var key: ByteArray? = null
+        try {
+            val loadedKey = keyStore.get(ownerId, collection, epoch, vaultPassphrase)
+                ?: error("No local key exists for this collection and epoch")
+            key = loadedKey
+            return backupMergedAutomationCollectionKey(
+                token, ownerId, deviceId, collection, epoch, loadedKey, recoveryPassphrase,
+            )
+        } finally {
+            vaultPassphrase.fill(0.toChar())
+            key?.fill(0)
+            recoveryPassphrase.fill(0.toChar())
+        }
+    }
+
+    private fun backupMergedAutomationCollectionKey(
+        token: String, ownerId: String, deviceId: String, collection: String,
+        epoch: Long, collectionKey: ByteArray, recoveryPassphrase: CharArray,
+    ): JsonObject {
+        val items = automationKeyRecoveryBackups(token)["items"]?.jsonArray
+            ?: error("Recovery backup listing is incomplete")
+        val latestVersion = items.firstOrNull()?.jsonObject?.get("backup_version")
+            ?.jsonPrimitive?.longOrNull
+        val previous = if (latestVersion != null) {
+            restoreAutomationKeyRecoveryBackup(token, ownerId, latestVersion, recoveryPassphrase.copyOf())
+        } else emptyList()
+        val record = DesktopAutomationCrypto.CollectionKeyRecord(
+            collection, epoch, java.util.Base64.getEncoder().encodeToString(collectionKey),
+        )
+        val merged = (previous.filterNot { it.collection == collection } + record).sortedBy { it.collection }
+        val backup = DesktopAutomationCrypto.encryptRecoveryArchive(ownerId, merged, recoveryPassphrase)
+        return storeAutomationKeyRecoveryBackup(token, deviceId, backup)
+    }
+
+    fun storeAutomationKeyRecoveryBackup(
+        token: String, deviceId: String, backup: DesktopAutomationCrypto.RecoveryBackup,
+    ): JsonObject {
+        val body = buildJsonObject {
+            put("device_id", deviceId); put("kdf_id", "argon2id-v1")
+            put("salt_b64", backup.saltBase64); put("nonce_b64", backup.nonceBase64)
+            put("ciphertext_b64", backup.ciphertextBase64); put("ciphertext_sha256", backup.sha256)
+        }
+        return request("PUT", "/api/v1/automation/sync/recovery-backup", body, token)
+    }
+
+    fun automationKeyRecoveryBackups(token: String): JsonObject =
+        request("GET", "/api/v1/automation/sync/recovery-backups", token = token)
+
+    fun automationKeyRecoveryBackup(token: String, version: Long): JsonObject {
+        require(version > 0)
+        return request("GET", "/api/v1/automation/sync/recovery-backups/$version", token = token)
+    }
+
+    fun restoreAutomationKeyRecoveryBackup(
+        token: String, ownerId: String, backupVersion: Long, recoveryPassphrase: CharArray,
+    ): List<DesktopAutomationCrypto.CollectionKeyRecord> {
+        val backup = automationKeyRecoveryBackup(token, backupVersion)
+        fun field(name: String) = backup[name]?.jsonPrimitive?.content
+            ?: error("Recovery backup response is incomplete")
+        return try {
+            DesktopAutomationCrypto.decryptRecoveryArchive(
+                ownerId, recoveryPassphrase,
+                field("salt_b64"), field("nonce_b64"),
+                field("ciphertext_b64"), field("ciphertext_sha256"),
+            )
+        } finally { recoveryPassphrase.fill(0.toChar()) }
+    }
+
+    fun syncEncryptedAutomationCollection(
+        token: String, deviceId: String, ownerId: String, collection: String,
+        baseVersion: Long, epoch: Long, collectionKey: ByteArray, plaintext: ByteArray,
+    ): JsonObject {
+        val encrypted = DesktopAutomationCrypto.encryptSyncPayload(
+            plaintext, collectionKey, ownerId, collection, epoch,
+        )
+        val body = buildJsonObject {
+            put("device_id", deviceId); put("collection", collection)
+            put("base_version", baseVersion); put("encryption_epoch", epoch)
+            put("ciphertext_b64", encrypted.ciphertextBase64); put("ciphertext_sha256", encrypted.sha256)
+        }
+        return request("PUT", "/api/v1/automation/sync", body, token)
+    }
+
+    fun syncAutomationCollectionFromLocalVault(
+        token: String, ownerId: String, deviceId: String, collection: String,
+        baseVersion: Long, epoch: Long, plaintext: ByteArray,
+        keyStore: DesktopAutomationCollectionKeyStore, recoveryPassphrase: CharArray,
+    ): JsonObject {
+        var key: ByteArray? = null
+        try {
+            val loadedKey = keyStore.get(ownerId, collection, epoch, recoveryPassphrase)
+                ?: error("No local key exists for this collection epoch")
+            key = loadedKey
+            return syncEncryptedAutomationCollection(
+                token, deviceId, ownerId, collection, baseVersion, epoch, loadedKey, plaintext,
+            )
+        } finally {
+            key?.fill(0); plaintext.fill(0); recoveryPassphrase.fill(0.toChar())
+        }
+    }
+
+    fun decryptAutomationCollectionFromLocalVault(
+        token: String, ownerId: String, deviceId: String, collection: String,
+        keyStore: DesktopAutomationCollectionKeyStore, recoveryPassphrase: CharArray,
+    ): AutomationSyncConflictSnapshot {
+        var key: ByteArray? = null
+        try {
+            val remote = readEncryptedAutomationCollection(token, deviceId, collection)
+            val version = remote["version"]?.jsonPrimitive?.longOrNull
+                ?: error("Remote sync version is missing")
+            val epoch = remote["encryption_epoch"]?.jsonPrimitive?.longOrNull
+                ?: error("Remote sync epoch is missing")
+            val ciphertext = remote["ciphertext_b64"]?.jsonPrimitive?.content
+                ?: error("Remote encrypted collection is unavailable")
+            val digest = remote["ciphertext_sha256"]?.jsonPrimitive?.content
+                ?: error("Remote ciphertext digest is missing")
+            val loadedKey = keyStore.get(ownerId, collection, epoch, recoveryPassphrase)
+                ?: error("No local key exists for the remote collection epoch")
+            key = loadedKey
+            val plaintext = DesktopAutomationCrypto.decryptSyncPayload(
+                ciphertext, digest, loadedKey, ownerId, collection, epoch,
+            )
+            return AutomationSyncConflictSnapshot(version, epoch, plaintext)
+        } finally {
+            key?.fill(0); recoveryPassphrase.fill(0.toChar())
+        }
+    }
+
+    data class AutomationSyncConflictSnapshot(
+        val version: Long, val encryptionEpoch: Long, val plaintext: ByteArray,
+    )
+
+    fun loadAutomationSyncConflictForReview(
+        token: String, ownerId: String, deviceId: String, collection: String,
+        collectionKey: ByteArray,
+    ): AutomationSyncConflictSnapshot {
+        val remote = readEncryptedAutomationCollection(token, deviceId, collection)
+        val version = remote["version"]?.jsonPrimitive?.longOrNull
+            ?: error("Remote sync version is missing")
+        val epoch = remote["encryption_epoch"]?.jsonPrimitive?.longOrNull
+            ?: error("Remote sync epoch is missing")
+        val ciphertext = remote["ciphertext_b64"]?.jsonPrimitive?.content
+            ?: error("Remote encrypted collection is unavailable")
+        val digest = remote["ciphertext_sha256"]?.jsonPrimitive?.content
+            ?: error("Remote ciphertext digest is missing")
+        val plaintext = DesktopAutomationCrypto.decryptSyncPayload(
+            ciphertext, digest, collectionKey, ownerId, collection, epoch,
+        )
+        return AutomationSyncConflictSnapshot(version, epoch, plaintext)
+    }
+
+    fun readEncryptedAutomationCollection(token: String, deviceId: String, collection: String): JsonObject =
+        request("GET", "/api/v1/automation/sync/$deviceId/$collection", token = token)
+
+    fun ownedDevices(token: String): List<JsonObject> =
+        requestArray("GET", "/api/v1/devices", token).map { it.jsonObject }
+
+    fun revokeOwnedDevice(token: String, deviceId: String): JsonObject {
+        require(deviceId.matches(Regex("[0-9a-fA-F-]{36}")))
+        return request("DELETE", "/api/v1/devices/$deviceId", token = token)
+    }
+
     fun memoryConsent(token: String): JsonObject =
         request("GET", "/api/v1/personal/memory/consent", token = token)
 
@@ -336,6 +810,195 @@ class AIBrainApiClient(baseUrl: String) {
         request("DELETE", "/api/v1/auth/passkeys/$credentialRecordId", body, token)
     }
 
+    fun automationWorkflows(token: String): List<JsonObject> =
+        request("GET", "/api/v1/automation/workflows", token = token)["items"]
+            ?.jsonArray?.map { it.jsonObject }.orEmpty()
+
+    fun automationRuns(token: String, status: String? = null): List<JsonObject> {
+        require(status == null || status in setOf("pending_review", "accepted", "rejected", "cancelled"))
+        val suffix = status?.let { "?status=$it" } ?: ""
+        return request("GET", "/api/v1/automation/runs$suffix", token = token)["items"]
+            ?.jsonArray?.map { it.jsonObject }.orEmpty()
+    }
+
+    fun createAutomationGraphWorkflow(
+        token: String, name: String, description: String, intervalSeconds: Long,
+        toolId: String, arguments: JsonObject,
+    ): JsonObject {
+        require(name.isNotBlank() && name.length <= 120)
+        require(description.length <= 1000)
+        require(intervalSeconds in 60L..2_592_000L)
+        require(toolId.matches(Regex("[a-z][a-z0-9_.:-]{1,95}")))
+        val graph = buildJsonObject {
+            put("version", 1)
+            put("nodes", buildJsonArray {
+                add(buildJsonObject {
+                    put("id", "step1")
+                    put("tool_id", toolId)
+                    put("arguments", arguments)
+                    put("depends_on", buildJsonArray { })
+                })
+            })
+        }
+        val body = buildJsonObject {
+            put("name", name.trim())
+            put("description", description)
+            put("trigger_type", "interval")
+            put("trigger", buildJsonObject { put("interval_seconds", intervalSeconds) })
+            put("graph", graph)
+        }
+        return request("POST", "/api/v1/automation/graphs/workflows", body, token)
+    }
+
+    fun activateAutomationWorkflow(token: String, workflowId: String): JsonObject =
+        request("POST", "/api/v1/automation/workflows/$workflowId/activate",
+            buildJsonObject { put("confirmed", true) }, token)
+
+    fun pauseAutomationWorkflow(token: String, workflowId: String): JsonObject =
+        request("POST", "/api/v1/automation/workflows/$workflowId/pause", token = token)
+
+    fun archiveAutomationWorkflow(token: String, workflowId: String): JsonObject =
+        request("POST", "/api/v1/automation/workflows/$workflowId/archive", token = token)
+
+    fun reviewAutomationRun(token: String, runId: String, decision: String): JsonObject {
+        require(decision in setOf("accept", "reject"))
+        return request("POST", "/api/v1/automation/runs/$runId/review",
+            buildJsonObject { put("decision", decision); put("reason", "") }, token)
+    }
+
+    fun executeAutomationStep(token: String, runId: String, nodeId: String): JsonObject =
+        request("POST", "/api/v1/automation/runs/$runId/steps/$nodeId/execute", token = token)
+
+    fun refreshAutomationRun(token: String, runId: String): JsonObject =
+        request("POST", "/api/v1/automation/runs/$runId/refresh", token = token)
+
+    fun prepareAutomationRun(token: String, runId: String): JsonObject =
+        request("POST", "/api/v1/automation/runs/$runId/prepare", token = token)
+
+    fun automationRunSteps(token: String, runId: String): JsonObject =
+        request("GET", "/api/v1/automation/runs/$runId/steps", token = token)
+
+    fun requestAutomationStepAuthorization(token: String, runId: String, nodeId: String): JsonObject =
+        request("POST", "/api/v1/automation/runs/$runId/steps/$nodeId/authorization-request", token = token)
+
+    fun automationAgentProposals(token: String, status: String? = "pending_owner_review"): List<JsonObject> {
+        require(status == null || status in setOf("pending_owner_review", "approved", "rejected"))
+        val suffix = status?.let { "?status=$it" } ?: ""
+        return request("GET", "/api/v1/automation/agent-proposals$suffix", token = token)["items"]
+            ?.jsonArray?.map { it.jsonObject }.orEmpty()
+    }
+
+    fun createCoordinatorAutomationProposal(
+        token: String, planId: String, name: String, description: String,
+        intervalSeconds: Long, toolId: String, arguments: JsonObject,
+    ): JsonObject {
+        require(planId.isNotBlank() && name.isNotBlank() && name.length <= 120)
+        require(description.length <= 1000 && intervalSeconds in 60L..2_592_000L)
+        require(toolId.matches(Regex("[a-z][a-z0-9_.:-]{1,95}")))
+        val graph = buildJsonObject {
+            put("version", 1)
+            put("nodes", buildJsonArray {
+                add(buildJsonObject {
+                    put("id", "step1")
+                    put("tool_id", toolId)
+                    put("arguments", arguments)
+                    put("depends_on", buildJsonArray { })
+                })
+            })
+        }
+        val body = buildJsonObject {
+            put("plan_id", planId)
+            put("name", name.trim())
+            put("description", description)
+            put("trigger_type", "interval")
+            put("trigger", buildJsonObject { put("interval_seconds", intervalSeconds) })
+            put("graph", graph)
+        }
+        return request("POST", "/api/v1/automation/agent-proposals/from-coordination/$planId", body, token)
+    }
+
+    fun reviewAutomationAgentProposal(
+        token: String, proposalId: String, decision: String,
+    ): JsonObject {
+        require(proposalId.isNotBlank() && decision in setOf("approve", "reject"))
+        return request(
+            "POST", "/api/v1/automation/agent-proposals/$proposalId/review",
+            buildJsonObject { put("decision", decision); put("confirmed", true) }, token,
+        )
+    }
+
+    fun createDeviceAutomationTriggerConsent(
+        token: String, deviceId: String, workflowId: String, scope: String,
+    ): JsonObject {
+        require(deviceId.matches(Regex("[0-9a-fA-F-]{36}")) && workflowId.isNotBlank())
+        require(scope.matches(Regex("[a-z][a-z0-9_.:-]{1,95}")))
+        val body = buildJsonObject {
+            put("source_type", "device")
+            put("source_id", deviceId)
+            put("scopes", buildJsonArray { add(JsonPrimitive(scope)) })
+            put("consent_version", "1")
+            put("workflow_id", workflowId)
+        }
+        return request("POST", "/api/v1/automation/trigger-consents", body, token)
+    }
+
+    fun submitSignedDeviceAutomationTriggerEvent(
+        token: String, ownerId: String, deviceId: String, consentId: String,
+        scope: String, identity: DesktopDeviceIdentityVault.Identity, provenance: JsonObject,
+    ): JsonObject {
+        val eventId = java.util.UUID.randomUUID().toString()
+        val issuedAt = java.time.OffsetDateTime.now(java.time.ZoneOffset.UTC).format(
+            java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSSSSSxxx"),
+        )
+        val payload = buildJsonObject {
+            put("version", 1)
+            put("owner_id", ownerId)
+            put("consent_id", consentId)
+            put("device_id", deviceId)
+            put("scope", scope)
+            put("source_event_id", eventId)
+            put("issued_at", issuedAt)
+            put("provenance", provenance)
+        }
+        val signature = identity.sign(canonicalJson(payload).toByteArray(Charsets.UTF_8))
+        val signatureB64 = java.util.Base64.getEncoder().encodeToString(signature)
+        signature.fill(0)
+        val body = buildJsonObject {
+            put("consent_id", consentId)
+            put("scope", scope)
+            put("source_event_id", eventId)
+            put("provenance", provenance)
+            put("signed_event", buildJsonObject {
+                put("device_id", deviceId)
+                put("issued_at", issuedAt)
+                put("nonce", eventId)
+                put("signature_b64", signatureB64)
+            })
+        }
+        return request("POST", "/api/v1/automation/trigger-events", body, token)
+    }
+
+    private fun canonicalJson(element: JsonElement): String = when (element) {
+        is JsonObject -> element.keys.sorted().joinToString(prefix = "{", postfix = "}") { key ->
+            "${json.encodeToString(JsonPrimitive.serializer(), JsonPrimitive(key))}:${canonicalJson(element.getValue(key))}"
+        }
+        is JsonArray -> element.joinToString(prefix = "[", postfix = "]") { canonicalJson(it) }
+        is JsonPrimitive -> if (element.isString) json.encodeToString(JsonPrimitive.serializer(), element) else element.content
+        else -> "null"
+    }
+
+    fun automationTriggerConsents(token: String, status: String? = "active"): List<JsonObject> {
+        require(status == null || status in setOf("active", "revoked"))
+        val suffix = status?.let { "?status=$it" } ?: ""
+        return request("GET", "/api/v1/automation/trigger-consents$suffix", token = token)["items"]
+            ?.jsonArray?.map { it.jsonObject }.orEmpty()
+    }
+
+    fun revokeAutomationTriggerConsent(token: String, consentId: String): JsonObject {
+        require(consentId.isNotBlank())
+        return request("POST", "/api/v1/automation/trigger-consents/$consentId/revoke", token = token)
+    }
+
     fun logout(token: String) {
         request("POST", "/api/v1/auth/logout", token = token)
     }
@@ -368,6 +1031,7 @@ class AIBrainApiClient(baseUrl: String) {
             "GET" -> builder.GET()
             "POST" -> builder.POST(HttpRequest.BodyPublishers.ofString(body?.let { json.encodeToString(it) } ?: "{}"))
             "PATCH" -> builder.method("PATCH", HttpRequest.BodyPublishers.ofString(body?.let { json.encodeToString(it) } ?: "{}"))
+            "PUT" -> builder.PUT(HttpRequest.BodyPublishers.ofString(body?.let { json.encodeToString(it) } ?: "{}"))
             "DELETE" -> if (body == null) builder.DELETE()
                 else builder.method("DELETE", HttpRequest.BodyPublishers.ofString(json.encodeToString(body)))
             else -> error("Unsupported HTTP method")

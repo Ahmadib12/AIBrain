@@ -20,8 +20,15 @@ from backend.app.agli.redis_transport import (
     RedisAsyncLiveTranslationTransportAdapter,
 )
 from backend.app.agli.call_bridge import CallAudioBridgeRegistry
+from backend.app.automation.trigger_verifier import DeviceTriggerEventVerifier
+from backend.app.automation.trigger_sources import (
+    AutomationTriggerSourceVerifier,
+    TrustedProviderTriggerVerifierRegistry,
+)
 from backend.app.auth.webauthn_service import WebAuthnService
 from backend.app.persistence.database import Database
+from backend.app.persistence.automation import AutomationRepository
+from backend.app.persistence.automation_advanced import AdvancedAutomationRepository
 from backend.app.persistence.devices import DeviceRepository
 from backend.app.persistence.device_security_events import DeviceSecurityEventRepository
 from backend.app.persistence.session_security_events import SessionSecurityEventRepository
@@ -171,6 +178,18 @@ class AppState:
             session_ttl_seconds=settings.session_ttl_seconds,
         )
         self.memory = MemoryRepository(self.database)
+        self.automations = AutomationRepository(self.database)
+        self.integration_connections = IntegrationConnectionRepository(self.database)
+        self.automation_trigger_provider_verifiers = TrustedProviderTriggerVerifierRegistry()
+        self.automation_advanced = AdvancedAutomationRepository(
+            self.database, self.automations,
+            trigger_event_verifier=AutomationTriggerSourceVerifier(
+                self.database,
+                DeviceTriggerEventVerifier(self.database),
+                self.automation_trigger_provider_verifiers,
+                self.integration_connections,
+            ),
+        )
         self.learning = BehavioralLearningRepository(self.database)
         self.agents = AgentRepository(self.database)
         self.agent_control = AgentControlRepository(self.database)
@@ -183,7 +202,6 @@ class AppState:
             self.provider_router,
             self.agent_roles,
         )
-        self.integration_connections = IntegrationConnectionRepository(self.database)
         vault_key = (
             settings.integration_vault_key_b64.get_secret_value()
             if settings.integration_vault_key_b64 is not None else None

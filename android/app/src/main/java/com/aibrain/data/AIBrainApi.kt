@@ -9,6 +9,8 @@ import retrofit2.http.PATCH
 import retrofit2.http.DELETE
 import retrofit2.http.Path
 import retrofit2.http.Query
+import retrofit2.http.PUT
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonElement
 
 interface AIBrainApi {
@@ -234,6 +236,258 @@ interface AIBrainApi {
         @Header("Authorization") authorization: String,
         @Path("memoryId") memoryId: String,
     ): Map<String, JsonElement>
+    @GET("/api/v1/automation/workflows")
+    suspend fun listAutomationWorkflows(
+        @Header("Authorization") authorization: String,
+    ): JsonObject
+
+    @GET("/api/v1/automation/runs")
+    suspend fun listAutomationRuns(
+        @Header("Authorization") authorization: String,
+        @Query("status") status: String? = null,
+    ): JsonObject
+
+    @POST("/api/v1/automation/workflows/{workflowId}/activate")
+    suspend fun activateAutomationWorkflow(
+        @Header("Authorization") authorization: String,
+        @Path("workflowId") workflowId: String,
+        @Body request: AutomationActivationRequest,
+    ): JsonObject
+
+    @POST("/api/v1/automation/workflows/{workflowId}/pause")
+    suspend fun pauseAutomationWorkflow(
+        @Header("Authorization") authorization: String,
+        @Path("workflowId") workflowId: String,
+    ): JsonObject
+
+    @POST("/api/v1/automation/workflows/{workflowId}/archive")
+    suspend fun archiveAutomationWorkflow(
+        @Header("Authorization") authorization: String,
+        @Path("workflowId") workflowId: String,
+    ): JsonObject
+
+    @POST("/api/v1/automation/runs/{runId}/review")
+    suspend fun reviewAutomationRun(
+        @Header("Authorization") authorization: String,
+        @Path("runId") runId: String,
+        @Body request: AutomationReviewRequest,
+    ): JsonObject
+
+    @POST("/api/v1/automation/graphs/workflows")
+    suspend fun createAutomationGraphWorkflow(
+        @Header("Authorization") authorization: String,
+        @Body request: AutomationGraphWorkflowRequest,
+    ): JsonObject
+
+    @GET("/api/v1/automation/graphs/workflows/{workflowId}")
+    suspend fun automationGraphWorkflow(
+        @Header("Authorization") authorization: String,
+        @Path("workflowId") workflowId: String,
+    ): JsonObject
+
+    @POST("/api/v1/automation/runs/{runId}/steps/{nodeId}/execute")
+    suspend fun executeAutomationStep(
+        @Header("Authorization") authorization: String,
+        @Path("runId") runId: String,
+        @Path("nodeId") nodeId: String,
+    ): JsonObject
+
+    @POST("/api/v1/automation/runs/{runId}/refresh")
+    suspend fun refreshAutomationRun(
+        @Header("Authorization") authorization: String,
+        @Path("runId") runId: String,
+    ): JsonObject
+
+    @POST("/api/v1/automation/runs/{runId}/prepare")
+    suspend fun prepareAutomationRun(
+        @Header("Authorization") authorization: String,
+        @Path("runId") runId: String,
+    ): JsonObject
+
+    @GET("/api/v1/automation/runs/{runId}/steps")
+    suspend fun automationRunSteps(
+        @Header("Authorization") authorization: String,
+        @Path("runId") runId: String,
+    ): JsonObject
+
+    @POST("/api/v1/automation/runs/{runId}/steps/{nodeId}/authorization-request")
+    suspend fun requestAutomationStepAuthorization(
+        @Header("Authorization") authorization: String,
+        @Path("runId") runId: String,
+        @Path("nodeId") nodeId: String,
+    ): JsonObject
+
+    @GET("/api/v1/automation/agent-proposals")
+    suspend fun listAutomationAgentProposals(
+        @Header("Authorization") authorization: String,
+        @Query("status") status: String? = null,
+    ): JsonObject
+
+    @POST("/api/v1/automation/agent-proposals/from-coordination/{planId}")
+    suspend fun createCoordinatorAutomationProposal(
+        @Header("Authorization") authorization: String,
+        @Path("planId") planId: String,
+        @Body request: AutomationCoordinatorProposalRequest,
+    ): JsonObject
+
+    @POST("/api/v1/automation/agent-proposals/{proposalId}/review")
+    suspend fun reviewAutomationAgentProposal(
+        @Header("Authorization") authorization: String,
+        @Path("proposalId") proposalId: String,
+        @Body request: AutomationAgentProposalReviewRequest,
+    ): JsonObject
+
+    @GET("/api/v1/automation/trigger-consents")
+    suspend fun listAutomationTriggerConsents(
+        @Header("Authorization") authorization: String,
+        @Query("status") status: String? = null,
+    ): JsonObject
+
+    @POST("/api/v1/automation/trigger-consents/{consentId}/revoke")
+    suspend fun revokeAutomationTriggerConsent(
+        @Header("Authorization") authorization: String,
+        @Path("consentId") consentId: String,
+    ): JsonObject
+
+    @POST("/api/v1/automation/trigger-consents")
+    suspend fun createAutomationTriggerConsent(
+        @Header("Authorization") authorization: String,
+        @Body request: AutomationTriggerConsentRequest,
+    ): JsonObject
+
+    @POST("/api/v1/automation/trigger-events")
+    suspend fun submitAutomationTriggerEvent(
+        @Header("Authorization") authorization: String,
+        @Body request: AutomationTriggerEventRequest,
+    ): JsonObject
+
+    @POST("/api/v1/devices")
+    suspend fun enrollDevice(
+        @Header("Authorization") authorization: String,
+        @Body request: AutomationDeviceRegistrationRequest,
+    ): JsonObject
+
+    @PUT("/api/v1/devices/{deviceId}/key")
+    suspend fun registerDevicePublicKey(
+        @Header("Authorization") authorization: String,
+        @Path("deviceId") deviceId: String,
+        @Body request: AutomationDevicePublicKeyRequest,
+    )
+
+    @POST("/api/v1/devices/{deviceId}/challenge")
+    suspend fun deviceEnrollmentChallenge(
+        @Header("Authorization") authorization: String,
+        @Path("deviceId") deviceId: String,
+    ): JsonObject
+
+    @POST("/api/v1/devices/{deviceId}/verify")
+    suspend fun verifyDeviceEnrollment(
+        @Header("Authorization") authorization: String,
+        @Path("deviceId") deviceId: String,
+        @Query("challenge_id") challengeId: String,
+        @Body request: AutomationDeviceProofRequest,
+    )
+
+    @POST("/api/v1/devices/{deviceId}/session/challenge")
+    suspend fun deviceSessionChallenge(
+        @Header("Authorization") authorization: String,
+        @Path("deviceId") deviceId: String,
+    ): JsonObject
+
+    @POST("/api/v1/devices/{deviceId}/session/verify")
+    suspend fun verifyDeviceSession(
+        @Header("Authorization") authorization: String,
+        @Path("deviceId") deviceId: String,
+        @Query("challenge_id") challengeId: String,
+        @Body request: AutomationDeviceProofRequest,
+    ): JsonObject
+
+    @GET("/api/v1/devices")
+    suspend fun ownedDevices(
+        @Header("Authorization") authorization: String,
+    ): List<JsonObject>
+
+    @DELETE("/api/v1/devices/{deviceId}")
+    suspend fun revokeOwnedDevice(
+        @Header("Authorization") authorization: String,
+        @Path("deviceId") deviceId: String,
+    ): JsonObject
+
+    @POST("/api/v1/automation/sync/encryption-key")
+    suspend fun registerAutomationEncryptionKey(
+        @Header("Authorization") authorization: String,
+        @Body request: AutomationEncryptionKeyRequest,
+    ): JsonObject
+
+    @GET("/api/v1/automation/sync/encryption-keys")
+    suspend fun automationEncryptionKeys(
+        @Header("Authorization") authorization: String,
+    ): JsonObject
+
+    @PUT("/api/v1/automation/sync/key-envelope")
+    suspend fun storeAutomationKeyEnvelope(
+        @Header("Authorization") authorization: String,
+        @Body request: AutomationKeyEnvelopeRequest,
+    ): JsonObject
+
+    @GET("/api/v1/automation/sync/key-envelopes/{deviceId}/{collection}")
+    suspend fun automationKeyEnvelopes(
+        @Header("Authorization") authorization: String,
+        @Path("deviceId") deviceId: String,
+        @Path("collection") collection: String,
+        @Query("after_epoch") afterEpoch: Long = 0,
+    ): JsonObject
+
+    @GET("/api/v1/automation/sync/key-rotation/{collection}/{epoch}")
+    suspend fun automationKeyRotationStatus(
+        @Header("Authorization") authorization: String,
+        @Path("collection") collection: String,
+        @Path("epoch") epoch: Long,
+    ): JsonObject
+
+    @POST("/api/v1/automation/sync/key-rotation/{collection}")
+    suspend fun createAutomationKeyRotationIntent(
+        @Header("Authorization") authorization: String,
+        @Path("collection") collection: String,
+        @Body request: AutomationKeyRotationIntentRequest,
+    ): JsonObject
+
+    @GET("/api/v1/automation/sync/key-rotation/{collection}")
+    suspend fun automationKeyRotationIntent(
+        @Header("Authorization") authorization: String,
+        @Path("collection") collection: String,
+    ): JsonObject
+
+    @PUT("/api/v1/automation/sync/recovery-backup")
+    suspend fun storeAutomationKeyRecoveryBackup(
+        @Header("Authorization") authorization: String,
+        @Body request: AutomationKeyRecoveryBackupRequest,
+    ): JsonObject
+
+    @GET("/api/v1/automation/sync/recovery-backups")
+    suspend fun automationKeyRecoveryBackups(
+        @Header("Authorization") authorization: String,
+    ): JsonObject
+
+    @GET("/api/v1/automation/sync/recovery-backups/{backupVersion}")
+    suspend fun automationKeyRecoveryBackup(
+        @Header("Authorization") authorization: String,
+        @Path("backupVersion") backupVersion: Long,
+    ): JsonObject
+
+    @PUT("/api/v1/automation/sync")
+    suspend fun syncAutomationState(
+        @Header("Authorization") authorization: String,
+        @Body request: AutomationEncryptedSyncRequest,
+    ): JsonObject
+
+    @GET("/api/v1/automation/sync/{deviceId}/{collection}")
+    suspend fun readAutomationState(
+        @Header("Authorization") authorization: String,
+        @Path("deviceId") deviceId: String,
+        @Path("collection") collection: String,
+    ): JsonObject
+
 }
 
 @kotlinx.serialization.Serializable

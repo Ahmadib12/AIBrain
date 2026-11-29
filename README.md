@@ -459,3 +459,27 @@ desktop runtime acceptance remain outstanding.
 ## Voice intelligence — M23
 
 M23 now includes metadata-only session contracts, bounded owner-scoped lifecycle and explicit audio consent; provider-neutral STT/TTS protocols; authenticated session and provider-discovery APIs; and a one-turn authenticated WebSocket transport. The transport requires bearer authentication in headers, validates Origin and TLS, bounds PCM16/16 kHz/mono microphone frames, negotiates provider-supported input/output formats, and cancels sessions on close, expiry, logout or disconnect. Final transcripts pass through the existing intelligence core, and optional TTS returns bounded PCM16/24 kHz/mono audio. Android and desktop clients now include explicit microphone consent, push-to-talk capture, authenticated streaming, local speaker playback and lifecycle cleanup. An optional OpenAI STT/TTS adapter is registered only when the server-side `OPENAI_API_KEY` is configured; no provider key is sent to clients and audio/transcripts are not persisted by the voice subsystem. Provider discovery reports configured capabilities, not live health. Voice sessions are currently process-local, so deployments need sticky routing or a shared session/cancellation backend before multi-worker scale-out. Real-device acceptance and final CI remain required. See [M23 Voice Intelligence Architecture](docs/architecture/M23_VOICE_INTELLIGENCE.md) for boundaries, workstreams, and acceptance gates.
+
+
+## Personal automation — M26A
+
+M26A adds authenticated, owner-scoped workflow definitions with bounded interval and one-time schedules, explicit owner activation, a lifespan-managed scheduler, immutable workflow audit events, and a review queue. A due schedule creates a snapshot proposal; accepting it records review only and does not dispatch a tool or external action. Any future execution must use the existing tool authorization, passkey, risk, conformance, and reconciliation boundaries. Tests are authored but not run; verification is deferred. See [M26 Advanced Personal Automation](docs/architecture/M26_ADVANCED_PERSONAL_AUTOMATION.md).
+
+
+## M26 — Advanced personal automation
+
+M26 now includes owner-reviewed schedules, typed workflow action graphs,
+agent-generated workflow proposals, source-specific trigger consent, and
+device-bound encrypted continuity foundations. Typed graph steps are stored
+as immutable intents and remain blocked pending per-tool authorization.
+Workflow approval is never treated as passkey approval or permission to execute
+a consequential action.
+
+External dispatch remains disabled until every step is connected to the
+existing tool authorization, conformance, execution-attempt, and unknown-outcome
+reconciliation lifecycle. Trigger event ingestion fails closed until a trusted
+cryptographic source verifier is configured. Cross-device sync stores opaque
+client ciphertext and rejects stale versions rather than silently merging them.
+
+See [M26 Advanced Personal Automation](docs/architecture/M26_ADVANCED_PERSONAL_AUTOMATION.md)
+for the API surface, security boundaries, and deferred acceptance gates.

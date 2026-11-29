@@ -311,3 +311,114 @@ data class LiveTranslationCreateResponse(
     val session: LiveTranslationSession,
     val invitation_token: String,
 )
+
+
+@Serializable
+data class AutomationActivationRequest(val confirmed: Boolean)
+
+@Serializable
+data class AutomationReviewRequest(
+    val decision: String,
+    val reason: String = "",
+)
+
+@Serializable
+data class AutomationGraphWorkflowRequest(
+    val name: String,
+    val description: String = "",
+    val trigger_type: String,
+    val trigger: JsonObject,
+    val graph: JsonObject,
+)
+
+@Serializable
+data class AutomationEncryptedSyncRequest(
+    val device_id: String,
+    val collection: String,
+    val base_version: Long,
+    val encryption_epoch: Long,
+    val ciphertext_b64: String,
+    val ciphertext_sha256: String,
+)
+
+@Serializable
+data class AutomationTriggerConsentRequest(
+    val source_type: String,
+    val source_id: String,
+    val scopes: List<String>,
+    val consent_version: String,
+    val workflow_id: String? = null,
+)
+
+@Serializable
+data class AutomationTriggerEventRequest(
+    val consent_id: String,
+    val scope: String,
+    val source_event_id: String,
+    val provenance: JsonObject,
+    val signed_event: JsonObject,
+)
+
+
+@Serializable
+data class AutomationEncryptionKeyRequest(
+    val public_key_b64: String,
+    val signature_b64: String,
+)
+
+@Serializable
+data class AutomationKeyEnvelopeRequest(
+    val sender_device_id: String,
+    val recipient_device_id: String,
+    val collection: String,
+    val epoch: Long,
+    val envelope_b64: String,
+    val envelope_sha256: String,
+)
+
+@Serializable
+data class AutomationKeyRecoveryBackupRequest(
+    val device_id: String,
+    val kdf_id: String = "argon2id-v1",
+    val salt_b64: String,
+    val nonce_b64: String,
+    val ciphertext_b64: String,
+    val ciphertext_sha256: String,
+)
+
+@Serializable
+data class AutomationKeyRotationIntentRequest(
+    val device_id: String,
+    val from_epoch: Long,
+)
+
+@Serializable
+data class AutomationDeviceRegistrationRequest(
+    val platform: String,
+    val app_version: String,
+    val display_name: String? = null,
+    val public_key_fingerprint: String,
+)
+
+@Serializable
+data class AutomationDevicePublicKeyRequest(val public_key_b64: String)
+
+@Serializable
+data class AutomationDeviceProofRequest(val nonce: String, val signature_b64: String)
+
+
+@kotlinx.serialization.Serializable
+data class AutomationCoordinatorProposalRequest(
+    val plan_id: String,
+    val name: String,
+    val description: String = "",
+    val trigger_type: String,
+    val trigger: kotlinx.serialization.json.JsonObject,
+    val graph: kotlinx.serialization.json.JsonObject,
+)
+
+@kotlinx.serialization.Serializable
+data class AutomationAgentProposalReviewRequest(
+    val decision: String,
+    val confirmed: Boolean,
+)

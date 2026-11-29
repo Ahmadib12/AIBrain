@@ -14,8 +14,8 @@ class FakeRepository:
         self.calls = []
         self.called = threading.Event()
 
-    def recover_stale_execution_attempts(self, *, stale_before):
-        self.calls.append(stale_before)
+    def recover_stale_execution_attempts(self, *, stale_before, limit):
+        self.calls.append((stale_before, limit))
         self.called.set()
         return self.result
 
@@ -32,7 +32,9 @@ def test_run_once_uses_configured_stale_cutoff():
 
     assert recovered == 2
     assert len(repository.calls) == 1
-    cutoff = datetime.fromisoformat(repository.calls[0])
+    cutoff_text, batch_limit = repository.calls[0]
+    cutoff = datetime.fromisoformat(cutoff_text)
+    assert batch_limit == 100
     assert cutoff.tzinfo is not None
     age = datetime.now(timezone.utc) - cutoff
     assert 299 <= age.total_seconds() <= 301
@@ -55,6 +57,7 @@ def test_worker_starts_runs_and_stops_cleanly():
 
     asyncio.run(exercise())
     assert len(repository.calls) == 1
+    assert repository.calls[0][1] == 100
 
 
 def test_start_is_idempotent_while_worker_is_running():
@@ -76,6 +79,7 @@ def test_start_is_idempotent_while_worker_is_running():
 
     asyncio.run(exercise())
     assert len(repository.calls) == 1
+    assert repository.calls[0][1] == 100
 
 
 @pytest.mark.parametrize(
@@ -90,6 +94,20 @@ def test_worker_rejects_non_positive_intervals(interval, stale_after):
             stale_after_seconds=stale_after,
         )
 
+
+
+@pytest.mark.parametrize("batch_size", [0, -1, 501, True, 1.5])
+def test_worker_rejects_invalid_recovery_batch_size(batch_size):
+    with pytest.raises(ValueError, match="batch size"):
+        ToolExecutionRecoveryWorker(FakeRepository(), batch_size=batch_size)
+
+
+def test_worker_accepts_configured_recovery_batch_size():
+    repository = FakeRepository(result=1)
+    worker = ToolExecutionRecoveryWorker(repository, batch_size=17)
+
+    assert asyncio.run(worker.run_once()) == 1
+    assert repository.calls[0][1] == 17
 
 def test_recovery_settings_have_safe_positive_defaults():
     settings = Settings()

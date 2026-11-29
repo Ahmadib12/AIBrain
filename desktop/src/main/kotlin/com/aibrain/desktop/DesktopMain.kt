@@ -141,6 +141,8 @@ private class DesktopWindow : JFrame("AIBrain") {
         leftActions.add(JButton("Plans").apply { addActionListener { manageMultiAgentPlans() } })
         leftActions.add(JButton("Memory").apply { addActionListener { managePersonalMemory() } })
         leftActions.add(JButton("Security").apply { addActionListener { manageSecurity() } })
+        leftActions.add(JButton("Automation").apply { addActionListener { manageAutomation() } })
+        leftActions.add(JButton("Devices & sync").apply { addActionListener { manageDeviceContinuity() } })
         controls.add(leftActions, BorderLayout.WEST)
         controls.add(composer, BorderLayout.CENTER)
         controls.add(JButton("Send").apply { addActionListener { sendMessage() } }, BorderLayout.EAST)
@@ -895,6 +897,712 @@ private class DesktopWindow : JFrame("AIBrain") {
         }.start()
     }
 
+
+    private fun manageAutomation() {
+        val currentToken = token ?: run {
+            showError(IllegalStateException("Sign in before managing personal automation")); return
+        }
+        val client = api ?: return
+        val requestEpoch = sessionEpoch
+        status.text = "Loading personal automation…"
+        Thread {
+            try {
+                val workflows = client.automationWorkflows(currentToken)
+                val runs = client.automationRuns(currentToken)
+                SwingUtilities.invokeLater {
+                    if (isCurrentSession(currentToken, requestEpoch)) {
+                        showAutomationMenu(client, currentToken, workflows, runs)
+                    }
+                }
+            } catch (failure: Throwable) {
+                if (failure is SessionExpiredException) invalidateExpiredSession(currentToken, requestEpoch)
+                SwingUtilities.invokeLater {
+                    if (isCurrentSession(currentToken, requestEpoch)) showError(failure)
+                }
+            }
+        }.apply { isDaemon = true; name = "aibrain-automation-load"; start() }
+    }
+
+    private fun showAutomationMenu(
+        client: AIBrainApiClient,
+        currentToken: String,
+        workflows: List<JsonObject>,
+        runs: List<JsonObject>,
+    ) {
+        val choices = arrayOf(
+            "Create draft workflow", "Manage a workflow", "Review a scheduled run",
+            "Refresh workflow execution status", "Create coordinator proposal", "Review agent proposals",
+            "Create signed device trigger", "Manage trigger consents",
+            "Refresh", "Close",
+        )
+        val selected = JOptionPane.showInputDialog(
+            this,
+            "Schedules create owner-review proposals only. Accepting a run does not authorize or execute tools.",
+            "Personal automation",
+            JOptionPane.PLAIN_MESSAGE,
+            null,
+            choices,
+            choices.first(),
+        ) as? String ?: return
+        when (selected) {
+            "Create draft workflow" -> {
+                val name = JOptionPane.showInputDialog(this, "Workflow name")?.trim().orEmpty()
+                if (name.isEmpty()) return
+                val description = JOptionPane.showInputDialog(this, "Description (optional)") ?: ""
+                val toolId = JOptionPane.showInputDialog(this, "Registered tool ID")?.trim().orEmpty()
+                val argsText = JOptionPane.showInputDialog(this, "Tool arguments as a JSON object", "{}") ?: return
+                val intervalText = JOptionPane.showInputDialog(this, "Repeat interval in seconds (60–2592000)", "3600") ?: return
+                val args = runCatching { Json.parseToJsonElement(argsText).jsonObject }.getOrElse {
+                    showError(IllegalArgumentException("Tool arguments must be a valid JSON object")); return
+                }
+                val interval = intervalText.toLongOrNull()
+                if (interval == null || interval !in 60L..2_592_000L) {
+                    showError(IllegalArgumentException("Interval must be between 60 seconds and 30 days")); return
+                }
+                val confirmed = JOptionPane.showConfirmDialog(
+                    this,
+                    "Create a disabled draft for tool '$toolId' every $interval seconds? It will not execute until separately activated, reviewed, and authorized.",
+                    "Confirm draft creation",
+                    JOptionPane.YES_NO_OPTION,
+                )
+                if (confirmed != JOptionPane.YES_OPTION) return
+                Thread {
+                    try {
+                        client.createAutomationGraphWorkflow(currentToken, name, description, interval, toolId, args)
+                        SwingUtilities.invokeLater {
+                            if (isCurrentSession(currentToken, sessionEpoch)) {
+                                status.text = "Draft workflow created; activation remains a separate owner action"
+                                JOptionPane.showMessageDialog(this, "Draft created. Review and activate it separately.")
+                            }
+                        }
+                    } catch (failure: Throwable) {
+                        SwingUtilities.invokeLater { showError(failure) }
+                    }
+                }.apply { isDaemon = true; start() }
+            }
+            "Manage a workflow" -> {
+                if (workflows.isEmpty()) {
+                    JOptionPane.showMessageDialog(this, "No workflows have been created yet.")
+                    return
+                }
+                val rows = workflows.map { item ->
+                    val id = item["id"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val name = item["name"]?.jsonPrimitive?.contentOrNull ?: "Workflow"
+                    val state = item["status"]?.jsonPrimitive?.contentOrNull ?: "unknown"
+                    "$name [$id] · $state"
+                }
+                val row = JOptionPane.showInputDialog(this, "Select a workflow", "Workflows",
+                    JOptionPane.QUESTION_MESSAGE, null, rows.toTypedArray(), rows.first()) as? String ?: return
+                val id = row.substringAfter("[").substringBefore("]")
+                val state = workflows.firstOrNull { it["id"]?.jsonPrimitive?.contentOrNull == id }
+                    ?.get("status")?.jsonPrimitive?.contentOrNull ?: return
+                val actions = when (state) {
+                    "draft", "paused" -> arrayOf("Activate", "Archive", "Cancel")
+                    "active" -> arrayOf("Pause", "Archive", "Cancel")
+                    else -> arrayOf("Close")
+                }
+                val action = JOptionPane.showInputDialog(this, "Choose an action", "Workflow controls",
+                    JOptionPane.QUESTION_MESSAGE, null, actions, actions.first()) as? String ?: return
+                if (action == "Cancel" || action == "Close") return
+                if (action == "Activate" && JOptionPane.showConfirmDialog(
+                        this, "Activate this schedule? Due times create review proposals; they do not execute tools.",
+                        "Confirm activation", JOptionPane.YES_NO_OPTION) != JOptionPane.YES_OPTION) return
+                Thread {
+                    try {
+                        when (action) {
+                            "Activate" -> client.activateAutomationWorkflow(currentToken, id)
+                            "Pause" -> client.pauseAutomationWorkflow(currentToken, id)
+                            "Archive" -> client.archiveAutomationWorkflow(currentToken, id)
+                        }
+                        SwingUtilities.invokeLater { status.text = "Workflow $action completed" }
+                    } catch (failure: Throwable) {
+                        SwingUtilities.invokeLater { showError(failure) }
+                    }
+                }.apply { isDaemon = true; start() }
+            }
+            "Review a scheduled run" -> {
+                val pending = runs.filter { it["status"]?.jsonPrimitive?.contentOrNull == "pending_review" }
+                if (pending.isEmpty()) {
+                    JOptionPane.showMessageDialog(this, "No scheduled runs are waiting for review.")
+                    return
+                }
+                val rows = pending.map { item ->
+                    val id = item["id"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val workflow = item["workflow_id"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    "$workflow · $id"
+                }
+                val row = JOptionPane.showInputDialog(this, "Select a run proposal", "Run review",
+                    JOptionPane.QUESTION_MESSAGE, null, rows.toTypedArray(), rows.first()) as? String ?: return
+                val runId = row.substringAfter("·").trim()
+                val decision = JOptionPane.showOptionDialog(this,
+                    "Accepting creates step intents only. Each tool still requires its own gateway authorization and any required passkey approval.",
+                    "Review scheduled run", JOptionPane.DEFAULT_OPTION, JOptionPane.WARNING_MESSAGE,
+                    null, arrayOf("Accept for preparation", "Reject", "Cancel"), "Cancel")
+                if (decision !in 0..1) return
+                Thread {
+                    try {
+                        client.reviewAutomationRun(currentToken, runId, if (decision == 0) "accept" else "reject")
+                        if (decision == 0) {
+                            client.prepareAutomationRun(currentToken, runId)
+                            val steps = client.automationRunSteps(currentToken, runId)["items"]?.jsonArray
+                                ?.map { it.jsonObject }.orEmpty()
+                            SwingUtilities.invokeLater {
+                                val summary = steps.joinToString("\n") { step ->
+                                    "${step["node_id"]?.jsonPrimitive?.contentOrNull} · ${step["status"]?.jsonPrimitive?.contentOrNull}"
+                                }
+                                val requestApproval = JOptionPane.showConfirmDialog(
+                                    this,
+                                    "Prepared steps:\n$summary\n\nCreate a gateway authorization request for the first eligible step? This does not execute it.",
+                                    "Workflow prepared",
+                                    JOptionPane.YES_NO_OPTION,
+                                )
+                                if (requestApproval == JOptionPane.YES_OPTION) {
+                                    val eligible = steps.firstOrNull { step ->
+                                        val dependencies = step["dependencies"]?.jsonArray.orEmpty()
+                                        val completed = dependencies.all { dependency ->
+                                            val dependencyId = dependency.jsonPrimitive.contentOrNull
+                                            steps.any { candidate ->
+                                                candidate["node_id"]?.jsonPrimitive?.contentOrNull == dependencyId &&
+                                                    candidate["status"]?.jsonPrimitive?.contentOrNull == "completed"
+                                            }
+                                        }
+                                        completed && step["status"]?.jsonPrimitive?.contentOrNull == "awaiting_authorization"
+                                    }
+                                    val nodeId = eligible?.get("node_id")?.jsonPrimitive?.contentOrNull
+                                    if (nodeId != null) {
+                                        Thread {
+                                            try {
+                                                client.requestAutomationStepAuthorization(currentToken, runId, nodeId)
+                                                SwingUtilities.invokeLater {
+                                                    status.text = "Gateway authorization request created; complete the normal approval flow"
+                                                }
+                                            } catch (failure: Throwable) {
+                                                SwingUtilities.invokeLater { showError(failure) }
+                                            }
+                                        }.apply { isDaemon = true; start() }
+                                    }
+                                }
+                            }
+                        } else {
+                            SwingUtilities.invokeLater { status.text = "Scheduled run rejected" }
+                        }
+                    } catch (failure: Throwable) {
+                        SwingUtilities.invokeLater { showError(failure) }
+                    }
+                }.apply { isDaemon = true; start() }
+            }
+            "Refresh workflow execution status" -> {
+                val accepted = runs.filter { it["status"]?.jsonPrimitive?.contentOrNull == "accepted" }
+                if (accepted.isEmpty()) {
+                    JOptionPane.showMessageDialog(this, "No accepted workflow runs are available to refresh.")
+                    return
+                }
+                val rows = accepted.map { item ->
+                    "${item["workflow_id"]?.jsonPrimitive?.contentOrNull} · ${item["id"]?.jsonPrimitive?.contentOrNull}"
+                }
+                val selectedRow = JOptionPane.showInputDialog(
+                    this, "Select an accepted workflow run", "Refresh execution status",
+                    JOptionPane.QUESTION_MESSAGE, null, rows.toTypedArray(), rows.first(),
+                ) as? String ?: return
+                val runId = selectedRow.substringAfter("·").trim()
+                Thread {
+                    try {
+                        client.refreshAutomationRun(currentToken, runId)
+                        val steps = client.automationRunSteps(currentToken, runId)["items"]?.jsonArray
+                            ?.map { it.jsonObject }.orEmpty()
+                        val summary = steps.joinToString("\n") { step ->
+                            "${step["node_id"]?.jsonPrimitive?.contentOrNull} · ${step["status"]?.jsonPrimitive?.contentOrNull}"
+                        }
+                        SwingUtilities.invokeLater {
+                            if (isCurrentSession(currentToken, sessionEpoch)) {
+                                val readyStep = steps.firstOrNull { step ->
+                                    val dependencies = step["dependencies"]?.jsonArray.orEmpty()
+                                    val dependenciesComplete = dependencies.all { dependency ->
+                                        val dependencyId = dependency.jsonPrimitive.contentOrNull
+                                        steps.any { candidate ->
+                                            candidate["node_id"]?.jsonPrimitive?.contentOrNull == dependencyId &&
+                                                candidate["status"]?.jsonPrimitive?.contentOrNull == "completed"
+                                        }
+                                    }
+                                    dependenciesComplete &&
+                                        step["status"]?.jsonPrimitive?.contentOrNull == "ready"
+                                }
+                                val nodeId = readyStep?.get("node_id")?.jsonPrimitive?.contentOrNull
+                                if (nodeId != null && JOptionPane.showConfirmDialog(
+                                    this,
+                                    "Workflow state refreshed:\n$summary\n\nExecute ready step '$nodeId' through the normal gateway? Only read-only tools are executable here.",
+                                    "Read-only workflow step",
+                                    JOptionPane.YES_NO_OPTION,
+                                ) == JOptionPane.YES_OPTION) {
+                                    Thread {
+                                        try {
+                                            client.executeAutomationStep(currentToken, runId, nodeId)
+                                            client.refreshAutomationRun(currentToken, runId)
+                                            SwingUtilities.invokeLater {
+                                                if (isCurrentSession(currentToken, sessionEpoch)) {
+                                                    status.text = "Read-only workflow step executed and reconciled"
+                                                }
+                                            }
+                                        } catch (failure: Throwable) {
+                                            SwingUtilities.invokeLater { showError(failure) }
+                                        }
+                                    }.apply { isDaemon = true; start() }
+                                } else {
+                                    JOptionPane.showMessageDialog(
+                                        this,
+                                        "Workflow state refreshed from the authoritative tool-request ledger:\n$summary",
+                                    )
+                                    status.text = "Workflow execution status refreshed"
+                                }
+                            }
+                        }
+                    } catch (failure: Throwable) {
+                        SwingUtilities.invokeLater { showError(failure) }
+                    }
+                }.apply { isDaemon = true; start() }
+            }
+            "Create coordinator proposal" -> {
+                val planId = JOptionPane.showInputDialog(this, "Existing owner-owned coordinator plan ID")?.trim().orEmpty()
+                if (planId.isEmpty()) return
+                val name = JOptionPane.showInputDialog(this, "Draft workflow name")?.trim().orEmpty()
+                if (name.isEmpty()) return
+                val description = JOptionPane.showInputDialog(this, "Description (optional)") ?: ""
+                val toolId = JOptionPane.showInputDialog(this, "Registered tool ID")?.trim().orEmpty()
+                val argsText = JOptionPane.showInputDialog(this, "Typed tool arguments as JSON object", "{}") ?: return
+                val intervalText = JOptionPane.showInputDialog(this, "Repeat interval in seconds (60–2592000)", "3600") ?: return
+                val args = runCatching { Json.parseToJsonElement(argsText).jsonObject }.getOrElse {
+                    showError(IllegalArgumentException("Tool arguments must be a valid JSON object")); return
+                }
+                val interval = intervalText.toLongOrNull()
+                if (interval == null || interval !in 60L..2_592_000L) {
+                    showError(IllegalArgumentException("Interval must be between 60 seconds and 30 days")); return
+                }
+                if (JOptionPane.showConfirmDialog(
+                    this,
+                    "Submit this separately mapped graph for owner review? Coordinator plan text will not be executed. Approval creates a draft only.",
+                    "Confirm coordinator proposal",
+                    JOptionPane.YES_NO_OPTION,
+                ) != JOptionPane.YES_OPTION) return
+                Thread {
+                    try {
+                        client.createCoordinatorAutomationProposal(
+                            currentToken, planId, name, description, interval, toolId, args,
+                        )
+                        SwingUtilities.invokeLater {
+                            if (isCurrentSession(currentToken, sessionEpoch)) {
+                                status.text = "Coordinator proposal submitted for owner review"
+                            }
+                        }
+                    } catch (failure: Throwable) {
+                        SwingUtilities.invokeLater { showError(failure) }
+                    }
+                }.apply { isDaemon = true; start() }
+            }
+            "Review agent proposals" -> {
+                Thread {
+                    try {
+                        val proposals = client.automationAgentProposals(currentToken)
+                        SwingUtilities.invokeLater {
+                            if (!isCurrentSession(currentToken, sessionEpoch)) return@invokeLater
+                            if (proposals.isEmpty()) {
+                                JOptionPane.showMessageDialog(this, "No agent proposals are awaiting review.")
+                                return@invokeLater
+                            }
+                            val rows = proposals.map { proposal ->
+                                val payload = proposal["proposal"]?.jsonObject
+                                "${payload?.get("name")?.jsonPrimitive?.contentOrNull ?: "Proposal"} · ${proposal["id"]?.jsonPrimitive?.contentOrNull}"
+                            }
+                            val selectedRow = JOptionPane.showInputDialog(
+                                this, "Select a proposal", "Agent proposals",
+                                JOptionPane.QUESTION_MESSAGE, null, rows.toTypedArray(), rows.first(),
+                            ) as? String ?: return@invokeLater
+                            val proposalId = selectedRow.substringAfter("·").trim()
+                            val proposal = proposals.firstOrNull {
+                                it["id"]?.jsonPrimitive?.contentOrNull == proposalId
+                            } ?: return@invokeLater
+                            val payload = proposal["proposal"]?.jsonObject
+                            val summary = "Planner label: ${payload?.get("planner_label")?.jsonPrimitive?.contentOrNull}\n" +
+                                "This is untrusted metadata. Approval creates a disabled draft only."
+                            val decision = JOptionPane.showOptionDialog(
+                                this, summary, "Review agent proposal",
+                                JOptionPane.DEFAULT_OPTION, JOptionPane.WARNING_MESSAGE,
+                                null, arrayOf("Approve into draft", "Reject", "Cancel"), "Cancel",
+                            )
+                            if (decision !in 0..1) return@invokeLater
+                            Thread {
+                                try {
+                                    client.reviewAutomationAgentProposal(
+                                        currentToken, proposalId, if (decision == 0) "approve" else "reject",
+                                    )
+                                    SwingUtilities.invokeLater {
+                                        if (isCurrentSession(currentToken, sessionEpoch)) {
+                                            status.text = if (decision == 0)
+                                                "Proposal approved; draft created and activation remains separate"
+                                            else "Agent proposal rejected"
+                                        }
+                                    }
+                                } catch (failure: Throwable) {
+                                    SwingUtilities.invokeLater { showError(failure) }
+                                }
+                            }.apply { isDaemon = true; start() }
+                        }
+                    } catch (failure: Throwable) {
+                        SwingUtilities.invokeLater { showError(failure) }
+                    }
+                }.apply { isDaemon = true; start() }
+            }
+            "Create signed device trigger" -> {
+                val preferences = java.util.prefs.Preferences.userNodeForPackage(DesktopWindow::class.java)
+                val deviceId = preferences.get("device_id", null)
+                if (deviceId.isNullOrBlank()) {
+                    showError(IllegalStateException("Enroll this desktop device before creating a trigger"))
+                    return
+                }
+                val workflowId = JOptionPane.showInputDialog(this, "Already-active workflow ID")?.trim().orEmpty()
+                if (workflowId.isEmpty()) return
+                val scope = JOptionPane.showInputDialog(this, "Trigger scope", "device.event")?.trim().orEmpty()
+                if (!scope.matches(Regex("[a-z][a-z0-9_.:-]{1,95}"))) {
+                    showError(IllegalArgumentException("Trigger scope is invalid")); return
+                }
+                val phraseField = JPasswordField()
+                if (JOptionPane.showConfirmDialog(
+                    this, phraseField, "Unlock enrolled device identity (16+ characters)",
+                    JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE,
+                ) != JOptionPane.OK_OPTION) return
+                val phrase = phraseField.password
+                if (phrase.size < 16) {
+                    phrase.fill(0.toChar())
+                    showError(IllegalArgumentException("Device identity passphrase must contain at least 16 characters"))
+                    return
+                }
+                val identityPath = Path.of(System.getProperty("user.home"), ".aibrain", "device-identity.enc")
+                val vault = DesktopDeviceIdentityVault(identityPath)
+                val requestEpoch = sessionEpoch
+                Thread {
+                    var identity: DesktopDeviceIdentityVault.Identity? = null
+                    try {
+                        val unlockedIdentity = vault.load(phrase)
+                        identity = unlockedIdentity
+                        val ownerId = client.accountProfile(currentToken)["id"]?.jsonPrimitive?.content
+                            ?: error("Account identity is unavailable")
+                        val consent = client.createDeviceAutomationTriggerConsent(
+                            currentToken, deviceId, workflowId, scope,
+                        )
+                        val consentId = consent["id"]?.jsonPrimitive?.content
+                            ?: error("Trigger consent response is incomplete")
+                        val event = client.submitSignedDeviceAutomationTriggerEvent(
+                            currentToken, ownerId, deviceId, consentId, scope, unlockedIdentity,
+                            buildJsonObject { put("source", "owner_manual") },
+                        )
+                        SwingUtilities.invokeLater {
+                            if (isCurrentSession(currentToken, requestEpoch)) {
+                                val proposalId = event["review_proposal_id"]?.jsonPrimitive?.content
+                                status.text = if (proposalId != null)
+                                    "Signed trigger accepted; run proposal awaits owner review"
+                                else "Signed trigger accepted; no proposal was created"
+                                JOptionPane.showMessageDialog(
+                                    this,
+                                    if (proposalId != null) "Run proposal $proposalId is waiting for review."
+                                    else "Event accepted. Confirm the workflow is active and consent is bound correctly.",
+                                )
+                            }
+                        }
+                    } catch (failure: Throwable) {
+                        SwingUtilities.invokeLater {
+                            if (isCurrentSession(currentToken, requestEpoch)) showError(failure)
+                        }
+                    } finally {
+                        phrase.fill(0.toChar())
+                        identity?.destroy()
+                    }
+                }.apply { isDaemon = true; name = "aibrain-device-trigger"; start() }
+            }
+            "Manage trigger consents" -> {
+                Thread {
+                    try {
+                        val consents = client.automationTriggerConsents(currentToken)
+                        SwingUtilities.invokeLater {
+                            if (!isCurrentSession(currentToken, sessionEpoch)) return@invokeLater
+                            if (consents.isEmpty()) {
+                                JOptionPane.showMessageDialog(this, "No active automation trigger consents.")
+                                return@invokeLater
+                            }
+                            val rows = consents.map { consent ->
+                                "${consent["source_type"]?.jsonPrimitive?.contentOrNull}:${consent["source_id"]?.jsonPrimitive?.contentOrNull} · ${consent["id"]?.jsonPrimitive?.contentOrNull}"
+                            }
+                            val selectedRow = JOptionPane.showInputDialog(
+                                this, "Select a consent to revoke", "Active trigger consents",
+                                JOptionPane.WARNING_MESSAGE, null, rows.toTypedArray(), rows.first(),
+                            ) as? String ?: return@invokeLater
+                            val consentId = selectedRow.substringAfter("·").trim()
+                            if (JOptionPane.showConfirmDialog(
+                                this, "Revoke this trigger consent? Future events under it will be rejected.",
+                                "Confirm revocation", JOptionPane.YES_NO_OPTION,
+                            ) != JOptionPane.YES_OPTION) return@invokeLater
+                            Thread {
+                                try {
+                                    client.revokeAutomationTriggerConsent(currentToken, consentId)
+                                    SwingUtilities.invokeLater { status.text = "Trigger consent revoked" }
+                                } catch (failure: Throwable) {
+                                    SwingUtilities.invokeLater { showError(failure) }
+                                }
+                            }.apply { isDaemon = true; start() }
+                        }
+                    } catch (failure: Throwable) {
+                        SwingUtilities.invokeLater { showError(failure) }
+                    }
+                }.apply { isDaemon = true; start() }
+            }
+            "Refresh" -> manageAutomation()
+        }
+    }
+
+    private fun manageDeviceContinuity() {
+        val accountToken = token
+        val client = api
+        if (accountToken == null || client == null) {
+            showError(IllegalStateException("Sign in before managing device continuity")); return
+        }
+        val phraseField = JPasswordField()
+        val prompt = JPanel(BorderLayout(8, 8)).apply {
+            add(JLabel("Device identity vault passphrase (16+ characters)"), BorderLayout.NORTH)
+            add(phraseField, BorderLayout.CENTER)
+        }
+        if (JOptionPane.showConfirmDialog(this, prompt, "Unlock desktop device identity",
+                JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE) != JOptionPane.OK_OPTION) return
+        val identityPassphrase = phraseField.password
+        if (identityPassphrase.size < 16) {
+            identityPassphrase.fill(0.toChar())
+            showError(IllegalArgumentException("Use at least 16 characters for the device identity passphrase")); return
+        }
+        val requestEpoch = sessionEpoch
+        val identityPath = Path.of(System.getProperty("user.home"), ".aibrain", "device-identity.enc")
+        val identityVault = DesktopDeviceIdentityVault(identityPath)
+        val preferences = java.util.prefs.Preferences.userNodeForPackage(DesktopWindow::class.java)
+        val storedDeviceId = if (Files.exists(identityPath)) preferences.get("device_id", null)
+            else null.also { preferences.remove("device_id") }
+        status.text = "Preparing secure desktop device…"
+        Thread {
+            var identity: DesktopDeviceIdentityVault.Identity? = null
+            try {
+                val unlockedIdentity = if (Files.exists(identityPath)) identityVault.load(identityPassphrase)
+                    else identityVault.create(identityPassphrase)
+                identity = unlockedIdentity
+                val deviceId = storedDeviceId?.let { existingId ->
+                    val owned = client.ownedDevices(accountToken)
+                    val current = owned.firstOrNull {
+                        it["device_id"]?.jsonPrimitive?.contentOrNull == existingId
+                    } ?: error("Stored desktop device is not present in this account")
+                    when (current["status"]?.jsonPrimitive?.contentOrNull) {
+                        "active", "pending" -> existingId
+                        else -> error("This desktop device was revoked; use a fresh device identity")
+                    }
+                }
+                val session = if (deviceId == null) {
+                    client.enrollDesktopDevice(
+                        accountToken,
+                        when {
+                            System.getProperty("os.name").lowercase().contains("win") -> "windows"
+                            System.getProperty("os.name").lowercase().contains("mac") -> "macos"
+                            else -> "linux"
+                        },
+                        "0.1.0", "AIBrain Desktop", unlockedIdentity,
+                    ) { createdId -> preferences.put("device_id", createdId) }
+                } else {
+                    val current = client.ownedDevices(accountToken).first {
+                        it["device_id"]?.jsonPrimitive?.contentOrNull == deviceId
+                    }
+                    if (current["status"]?.jsonPrimitive?.contentOrNull == "pending") {
+                        client.resumeDesktopDeviceEnrollment(accountToken, deviceId, unlockedIdentity)
+                    } else {
+                        client.createDesktopDeviceSession(accountToken, deviceId, unlockedIdentity)
+                    }
+                }
+                val ownerId = client.accountProfile(session.accessToken)["id"]?.jsonPrimitive?.content
+                    ?: error("Account ID unavailable")
+                client.registerDesktopAutomationEncryptionKey(session, ownerId, unlockedIdentity)
+                val deviceRows = client.ownedDevices(session.accessToken)
+                SwingUtilities.invokeLater {
+                    if (!isCurrentSession(accountToken, requestEpoch)) return@invokeLater
+                    sessionEpoch++
+                    token = session.accessToken
+                    api = client
+                    status.text = "Desktop device enrolled; encrypted sync identity registered"
+                    showDesktopDeviceList(client, session.accessToken, session.deviceId, ownerId, deviceRows)
+                }
+            } catch (error: Throwable) {
+                SwingUtilities.invokeLater {
+                    if (isCurrentSession(accountToken, requestEpoch)) {
+                        status.text = "Desktop device setup failed"
+                        showError(error)
+                    }
+                }
+            } finally {
+                identityPassphrase.fill(0.toChar())
+                identity?.destroy()
+            }
+        }.start()
+    }
+
+    private fun showDesktopDeviceList(
+        client: AIBrainApiClient,
+        deviceToken: String,
+        currentDeviceId: String,
+        ownerId: String,
+        devices: List<JsonObject>,
+    ) {
+        val rows = devices.map { item ->
+            val id = item["device_id"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val name = item["display_name"]?.jsonPrimitive?.contentOrNull ?: "Device"
+            val platform = item["platform"]?.jsonPrimitive?.contentOrNull ?: "unknown"
+            val state = item["status"]?.jsonPrimitive?.contentOrNull ?: "unknown"
+            DeviceRow(id, state == "active", "$name · $platform · $state" + if (id == currentDeviceId) " · THIS DEVICE" else "")
+        }
+        val list = JList(rows.toTypedArray()).apply { selectionMode = ListSelectionModel.SINGLE_SELECTION }
+        val panel = JPanel(BorderLayout(8, 8)).apply {
+            add(JLabel("Revoking a device blocks server access, but cannot erase keys or plaintext already copied to it."), BorderLayout.NORTH)
+            add(JScrollPane(list), BorderLayout.CENTER)
+            preferredSize = java.awt.Dimension(680, 380)
+        }
+        val choice = JOptionPane.showOptionDialog(this, panel, "Enrolled devices",
+            JOptionPane.DEFAULT_OPTION, JOptionPane.PLAIN_MESSAGE, null,
+            arrayOf("Restore encrypted collections", "Create recovery backup", "Revoke selected device", "Close"), "Close")
+        if (choice == 0) {
+            val phraseField = JPasswordField()
+            if (JOptionPane.showConfirmDialog(this, phraseField,
+                    "Enter your recovery passphrase", JOptionPane.OK_CANCEL_OPTION,
+                    JOptionPane.PLAIN_MESSAGE) != JOptionPane.OK_OPTION) return
+            val phrase = phraseField.password
+            if (phrase.size < 16) {
+                phrase.fill(0.toChar())
+                showError(IllegalArgumentException("Recovery passphrase must contain at least 16 characters")); return
+            }
+            val requestEpoch = sessionEpoch
+            status.text = "Restoring encrypted collection keys…"
+            Thread {
+                try {
+                    val backups = client.automationKeyRecoveryBackups(deviceToken)
+                    val latest = backups["items"]?.jsonArray?.firstOrNull()?.jsonObject
+                        ?: error("No encrypted recovery backup exists for this account")
+                    val version = latest["backup_version"]?.jsonPrimitive?.longOrNull
+                        ?: error("Recovery backup version is invalid")
+                    val records = client.restoreAutomationKeyRecoveryBackup(
+                        deviceToken, ownerId, version, phrase.copyOf(),
+                    )
+                    val collectionKeyStore = DesktopAutomationCollectionKeyStore.forOwner(ownerId)
+                    records.forEach { record ->
+                        val key = java.util.Base64.getDecoder().decode(record.key_b64)
+                        try {
+                            collectionKeyStore.put(ownerId, record.collection, record.epoch, key, phrase)
+                            client.provisionAutomationCollectionEpoch(
+                                deviceToken, ownerId, currentDeviceId,
+                                record.collection, record.epoch, key,
+                            )
+                        } finally { key.fill(0) }
+                    }
+                    SwingUtilities.invokeLater {
+                        if (isCurrentSession(deviceToken, requestEpoch)) {
+                            status.text = "Encrypted collection keys restored"
+                            JOptionPane.showMessageDialog(this,
+                                "Recovery completed. This device has current key envelopes for the backed-up collections.")
+                        }
+                    }
+                } catch (error: Throwable) {
+                    SwingUtilities.invokeLater {
+                        if (isCurrentSession(deviceToken, requestEpoch)) showError(error)
+                    }
+                } finally { phrase.fill(0.toChar()) }
+            }.start()
+            return
+        }
+        if (choice == 1) {
+            val collection = JOptionPane.showInputDialog(
+                this, "Collection ID (for example, memory)", "Create recovery backup",
+                JOptionPane.QUESTION_MESSAGE,
+            )?.trim() ?: return
+            val epochText = JOptionPane.showInputDialog(this, "Current encryption epoch", "1") ?: return
+            val epoch = epochText.toLongOrNull()
+            if (!collection.matches(Regex("[a-z][a-z0-9_-]{1,63}")) || epoch == null || epoch < 1) {
+                showError(IllegalArgumentException("Enter a valid collection ID and positive epoch")); return
+            }
+            val phraseField = JPasswordField()
+            val confirmField = JPasswordField()
+            val phrasePanel = JPanel().apply {
+                layout = BoxLayout(this, BoxLayout.Y_AXIS)
+                add(JLabel("Recovery passphrase (at least 16 characters)"))
+                add(phraseField)
+                add(JLabel("Confirm recovery passphrase"))
+                add(confirmField)
+            }
+            if (JOptionPane.showConfirmDialog(this, phrasePanel,
+                    "Create encrypted recovery backup", JOptionPane.OK_CANCEL_OPTION,
+                    JOptionPane.PLAIN_MESSAGE) != JOptionPane.OK_OPTION) return
+            val phrase = phraseField.password
+            val confirmation = confirmField.password
+            if (phrase.size < 16 || !phrase.contentEquals(confirmation)) {
+                phrase.fill(0.toChar())
+                confirmation.fill(0.toChar())
+                showError(IllegalArgumentException(
+                    if (phrase.size < 16) "Recovery passphrase must contain at least 16 characters"
+                    else "Recovery passphrases do not match",
+                )); return
+            }
+            confirmation.fill(0.toChar())
+            val requestEpoch = sessionEpoch
+            status.text = "Creating encrypted recovery backup…"
+            Thread {
+                try {
+                    client.createRecoveryBackupForLocalCollection(
+                        deviceToken, ownerId, currentDeviceId, collection, epoch, phrase,
+                    )
+                    SwingUtilities.invokeLater {
+                        if (isCurrentSession(deviceToken, requestEpoch)) {
+                            status.text = "Encrypted recovery backup created"
+                            JOptionPane.showMessageDialog(
+                                this,
+                                "Encrypted recovery backup created. Keep the passphrase safe; AIBrain cannot recover it.",
+                            )
+                        }
+                    }
+                } catch (error: Throwable) {
+                    phrase.fill(0.toChar())
+                    SwingUtilities.invokeLater {
+                        if (isCurrentSession(deviceToken, requestEpoch)) showError(error)
+                    }
+                }
+            }.apply { isDaemon = true; start() }
+            return
+        }
+        if (choice != 2) return
+        val selected = list.selectedValue
+        if (selected == null || !selected.active) {
+            showError(IllegalArgumentException("Select an active device first")); return
+        }
+        if (JOptionPane.showConfirmDialog(this, "Revoke ${selected.label}?",
+                "Confirm device revocation", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE) != JOptionPane.YES_OPTION) return
+        val requestEpoch = sessionEpoch
+        Thread {
+            try {
+                client.revokeOwnedDevice(deviceToken, selected.id)
+                val refreshedDevices = if (selected.id == currentDeviceId) emptyList()
+                    else client.ownedDevices(deviceToken)
+                SwingUtilities.invokeLater {
+                    if (!isCurrentSession(deviceToken, requestEpoch)) return@invokeLater
+                    if (selected.id == currentDeviceId) {
+                        token = null; api = null; sessionEpoch++
+                        runCatching { vault.clear() }
+                        status.text = "This desktop device was revoked; sign in on an active device"
+                    } else {
+                        status.text = "Selected device revoked"
+                        showDesktopDeviceList(client, deviceToken, currentDeviceId, ownerId, refreshedDevices)
+                    }
+                }
+            } catch (error: Throwable) {
+                SwingUtilities.invokeLater { if (isCurrentSession(deviceToken, requestEpoch)) showError(error) }
+            }
+        }.start()
+    }
+
     private fun manageSecurity() {
         val currentToken = token
         val client = api
@@ -1274,6 +1982,8 @@ private class DesktopWindow : JFrame("AIBrain") {
     private data class AgentRole(val id: String, val name: String) { override fun toString() = name }
     private data class PlanRow(val plan: JsonObject, val label: String) { override fun toString() = label }
     private data class MemoryRow(val id: String, val label: String) { override fun toString() = label }
+    private data class DeviceRow(val id: String, val active: Boolean, val label: String) { override fun toString() = label }
+
     private data class PasskeyRow(val id: String, val active: Boolean, val label: String) { override fun toString() = label }
     private data class SessionRow(val ref: String, val current: Boolean, val label: String)
 

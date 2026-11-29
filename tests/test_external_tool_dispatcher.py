@@ -97,6 +97,7 @@ class RepositoryStub:
         self.binding = {
             **values,
             "request_id": request_id,
+            "created_at": datetime.now(timezone.utc).isoformat(),
             "payload_json": json.dumps(
                 values["payload"], ensure_ascii=False,
                 sort_keys=True, separators=(",", ":")
@@ -1561,3 +1562,137 @@ def test_concurrent_manual_reconciliation_is_single_use_across_connections(tmp_p
     finally:
         second_database.close()
         database.close()
+
+def test_provider_lookup_refuses_expired_idempotency_retention_window():
+    repository = RepositoryStub()
+    provider = FakeExternalToolProvider()
+    dispatcher = ExternalToolDispatcher(repository, registry_for(provider))
+    dispatcher.dispatch("user-1", "request-1", contract=contract())
+    repository.status = "outcome_unknown"
+    repository.binding["created_at"] = (
+        datetime.now(timezone.utc) - timedelta(days=2)
+    ).isoformat()
+
+    with pytest.raises(PermissionError, match="retention has expired"):
+        dispatcher.lookup("user-1", "request-1")
+
+    assert provider.lookup_count == 0
+    assert provider.dispatch_count == 1
+
+
+def test_provider_lookup_requires_persisted_binding_timestamp():
+    repository = RepositoryStub()
+    provider = FakeExternalToolProvider()
+    dispatcher = ExternalToolDispatcher(repository, registry_for(provider))
+    dispatcher.dispatch("user-1", "request-1", contract=contract())
+    repository.status = "outcome_unknown"
+    repository.binding["created_at"] = None
+
+    with pytest.raises(PermissionError, match="timestamp is invalid"):
+        dispatcher.lookup("user-1", "request-1")
+
+    assert provider.lookup_count == 0
+
+def test_provider_lookup_requires_explicit_owner_confirmation_to_resolve_unknown(tmp_path):
+    (
+        database, repository, user_id, request_id, fingerprint, provider, snapshot
+    ) = claimed_passkey_dispatch(tmp_path)
+    try:
+        repository.begin_external_dispatch(
+            user_id, request_id,
+            expected_contract_fingerprint=fingerprint,
+            adapter_id=provider.capabilities.adapter_id,
+            adapter_version=provider.capabilities.adapter_version,
+            provider_id=provider.capabilities.provider_id,
+            provider_scope=provider.capabilities.provider_scope,
+            capabilities=snapshot,
+        )
+        binding = repository.get_execution_binding(user_id, request_id)
+        repository.record_external_dispatch_outcome(
+            user_id, request_id, outcome="unknown",
+            action_digest=binding["action_digest"],
+            error_code="provider_outcome_unknown",
+        )
+        lookup_id = str(uuid.uuid4())
+        now = datetime.now(timezone.utc).isoformat()
+        database.connect().execute(
+            """INSERT INTO tool_dispatch_lookup_authorizations
+               (id,user_id,request_id,certification_id,action_digest,details_json,created_at)
+               VALUES (?,?,?,?,?,?,?)""",
+            (lookup_id,user_id,request_id,"certification-test",
+             binding["action_digest"],"{}",now),
+        )
+        database.connect().commit()
+        repository.record_external_outcome_lookup(
+            user_id, request_id, action_digest=binding["action_digest"],
+            outcome="succeeded", evidence_reference="provider:operation-123",
+            lookup_authorization_id=lookup_id,
+            result={"provider_receipt":"receipt-123"},
+        )
+
+        with pytest.raises(PermissionError, match="Explicit owner confirmation"):
+            repository.confirm_external_outcome_lookup(
+                user_id, request_id,
+                lookup_authorization_id=lookup_id, owner_confirmed=False,
+            )
+        assert repository.get(user_id, request_id)["status"] == "outcome_unknown"
+        assert repository.get_execution_attempt(user_id, request_id)["status"] == "outcome_unknown"
+
+        confirmed = repository.confirm_external_outcome_lookup(
+            user_id, request_id,
+            lookup_authorization_id=lookup_id, owner_confirmed=True,
+        )
+        assert confirmed["status"] == "completed"
+        assert confirmed["owner_confirmed"] is True
+        assert repository.get(user_id, request_id)["status"] == "completed"
+        assert repository.get_execution_attempt(user_id, request_id)["status"] == "succeeded"
+        assert repository.get(user_id, request_id)["result"] == {"provider_receipt":"receipt-123"}
+        assert repository.get_dispatch_audit(user_id, request_id)[-1]["event_type"] == "outcome_reconciled"
+    finally:
+        database.close()
+
+
+def test_provider_lookup_without_definitive_evidence_cannot_resolve_unknown(tmp_path):
+    (
+        database, repository, user_id, request_id, fingerprint, provider, snapshot
+    ) = claimed_passkey_dispatch(tmp_path)
+    try:
+        repository.begin_external_dispatch(
+            user_id, request_id,
+            expected_contract_fingerprint=fingerprint,
+            adapter_id=provider.capabilities.adapter_id,
+            adapter_version=provider.capabilities.adapter_version,
+            provider_id=provider.capabilities.provider_id,
+            provider_scope=provider.capabilities.provider_scope,
+            capabilities=snapshot,
+        )
+        binding = repository.get_execution_binding(user_id, request_id)
+        repository.record_external_dispatch_outcome(
+            user_id, request_id, outcome="unknown",
+            action_digest=binding["action_digest"],
+            error_code="provider_outcome_unknown",
+        )
+        lookup_id = str(uuid.uuid4())
+        now = datetime.now(timezone.utc).isoformat()
+        database.connect().execute(
+            """INSERT INTO tool_dispatch_lookup_authorizations
+               (id,user_id,request_id,certification_id,action_digest,details_json,created_at)
+               VALUES (?,?,?,?,?,?,?)""",
+            (lookup_id,user_id,request_id,"certification-test",
+             binding["action_digest"],"{}",now),
+        )
+        database.connect().commit()
+        repository.record_external_outcome_lookup(
+            user_id, request_id, action_digest=binding["action_digest"],
+            outcome="unknown", evidence_reference=None,
+            lookup_authorization_id=lookup_id,
+        )
+        with pytest.raises(PermissionError, match="definitive evidenced outcome"):
+            repository.confirm_external_outcome_lookup(
+                user_id, request_id,
+                lookup_authorization_id=lookup_id, owner_confirmed=True,
+            )
+        assert repository.get(user_id, request_id)["status"] == "outcome_unknown"
+    finally:
+        database.close()
+

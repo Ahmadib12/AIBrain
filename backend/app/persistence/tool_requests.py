@@ -324,12 +324,64 @@ class ToolRequestRepository:
 
         return self.get(user_id, request_id)
 
+    def _assert_workflow_execution_fence(
+        self, connection, user_id: str, request_id: str, execution_fence: dict | None
+    ) -> None:
+        """Require the current workflow lease generation for workflow-bound execution."""
+        if execution_fence is None:
+            return
+        if not isinstance(execution_fence, dict) or set(execution_fence) != {
+            "run_id", "node_id", "worker_id", "fencing_token"
+        }:
+            raise PermissionError("Workflow execution fence is invalid")
+        run_id = execution_fence["run_id"]
+        node_id = execution_fence["node_id"]
+        worker_id = execution_fence["worker_id"]
+        token = execution_fence["fencing_token"]
+        if (
+            not isinstance(run_id, str) or not run_id
+            or not isinstance(node_id, str) or not node_id
+            or not isinstance(worker_id, str) or not worker_id
+            or isinstance(token, bool) or not isinstance(token, int) or token < 1
+        ):
+            raise PermissionError("Workflow execution fence is invalid")
+        fence_sql = """
+            SELECT s.tool_request_id, r.status AS run_status, l.worker_id,
+                   l.fencing_token, l.lease_until
+            FROM automation_run_steps AS s
+            JOIN automation_runs AS r
+              ON r.id = s.run_id AND r.user_id = s.user_id
+            JOIN automation_step_execution_leases AS l
+              ON l.user_id = s.user_id AND l.run_id = s.run_id
+             AND l.node_id = s.node_id
+            WHERE s.user_id = ? AND s.run_id = ? AND s.node_id = ?
+            """
+        if getattr(self.database, "dialect", "sqlite") == "postgresql":
+            # Serialize every attempt transition against lease reclamation and
+            # workflow cancellation using the same run -> lease lock order.
+            fence_sql += " FOR UPDATE OF r, l"
+        lease = connection.execute(
+            fence_sql, (user_id, run_id, node_id)
+        ).fetchone()
+        now = _utc_now()
+        if (
+            lease is None
+            or lease["tool_request_id"] != request_id
+            or lease["run_status"] != "accepted"
+            or lease["worker_id"] != worker_id
+            or lease["fencing_token"] != token
+            or not lease["lease_until"]
+            or lease["lease_until"] <= now
+        ):
+            raise PermissionError("Workflow execution lease is stale or no longer valid")
+
     def claim_for_execution(
         self,
         user_id: str,
         request_id: str,
         *,
         expected_contract_fingerprint: str | None = None,
+        execution_fence: dict | None = None,
     ) -> dict:
         """Atomically consume an approved request and persist its execution attempt."""
         now = datetime.now(timezone.utc)
@@ -337,6 +389,9 @@ class ToolRequestRepository:
         attempt_id = str(uuid.uuid4())
 
         with self._request_transaction(user_id, request_id) as connection:
+            self._assert_workflow_execution_fence(
+                connection, user_id, request_id, execution_fence
+            )
             row = connection.execute(
                 "SELECT * FROM tool_requests "
                 "WHERE id = ? AND user_id = ?",
@@ -770,10 +825,14 @@ class ToolRequestRepository:
         request_id: str,
         *,
         result: dict,
+        execution_fence: dict | None = None,
     ) -> dict:
         validate_personal_payload(result)
         now = _utc_now()
         with self._request_transaction(user_id, request_id) as connection:
+            self._assert_workflow_execution_fence(
+                connection, user_id, request_id, execution_fence
+            )
             cursor = connection.execute(
                 "UPDATE tool_requests "
                 "SET status = 'completed', result_json = ?, updated_at = ? "
@@ -807,6 +866,7 @@ class ToolRequestRepository:
         request_id: str,
         *,
         error_code: str = "execution_failed",
+        execution_fence: dict | None = None,
     ) -> dict:
         if (
             not isinstance(error_code, str)
@@ -818,6 +878,9 @@ class ToolRequestRepository:
 
         now = _utc_now()
         with self._request_transaction(user_id, request_id) as connection:
+            self._assert_workflow_execution_fence(
+                connection, user_id, request_id, execution_fence
+            )
             cursor = connection.execute(
                 "UPDATE tool_requests "
                 "SET status = 'failed', updated_at = ? "
@@ -841,8 +904,12 @@ class ToolRequestRepository:
                 raise PermissionError("Tool execution attempt is no longer active")
         return self.get(user_id, request_id)
 
-    def recover_stale_execution_attempts(self, *, stale_before: str) -> int:
-        """Classify abandoned claims conservatively; never retry an operation."""
+    def recover_stale_execution_attempts(
+        self, *, stale_before: str, limit: int = 100
+    ) -> int:
+        """Classify a bounded batch of abandoned claims; never retry an operation."""
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 500:
+            raise ValueError("Recovery batch limit must be between 1 and 500")
         try:
             cutoff = datetime.fromisoformat(stale_before.replace("Z", "+00:00"))
         except (AttributeError, TypeError, ValueError) as exc:
@@ -861,9 +928,10 @@ class ToolRequestRepository:
             SELECT a.request_id, a.user_id
             FROM tool_execution_attempts AS a
             WHERE a.status = 'claimed' AND a.claimed_at < ?
-            ORDER BY a.user_id, a.request_id
+            ORDER BY a.claimed_at, a.user_id, a.request_id
+            LIMIT ?
             """,
-            (cutoff_text,),
+            (cutoff_text, limit),
         ).fetchall()
 
         recovered = 0
@@ -1530,6 +1598,7 @@ class ToolRequestRepository:
         outcome: str,
         evidence_reference: str | None,
         lookup_authorization_id: str | None = None,
+        result: dict | None = None,
     ) -> None:
         if outcome not in ("succeeded", "failed", "unknown"):
             raise ValueError("Lookup outcome is invalid")
@@ -1541,6 +1610,12 @@ class ToolRequestRepository:
             or len(evidence_reference) > 256
         ):
             raise ValueError("Provider evidence reference is invalid")
+        if outcome == "succeeded":
+            if not isinstance(result, dict):
+                raise ValueError("Successful provider lookup requires a result object")
+            validate_personal_payload(result)
+        elif result is not None:
+            raise ValueError("Only a successful provider lookup may include a result")
         now = _utc_now()
         with self._request_transaction(user_id, request_id) as connection:
             started = connection.execute(
@@ -1576,10 +1651,116 @@ class ToolRequestRepository:
                         "observed_outcome": outcome,
                         "evidence_reference": evidence_reference,
                         "lookup_authorization_id": lookup_authorization_id,
+                        "result": result,
                     }, sort_keys=True, separators=(",", ":")),
                     now,
                 ),
             )
+
+    def confirm_external_outcome_lookup(
+        self,
+        user_id: str,
+        request_id: str,
+        *,
+        lookup_authorization_id: str,
+        owner_confirmed: bool,
+    ) -> dict:
+        """Apply a provider lookup only after an explicit owner confirmation."""
+        if owner_confirmed is not True:
+            raise PermissionError("Explicit owner confirmation is required")
+        if not isinstance(lookup_authorization_id, str) or not lookup_authorization_id:
+            raise ValueError("Lookup authorization ID is required")
+        now = _utc_now()
+        with self._request_transaction(user_id, request_id) as connection:
+            request = connection.execute(
+                "SELECT status, consumed_at FROM tool_requests WHERE id=? AND user_id=?",
+                (request_id, user_id),
+            ).fetchone()
+            attempt = connection.execute(
+                """SELECT status FROM tool_execution_attempts
+                   WHERE request_id=? AND user_id=?""",
+                (request_id, user_id),
+            ).fetchone()
+            if (
+                request is None or request["status"] != "outcome_unknown"
+                or request["consumed_at"] is None
+                or attempt is None or attempt["status"] != "outcome_unknown"
+            ):
+                raise PermissionError("Only an unresolved external attempt can be reconciled")
+            lookup = connection.execute(
+                """SELECT e.action_digest,e.details_json
+                   FROM tool_dispatch_audit_events e
+                   JOIN tool_dispatch_lookup_authorizations a
+                     ON a.id=? AND a.user_id=e.user_id AND a.request_id=e.request_id
+                    AND a.action_digest=e.action_digest
+                   WHERE e.user_id=? AND e.request_id=?
+                     AND e.event_type='outcome_lookup'
+                   ORDER BY e.created_at DESC,e.id DESC LIMIT 1""",
+                (lookup_authorization_id, user_id, request_id),
+            ).fetchone()
+            if lookup is None:
+                raise PermissionError("A matching recorded provider lookup is required")
+            details = json.loads(lookup["details_json"])
+            if details.get("lookup_authorization_id") != lookup_authorization_id:
+                raise PermissionError("Provider lookup authorization does not match")
+            outcome = details.get("observed_outcome")
+            evidence = details.get("evidence_reference")
+            if outcome not in {"succeeded", "failed"} or not isinstance(evidence, str) or not evidence.strip():
+                raise PermissionError("Provider lookup does not contain a definitive evidenced outcome")
+            result = details.get("result")
+            if outcome == "succeeded":
+                if not isinstance(result, dict):
+                    raise PermissionError("Successful lookup result is unavailable for owner review")
+                validate_personal_payload(result)
+            elif result is not None:
+                raise PermissionError("Failed lookup cannot include a success result")
+            target = "completed" if outcome == "succeeded" else "failed"
+            updated = connection.execute(
+                """UPDATE tool_requests SET status=?,result_json=?,updated_at=?
+                   WHERE id=? AND user_id=? AND status='outcome_unknown'
+                     AND consumed_at IS NOT NULL""",
+                (
+                    target,
+                    json.dumps(result, ensure_ascii=False) if result is not None else None,
+                    now, request_id, user_id,
+                ),
+            )
+            if updated.rowcount != 1:
+                raise PermissionError("Tool request changed during owner reconciliation")
+            attempt_update = connection.execute(
+                """UPDATE tool_execution_attempts
+                   SET status=?,updated_at=?,finished_at=?,error_code=?
+                   WHERE request_id=? AND user_id=? AND status='outcome_unknown'""",
+                (
+                    "succeeded" if target == "completed" else "failed",
+                    now, now,
+                    None if target == "completed" else "owner_confirmed_provider_failure",
+                    request_id, user_id,
+                ),
+            )
+            if attempt_update.rowcount != 1:
+                raise PermissionError("Tool execution attempt changed during owner reconciliation")
+            connection.execute(
+                """INSERT INTO tool_dispatch_audit_events
+                   (id,user_id,request_id,event_type,action_digest,details_json,created_at)
+                   VALUES (?,?,?,'outcome_reconciled',?,?,?)""",
+                (
+                    str(uuid.uuid4()), user_id, request_id, lookup["action_digest"],
+                    json.dumps({
+                        "lookup_authorization_id": lookup_authorization_id,
+                        "observed_outcome": outcome,
+                        "owner_confirmed": True,
+                        "evidence_reference": evidence,
+                    }, sort_keys=True, separators=(",", ":")),
+                    now,
+                ),
+            )
+        return {
+            "request_id": request_id,
+            "status": target,
+            "owner_confirmed": True,
+            "evidence_reference": evidence,
+        }
 
     def get_dispatch_audit(self, user_id: str, request_id: str) -> list[dict]:
         rows = self.database.connect().execute(
