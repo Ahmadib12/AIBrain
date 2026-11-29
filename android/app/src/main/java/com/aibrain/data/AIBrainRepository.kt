@@ -437,6 +437,38 @@ class AIBrainRepository(
         return authenticated { token -> api.providerCatalog(authorization(token)) }
     }
 
+    suspend fun listAutomationWorkflows(): kotlinx.serialization.json.JsonObject =
+        authenticated { token -> api.listAutomationWorkflows(authorization(token)) }
+
+    suspend fun listAutomationRuns(status: String? = null): kotlinx.serialization.json.JsonObject {
+        require(status == null || status in setOf("pending_review", "accepted", "rejected", "cancelled"))
+        return authenticated { token -> api.listAutomationRuns(authorization(token), status) }
+    }
+
+    suspend fun activateAutomationWorkflow(workflowId: String): kotlinx.serialization.json.JsonObject {
+        require(workflowId.isNotBlank())
+        return authenticated { token ->
+            api.activateAutomationWorkflow(authorization(token), workflowId, AutomationActivationRequest(confirmed = true))
+        }
+    }
+
+    suspend fun pauseAutomationWorkflow(workflowId: String): kotlinx.serialization.json.JsonObject {
+        require(workflowId.isNotBlank())
+        return authenticated { token -> api.pauseAutomationWorkflow(authorization(token), workflowId) }
+    }
+
+    suspend fun archiveAutomationWorkflow(workflowId: String): kotlinx.serialization.json.JsonObject {
+        require(workflowId.isNotBlank())
+        return authenticated { token -> api.archiveAutomationWorkflow(authorization(token), workflowId) }
+    }
+
+    suspend fun reviewAutomationRun(runId: String, decision: String, reason: String = ""): kotlinx.serialization.json.JsonObject {
+        require(runId.isNotBlank() && decision in setOf("accept", "reject") && reason.length <= 500)
+        return authenticated { token ->
+            api.reviewAutomationRun(authorization(token), runId, AutomationReviewRequest(decision, reason))
+        }
+    }
+
     suspend fun createAutomationGraphWorkflow(
         request: AutomationGraphWorkflowRequest,
     ): kotlinx.serialization.json.JsonObject {
