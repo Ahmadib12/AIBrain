@@ -121,6 +121,7 @@ class RepositoryStub:
     def get_execution_binding(self, user_id, request_id):
         return {
             **self.binding,
+            "created_at": datetime.now(timezone.utc).isoformat(),
             "idempotency_key": self.request_id,
             "action_digest": self.binding["action_digest"],
             "capabilities": {
@@ -1561,3 +1562,34 @@ def test_concurrent_manual_reconciliation_is_single_use_across_connections(tmp_p
     finally:
         second_database.close()
         database.close()
+
+def test_provider_lookup_refuses_expired_idempotency_retention_window():
+    repository = RepositoryStub()
+    provider = FakeExternalToolProvider()
+    dispatcher = ExternalToolDispatcher(repository, registry_for(provider))
+    dispatcher.dispatch("user-1", "request-1", contract=contract())
+    repository.status = "outcome_unknown"
+    repository.binding["created_at"] = (
+        datetime.now(timezone.utc) - timedelta(days=2)
+    ).isoformat()
+
+    with pytest.raises(PermissionError, match="retention has expired"):
+        dispatcher.lookup("user-1", "request-1")
+
+    assert provider.lookup_count == 0
+    assert provider.dispatch_count == 1
+
+
+def test_provider_lookup_requires_persisted_binding_timestamp():
+    repository = RepositoryStub()
+    provider = FakeExternalToolProvider()
+    dispatcher = ExternalToolDispatcher(repository, registry_for(provider))
+    dispatcher.dispatch("user-1", "request-1", contract=contract())
+    repository.status = "outcome_unknown"
+    repository.binding["created_at"] = None
+
+    with pytest.raises(PermissionError, match="timestamp is invalid"):
+        dispatcher.lookup("user-1", "request-1")
+
+    assert provider.lookup_count == 0
+
