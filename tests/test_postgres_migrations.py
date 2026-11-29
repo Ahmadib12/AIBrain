@@ -188,8 +188,8 @@ def test_postgres_migration_stream_starts_with_identity_schema():
 
 def test_m26_postgres_workflow_migration_preserves_trigger_bodies():
     sql = MIGRATIONS[49].sql
-    openings = re.findall(r"\\bAS\\s+\\$\\$", sql)
-    closings = re.findall(r"\\$\\$;", sql)
+    openings = re.findall(r"\bAS\s+\$\$", sql)
+    closings = re.findall(r"\$\$;", sql)
     assert len(openings) == 8
     assert len(closings) == 8
     statements = _split_sql_statements(sql)
