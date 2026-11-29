@@ -11,6 +11,7 @@ from backend.app.agli.live_sessions import (
     LiveTranslationSessionManager,
     LiveTranslationTransportCoordinator,
     InMemoryAsyncLiveTranslationLifecycleAdapter,
+    InMemoryAsyncLiveTranslationTransportAdapter,
 )
 from backend.app.agli.call_bridge import CallAudioBridgeRegistry
 from backend.app.auth.webauthn_service import WebAuthnService
@@ -91,6 +92,9 @@ class AppState:
             self.agli_live_sessions
         )
         self.agli_live_transport: LiveTranslationTransportCoordinator = self.agli_live_sessions
+        self.agli_live_transport_async = InMemoryAsyncLiveTranslationTransportAdapter(
+            self.agli_live_transport
+        )
         self.agli_call_bridges = CallAudioBridgeRegistry()
         self.provider_router = build_provider_router(settings)
         # Register one explicit AGLI translation engine per configured, non-mock
