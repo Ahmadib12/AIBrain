@@ -163,10 +163,13 @@ fun AIBrainNavigation(
             composable("memory") {
                 MemoryScreen(repository, ::navigateToLogin)
             }
+            composable("account") {
+                AccountScreen(repository, ::navigateToLogin)
+            }
         }
         if (loggedIn) {
             NavigationBar {
-                listOf("conversation", "agents", "memory").forEach { route ->
+                listOf("conversation", "agents", "memory", "account").forEach { route ->
                     NavigationBarItem(
                         selected = currentRoute == route,
                         onClick = {
@@ -553,6 +556,116 @@ private fun AgentsScreen(repository: AIBrainRepository, onUnauthorized: () -> Un
                         }
                     }
                 }
+            }
+        }
+        error?.let { Text(it) }
+    }
+}
+
+@Composable
+private fun AccountScreen(repository: AIBrainRepository, onUnauthorized: () -> Unit) {
+    var sessions by remember { mutableStateOf(listOf<Map<String, kotlinx.serialization.json.JsonElement>>()) }
+    var events by remember { mutableStateOf(listOf<Map<String, kotlinx.serialization.json.JsonElement>>()) }
+    var pendingRevoke by remember { mutableStateOf<String?>(null) }
+    var loading by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+
+    fun displayValue(
+        item: Map<String, kotlinx.serialization.json.JsonElement>,
+        key: String,
+    ): String = item[key]?.toString()?.trim('"') ?: "Not available"
+
+    fun refresh() {
+        if (loading) return
+        loading = true
+        scope.launch {
+            try {
+                sessions = repository.sessions()
+                events = repository.sessionSecurityEvents()
+                error = null
+            } catch (failure: Exception) {
+                if (failure is CancellationException) throw failure
+                if (repository.handleUnauthorizedIfNeeded(failure)) {
+                    onUnauthorized()
+                } else {
+                    error = "Could not load account security information"
+                }
+            } finally {
+                loading = false
+            }
+        }
+    }
+
+    fun revoke(sessionRef: String) {
+        scope.launch {
+            try {
+                repository.revokeSession(sessionRef)
+                sessions = repository.sessions()
+                events = repository.sessionSecurityEvents()
+                error = null
+            } catch (failure: Exception) {
+                if (failure is CancellationException) throw failure
+                if (repository.handleUnauthorizedIfNeeded(failure)) {
+                    onUnauthorized()
+                } else {
+                    error = "Could not revoke that session"
+                }
+            } finally {
+                pendingRevoke = null
+            }
+        }
+    }
+
+    if (pendingRevoke != null) {
+        AlertDialog(
+            onDismissRequest = { pendingRevoke = null },
+            title = { Text("Revoke this session?") },
+            text = { Text("That device will need to sign in again. This device's current session cannot be revoked here.") },
+            confirmButton = {
+                TextButton(onClick = { pendingRevoke?.let(::revoke) }) {
+                    Text("Revoke session")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingRevoke = null }) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
+
+    Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+        Text("Account security")
+        Button(enabled = !loading, onClick = ::refresh) {
+            Text(if (loading) "Refreshing..." else "Refresh sessions and security events")
+        }
+        LazyColumn(modifier = Modifier.weight(1f)) {
+            item { Text("Active sessions") }
+            items(sessions) { session ->
+                val current = displayValue(session, "is_current").equals("true", ignoreCase = true)
+                val ref = displayValue(session, "session_ref")
+                Card(modifier = Modifier.fillMaxWidth().padding(8.dp)) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text(if (current) "This device • current session" else "Signed-in device")
+                        Text("Created: ${displayValue(session, "created_at")}")
+                        Text("Last active: ${displayValue(session, "last_seen_at")}")
+                        Text("Expires: ${displayValue(session, "expires_at")}")
+                        if (!current && ref != "Not available") {
+                            TextButton(onClick = { pendingRevoke = ref }) {
+                                Text("Revoke session")
+                            }
+                        }
+                    }
+                }
+            }
+            item { Text("Recent security events") }
+            items(events) { event ->
+                Text(
+                    "${displayValue(event, "event_type")} • " +
+                        "${displayValue(event, "occurred_at")}",
+                    modifier = Modifier.padding(8.dp),
+                )
             }
         }
         error?.let { Text(it) }
