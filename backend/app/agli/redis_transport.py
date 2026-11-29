@@ -708,6 +708,7 @@ class RedisLiveTranslationLifecycleAdapter(AsyncLiveTranslationLifecycleStore):
         before = await self.get(user_id, session_id)
         await self._store.transition_session(session_id=session_id, actor_id=user_id, action="participant_leave")
         await self._store.release_session_owner_index(session_id)
+        await self._store.release_global_session(session_id)
         return before.model_copy(update={"status": LiveTranslationStatus.CLOSED})
 
     async def revoke_owner(self, owner_id: str) -> int:
