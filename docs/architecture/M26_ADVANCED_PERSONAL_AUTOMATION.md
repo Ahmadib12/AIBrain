@@ -64,6 +64,17 @@ Migration 59 adds owner-scoped workflow definitions, immutable workflow events, 
 - Each step begins in `awaiting_authorization`; workflow approval is not tool
   authorization and does not grant permissions.
 - Prepared steps are inspectable through authenticated owner-scoped APIs.
+- `POST /api/v1/automation/runs/{run_id}/refresh` projects the existing tool
+  request and execution-attempt ledger onto workflow step states. It is
+  reconciliation-only: it does not dispatch or retry actions.
+- Dependency gates advance only when every dependency is definitively
+  `completed`. A failed, cancelled, expired, or otherwise blocked dependency
+  blocks downstream steps. An `outcome_unknown` step remains uncertain and
+  blocks dependents until the normal tool reconciliation flow records a
+  definitive result.
+- Independent or newly unblocked steps become `ready`; creating their
+  authorization request still uses the ordinary tool gateway and its existing
+  read-only confirmation or passkey authorization rules.
 - Expired step deadlines are materialized as blocked intents. Owners can cancel an
   accepted run while all steps are unstarted; cancellation refuses to conceal a
   running or uncertain action.
