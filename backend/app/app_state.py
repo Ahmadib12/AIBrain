@@ -1,5 +1,12 @@
 from backend.app.config import Settings, get_settings
 from backend.app.agli.engine_registry import LanguageEngineRegistry
+from backend.app.agli.contracts import (
+    EngineCapabilityProfile,
+    EngineCapabilityState,
+    EngineExecutionLocation,
+)
+from backend.app.agli.provider_adapter import ProviderTranslationEngine
+from backend.app.agli.schemas import LanguageCapability
 from backend.app.agli.live_sessions import LiveTranslationSessionManager
 from backend.app.auth.webauthn_service import WebAuthnService
 from backend.app.persistence.database import Database
@@ -75,6 +82,35 @@ class AppState:
         # Runtime engines are registered only by trusted server composition.
         self.agli_engines = LanguageEngineRegistry()
         self.agli_live_sessions = LiveTranslationSessionManager()
+        self.provider_router = build_provider_router(settings)
+        # Register one explicit AGLI translation engine per configured, non-mock
+        # provider. The adapter never uses the router's fallback mechanism.
+        for provider in self.provider_router.registry.enabled():
+            if provider.id == "mock" or not provider.models:
+                continue
+            model_id = provider.models[0]
+            engine_id = f"agli-{provider.id}"
+            execution_location = (
+                EngineExecutionLocation.LOCAL
+                if provider.id == "local"
+                else EngineExecutionLocation.CLOUD
+            )
+            self.agli_engines.register(
+                EngineCapabilityProfile(
+                    engine_id=engine_id,
+                    engine_version=model_id,
+                    capability=LanguageCapability.TEXT_TRANSLATION,
+                    state=EngineCapabilityState.AVAILABLE,
+                    execution_location=execution_location,
+                    supported_languages=("en", "es", "fr", "ar"),
+                ),
+                ProviderTranslationEngine(
+                    engine_id=engine_id,
+                    engine_version=model_id,
+                    provider=provider,
+                    model_id=model_id,
+                ),
+            )
         self.devices = DeviceRepository(self.database)
         self.device_security_events = DeviceSecurityEventRepository(self.database)
         self.session_security_events = SessionSecurityEventRepository(self.database)
@@ -117,7 +153,7 @@ class AppState:
         self.agent_roles = AgentRoleRegistry()
         self.multi_agent_coordinator = MultiAgentCoordinator(
             self.database,
-            build_provider_router(settings),
+            self.provider_router,
             self.agent_roles,
         )
         self.integration_connections = IntegrationConnectionRepository(self.database)
