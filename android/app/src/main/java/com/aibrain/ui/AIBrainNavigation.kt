@@ -1611,6 +1611,7 @@ private fun AutomationScreen(
     var workflows by remember { mutableStateOf(emptyList<JsonObject>()) }
     var runs by remember { mutableStateOf(emptyList<JsonObject>()) }
     var proposals by remember { mutableStateOf(emptyList<JsonObject>()) }
+    var triggerConsents by remember { mutableStateOf(emptyList<JsonObject>()) }
     var coordinatorPlanId by remember { mutableStateOf("") }
     var coordinatorWorkflowName by remember { mutableStateOf("") }
     var runSteps by remember { mutableStateOf<Map<String, List<JsonObject>>>(emptyMap()) }
@@ -1628,9 +1629,11 @@ private fun AutomationScreen(
         val workflowResponse = repository.listAutomationWorkflows()
         val runResponse = repository.listAutomationRuns()
         val proposalResponse = repository.listAutomationAgentProposals()
+        val consentResponse = repository.listAutomationTriggerConsents()
         workflows = workflowResponse["items"]?.jsonArray?.mapNotNull { it.jsonObject }.orEmpty()
         runs = runResponse["items"]?.jsonArray?.mapNotNull { it.jsonObject }.orEmpty()
         proposals = proposalResponse["items"]?.jsonArray?.mapNotNull { it.jsonObject }.orEmpty()
+        triggerConsents = consentResponse["items"]?.jsonArray?.mapNotNull { it.jsonObject }.orEmpty()
     }
 
     LaunchedEffect(repository) {
@@ -1801,6 +1804,34 @@ private fun AutomationScreen(
                                 }
                             },
                         ) { Text("Submit mapped plan for review") }
+                    }
+                }
+            }
+            item {
+                Card(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                    Column(modifier = Modifier.padding(10.dp)) {
+                        Text("Active trigger permissions")
+                        Text("Revoke a source permission at any time. Calendar/integration events remain unavailable until trusted provider verifiers are configured.")
+                        if (triggerConsents.isEmpty()) {
+                            Text("No active trigger permissions")
+                        }
+                    }
+                }
+            }
+            items(triggerConsents, key = { it["id"]?.jsonPrimitive?.contentOrNull ?: it.hashCode().toString() }) { consent ->
+                val consentId = consent["id"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                Card(modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+                    Row(modifier = Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("${consent["source_type"]?.jsonPrimitive?.contentOrNull} · ${consent["source_id"]?.jsonPrimitive?.contentOrNull}")
+                            Text("Scopes: ${consent["scopes"]?.jsonArray?.joinToString { it.jsonPrimitive.contentOrNull.orEmpty() }.orEmpty()}")
+                        }
+                        TextButton(enabled = !busy, onClick = {
+                            perform {
+                                repository.revokeAutomationTriggerConsent(consentId)
+                                notice = "Trigger permission revoked"
+                            }
+                        }) { Text("Revoke") }
                     }
                 }
             }
