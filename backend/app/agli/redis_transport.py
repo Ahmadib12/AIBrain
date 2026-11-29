@@ -1245,7 +1245,24 @@ class RedisLiveTranslationLifecycleAdapter(AsyncLiveTranslationLifecycleStore):
 
     async def get(self, user_id: str, session_id: UUID) -> LiveTranslationSnapshot:
         state = await self._store.read_session(session_id, user_id)
-        return self._snapshot(state, session_id)
+        own_prefix = self._store._participant_field_prefix(user_id)
+        own_role = LiveParticipantRole(state.get(f"{own_prefix}:role", ""))
+        own_connected = await self._store.participant_attached(session_id, user_id)
+        peer_connected = False
+        if int(state.get("participant_count", "0")) == 2:
+            peer_id = await self.peer_identity(user_id, session_id)
+            peer_connected = await self._store.participant_attached(session_id, peer_id)
+        return self._snapshot(
+            state,
+            session_id,
+        ).model_copy(update={
+            "source_participant_connected": (
+                own_connected if own_role == LiveParticipantRole.SOURCE else peer_connected
+            ),
+            "target_participant_connected": (
+                own_connected if own_role == LiveParticipantRole.TARGET else peer_connected
+            ),
+        })
 
     async def peer_identity(self, user_id: str, session_id: UUID) -> str:
         """Return the other participant ID only after authenticated membership checks."""
@@ -1276,7 +1293,11 @@ class RedisLiveTranslationLifecycleAdapter(AsyncLiveTranslationLifecycleStore):
         await self._store.transition_session(session_id=session_id, actor_id=user_id, action="owner_close")
         await self._store.release_session_owner_index(session_id)
         await self._store.release_global_session(session_id)
-        return before.model_copy(update={"status": LiveTranslationStatus.CLOSED})
+        return before.model_copy(update={
+            "status": LiveTranslationStatus.CLOSED,
+            "source_participant_connected": False,
+            "target_participant_connected": False,
+        })
 
     async def leave(self, user_id: str, session_id: UUID) -> LiveTranslationSnapshot:
         before = await self.get(user_id, session_id)
