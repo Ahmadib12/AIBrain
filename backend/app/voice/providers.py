@@ -49,15 +49,28 @@ async def bounded_audio_chunks(
     if not max_chunk_bytes <= max_total_bytes <= 100_000_000:
         raise ValueError("Audio stream limit is outside supported bounds")
     total = 0
-    async for chunk in chunks:
-        if not isinstance(chunk, bytes):
-            raise VoiceAudioInputError("Audio chunks must be bytes")
-        if not chunk or len(chunk) > max_chunk_bytes:
-            raise VoiceAudioInputError("Audio chunk is empty or exceeds its size limit")
-        total += len(chunk)
-        if total > max_total_bytes:
-            raise VoiceAudioInputError("Audio stream exceeds its size limit")
-        yield chunk
+    iterator = chunks.__aiter__()
+    try:
+        while True:
+            try:
+                chunk = await iterator.__anext__()
+            except StopAsyncIteration:
+                break
+            if not isinstance(chunk, bytes):
+                raise VoiceAudioInputError("Audio chunks must be bytes")
+            if not chunk or len(chunk) > max_chunk_bytes:
+                raise VoiceAudioInputError("Audio chunk is empty or exceeds its size limit")
+            total += len(chunk)
+            if total > max_total_bytes:
+                raise VoiceAudioInputError("Audio stream exceeds its size limit")
+            yield chunk
+    finally:
+        # Closing the bounded wrapper must also close its source iterator.
+        # This matters when a provider is cancelled or times out while
+        # consuming a WebSocket-backed utterance.
+        close = getattr(iterator, "aclose", None)
+        if close is not None:
+            await close()
 
 
 @runtime_checkable
@@ -70,7 +83,7 @@ class SpeechToTextProvider(Protocol):
         *,
         language_code: str,
     ) -> SpeechRecognitionResult:
-        """Transcribe one bounded audio stream; implementations must not persist it."""
+        """Transcribe bounded audio without persistence. Propagate cancellation promptly, close provider-owned streaming resources in finally, and never detach untracked background work."""
 
 
 @runtime_checkable
@@ -83,4 +96,4 @@ class TextToSpeechProvider(Protocol):
         *,
         language_code: str,
     ) -> AsyncIterator[bytes]:
-        """Yield audio chunks; implementations must not persist input or output."""
+        """Yield audio without persistence. The iterator must release provider-owned resources on aclose or cancellation and must not detach untracked synthesis work."""
