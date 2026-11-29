@@ -427,9 +427,7 @@ class AIBrainApiClient(baseUrl: String) {
             backupMergedAutomationCollectionKey(
                 token, ownerId, deviceId, collection, 1, collectionKey, recoveryPassphrase,
             )
-            DesktopAutomationCollectionKeyStore(
-                java.nio.file.Path.of(System.getProperty("user.home"), ".aibrain", "collection-keys.enc"),
-            ).put(ownerId, collection, 1, collectionKey, recoveryPassphrase)
+            DesktopAutomationCollectionKeyStore.forOwner(ownerId).put(ownerId, collection, 1, collectionKey, recoveryPassphrase)
         } finally { recoveryPassphrase.fill(0.toChar()) }
         return try {
             provisionAutomationCollectionEpoch(token, ownerId, deviceId, collection, 1, collectionKey)
@@ -447,9 +445,7 @@ class AIBrainApiClient(baseUrl: String) {
             backupMergedAutomationCollectionKey(
                 token, ownerId, deviceId, collection, 1, newKey, recoveryPassphrase,
             )
-            DesktopAutomationCollectionKeyStore(
-                java.nio.file.Path.of(System.getProperty("user.home"), ".aibrain", "collection-keys.enc"),
-            ).put(ownerId, collection, 1, newKey, recoveryPassphrase)
+            DesktopAutomationCollectionKeyStore.forOwner(ownerId).put(ownerId, collection, 1, newKey, recoveryPassphrase)
         } finally { recoveryPassphrase.fill(0.toChar()) }
         createAutomationKeyRotationIntent(token, deviceId, collection, 0)
         provisionAutomationCollectionEpoch(token, ownerId, deviceId, collection, 1, newKey)
@@ -472,9 +468,7 @@ class AIBrainApiClient(baseUrl: String) {
             backupMergedAutomationCollectionKey(
                 token, ownerId, senderDeviceId, collection, nextEpoch, newKey, recoveryPassphrase,
             )
-            DesktopAutomationCollectionKeyStore(
-                java.nio.file.Path.of(System.getProperty("user.home"), ".aibrain", "collection-keys.enc"),
-            ).put(ownerId, collection, nextEpoch, newKey, recoveryPassphrase)
+            DesktopAutomationCollectionKeyStore.forOwner(ownerId).put(ownerId, collection, nextEpoch, newKey, recoveryPassphrase)
         } finally { recoveryPassphrase.fill(0.toChar()) }
         val existing = runCatching { automationKeyRotationIntent(token, collection) }.getOrNull()
         val prepared = existing?.get("state")?.jsonPrimitive?.content == "prepared" &&
