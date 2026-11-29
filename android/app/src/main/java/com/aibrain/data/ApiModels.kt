@@ -290,6 +290,7 @@ data class LiveTranslationCreateRequest(
 data class LiveTranslationJoinRequest(
     val invitation_token: String,
     val explicit_audio_consent: Boolean,
+    val explicit_cloud_processing_consent: Boolean = false,
 )
 
 @Serializable
