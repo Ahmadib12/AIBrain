@@ -100,6 +100,7 @@ class DesktopVoiceTransport(
         stopped.set(true)
         stopCapture()
         socket?.sendClose(WebSocket.NORMAL_CLOSURE, "User cancelled")
+        sessionId?.let(::closeRemoteSession)
         socket = null
         sessionId = null
         onStatus("Voice turn cancelled")
@@ -148,10 +149,21 @@ class DesktopVoiceTransport(
         captureThread = null
     }
 
+    private fun closeRemoteSession(id: String) {
+        runCatching {
+            val request = HttpRequest.newBuilder(base.resolve("api/v1/voice/sessions/$id"))
+                .timeout(Duration.ofSeconds(5))
+                .header("Authorization", "Bearer $token")
+                .DELETE()
+                .build()
+            http.send(request, HttpResponse.BodyHandlers.discarding())
+        }
+    }
     private fun fail(failure: Throwable) {
         stopped.set(true)
         stopCapture()
         runCatching { socket?.sendClose(WebSocket.NORMAL_CLOSURE, "Voice client stopped") }
+        sessionId?.let(::closeRemoteSession)
         socket = null
         sessionId = null
         onError(failure.message?.take(240) ?: "Voice turn failed")
