@@ -2,11 +2,51 @@ from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
-from backend.app.agli.contracts import EngineExecutionLocation
+from backend.app.agli.contracts import (
+    EngineCapabilityProfile,
+    EngineCapabilityState,
+    EngineExecutionLocation,
+    TranslationResult,
+)
 from backend.app.agli.schemas import LanguageCapability
 from backend.app.app_state import get_app_state
 from backend.app.voice.contracts import VoiceProviderCapabilities
 from backend.app.voice.testing import FakeSpeechToTextProvider, FakeTextToSpeechProvider
+
+
+class FakeTranslationEngine:
+    async def translate(self, request):
+        return TranslationResult(
+            translated_text="Bonjour",
+            source_language=request.source_language or "und",
+            target_language=request.target_language,
+            engine_id="agli-test-translator",
+            engine_version="1",
+        )
+
+
+def _local_translation_profile(state):
+    profile = next(
+        (
+            item
+            for item in state.agli_engines.list_profiles()
+            if item.capability == LanguageCapability.TEXT_TRANSLATION
+            and item.execution_location == EngineExecutionLocation.LOCAL
+            and {"en", "fr"}.issubset(set(item.supported_languages))
+        ),
+        None,
+    )
+    if profile is None:
+        profile = EngineCapabilityProfile(
+            engine_id="agli-test-translator",
+            engine_version="1",
+            capability=LanguageCapability.TEXT_TRANSLATION,
+            state=EngineCapabilityState.AVAILABLE,
+            execution_location=EngineExecutionLocation.LOCAL,
+            supported_languages=("en", "fr"),
+        )
+        state.agli_engines.register(profile, FakeTranslationEngine())
+    return profile
 
 
 def _register_fake_voice_provider() -> None:
@@ -37,12 +77,7 @@ def test_live_translation_create_and_join_require_separate_consent(
 ) -> None:
     _register_fake_voice_provider()
     state = get_app_state()
-    profile = next(
-        item
-        for item in state.agli_engines.list_profiles()
-        if item.capability == LanguageCapability.TEXT_TRANSLATION
-        and item.execution_location == EngineExecutionLocation.LOCAL
-    )
+    profile = _local_translation_profile(state)
     request = {
         "source_language": "en",
         "target_language": "fr",
