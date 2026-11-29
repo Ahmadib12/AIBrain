@@ -11,6 +11,8 @@ interface SessionStorage {
     fun saveDraft(draft: String)
     fun draft(): String
     fun clearDraft()
+    fun saveConversationHistory(history: String) {}
+    fun conversationHistory(): String = "[]"
 }
 
 class SessionStore(context: Context) : SessionStorage {
@@ -50,8 +52,18 @@ class SessionStore(context: Context) : SessionStorage {
         preferences.edit().remove(KEY_DRAFT).apply()
     }
 
+    override fun saveConversationHistory(history: String) {
+        check(preferences.edit().putString(KEY_CONVERSATION_HISTORY, history).commit()) {
+            "Could not persist conversation history"
+        }
+    }
+
+    override fun conversationHistory(): String =
+        preferences.getString(KEY_CONVERSATION_HISTORY, "[]") ?: "[]"
+
     companion object {
         private const val KEY_TOKEN = "access_token"
         private const val KEY_DRAFT = "conversation_draft"
+        private const val KEY_CONVERSATION_HISTORY = "conversation_history"
     }
 }
