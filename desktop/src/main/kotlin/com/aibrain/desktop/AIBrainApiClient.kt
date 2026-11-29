@@ -31,6 +31,15 @@ class AIBrainApiClient(baseUrl: String) {
             ?.takeIf { it.isNotBlank() } ?: error("Login response did not contain a session token")
     }
 
+    fun voiceProviders(token: String): List<String> {
+        val response = request("GET", "/api/v1/voice/providers", token = token)
+        return response.jsonArray.mapNotNull { item ->
+            val capability = item.jsonObject
+            val enabled = capability["speech_to_text"]?.jsonPrimitive?.booleanOrNull == true
+            if (enabled) capability["provider_id"]?.jsonPrimitive?.content else null
+        }
+    }
+
     fun providers(token: String): List<String> {
         val response = request("GET", "/api/v1/providers/catalog", token = token)
         return response["providers"]?.jsonArray?.mapNotNull { item ->
