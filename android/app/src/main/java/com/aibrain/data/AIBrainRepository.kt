@@ -133,7 +133,7 @@ class AIBrainRepository(
                 call.execute().use { response ->
                     if (!response.isSuccessful) {
                         if (response.code == 401) {
-                            sessionStore.clear()
+                            clearLocalSessionAndHistory()
                             throw UnauthorizedException()
                         }
                         throw StreamHttpException(response.code)
@@ -372,19 +372,27 @@ class AIBrainRepository(
                 }
             }
         } finally {
-            sessionStore.clear()
+            clearLocalSessionAndHistory()
         }
     }
 
-    fun clearLocalSession() = sessionStore.clear()
+    private fun clearLocalSessionAndHistory() {
+        try {
+            sessionStore.clear()
+        } finally {
+            localConversationHistory.value = emptyList()
+        }
+    }
+
+    fun clearLocalSession() = clearLocalSessionAndHistory()
 
     suspend fun handleUnauthorizedIfNeeded(error: Throwable): Boolean {
         if (error is HttpException && error.code() == 401) {
-            sessionStore.clear()
+            clearLocalSessionAndHistory()
             return true
         }
         if (error is UnauthorizedException) {
-            sessionStore.clear()
+            clearLocalSessionAndHistory()
             return true
         }
         return false
@@ -396,7 +404,7 @@ class AIBrainRepository(
             block(token)
         } catch (error: HttpException) {
             if (error.code() == 401) {
-                sessionStore.clear()
+                clearLocalSessionAndHistory()
                 throw UnauthorizedException()
             }
             throw error
