@@ -652,6 +652,7 @@ async def logout(
         owner = None
     if owner is not None:
         state.voice_sessions.revoke_owner(owner["id"])
+        state.agli_live_sessions.revoke_owner(owner["id"])
     state.identity.revoke_token(token)
     return {"status": "logged_out"}
 
