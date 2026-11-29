@@ -158,6 +158,12 @@ def test_postgres_migration_stream_starts_with_identity_schema():
     assert MIGRATIONS[48].version == 49
     assert "m20_memory_intelligence_and_sync" in MIGRATIONS[48].name
     assert "memory_candidates" in MIGRATIONS[48].sql
+    assert MIGRATIONS[49].version == 50
+    assert "CREATE TABLE automation_runs" in MIGRATIONS[49].sql
+    assert "CREATE TABLE automation_run_steps" in MIGRATIONS[49].sql
+    assert "CREATE TABLE automation_step_execution_leases" in MIGRATIONS[49].sql
+    assert MIGRATIONS[50].version == 51
+    assert "CREATE TABLE automation_execution_attempts" in MIGRATIONS[50].sql
     assert "redrive_count" in MIGRATIONS[35].sql
     assert "claim_token" in MIGRATIONS[35].sql
     assert "security_notification_operator_events" in MIGRATIONS[35].sql
