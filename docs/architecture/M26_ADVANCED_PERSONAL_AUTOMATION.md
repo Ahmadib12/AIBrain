@@ -274,3 +274,27 @@ erasure review, and dedicated acceptance verification remain open.
 - Desktop client integration remains outstanding; client-side encryption and
   decryption, data-key rotation, backup/recovery, and conflict resolution remain
   open M26E work.
+
+
+### M26E — Android device-local X25519 identity
+
+- Added an Android client X25519 identity provider using Bouncy Castle lightweight
+  X25519 primitives. The 32-byte private scalar is never sent to the API.
+- The private bytes are wrapped using AES-256-GCM with a non-exportable Android
+  Keystore key; only ciphertext, nonce, and the public key are stored in app
+  preferences. The public key is 32 bytes, matching the server contract.
+- Existing records are decrypted and checked against the stored public key on
+  load. Missing, partial, corrupted, or Keystore-invalidated state fails closed;
+  the client does not silently rotate or regenerate an identity.
+- A canonical JSON attestation payload builder matches the server's sorted,
+  compact JSON contract. Registration requires an injected signer belonging to
+  the already-enrolled device Ed25519 identity. This change does not generate a
+  second signing identity or bypass device enrollment.
+- The Android repository now composes local key creation, attestation signing,
+  and authenticated key registration. The caller must supply the authenticated
+  owner/device identifiers and the existing enrolled-device signer.
+- Platform hardware-backed protection depends on device/OS Keystore support and
+  is not asserted universally. Key export, key envelopes, X25519 agreement,
+  authenticated envelope encryption/decryption, collection key lifecycle,
+  rotation/re-encryption, backup/recovery, and conflict resolution remain open.
+- No build or tests were run, consistent with the deferred verification phase.
