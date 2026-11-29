@@ -301,3 +301,37 @@ async def test_redis_owner_quota_and_owner_wide_revocation(redis_store):
     # A completed revocation releases capacity for a future authenticated session.
     replacement, _ = await adapter.create("quota-owner", request)
     assert replacement.status.value == "active"
+
+
+@pytest.mark.asyncio
+async def test_redis_global_session_quota_is_shared_across_owners(redis_store):
+    redis, _, _, _, _ = redis_store
+    limited_store = RedisAGLILeaseStore(
+        redis,
+        key_prefix="aibrain:agli:v1",
+        participant_hmac_key=b"test-only-participant-hmac-key-32-bytes-minimum",
+        lease_ttl_ms=10_000,
+        max_owner_sessions=3,
+        max_global_sessions=2,
+    )
+    adapter = RedisLiveTranslationLifecycleAdapter(limited_store)
+    request = LiveTranslationCreate(
+        source_language="en",
+        target_language="fr",
+        translation_engine_id="agli-local",
+        source_speech_provider_id="local",
+        target_speech_provider_id="local",
+        source_synthesis_provider_id="local",
+        target_synthesis_provider_id="local",
+        explicit_audio_consent=True,
+        data_classification=DataClassification.CONFIDENTIAL,
+        processing_preference=ProcessingPreference.LOCAL_ONLY,
+    )
+    first, _ = await adapter.create("global-owner-a", request)
+    await adapter.create("global-owner-b", request)
+    with pytest.raises(LiveTranslationError, match="Global active live-session capacity"):
+        await adapter.create("global-owner-c", request)
+
+    await adapter.close("global-owner-a", first.session_id)
+    replacement, _ = await adapter.create("global-owner-c", request)
+    assert replacement.status.value == "active"
