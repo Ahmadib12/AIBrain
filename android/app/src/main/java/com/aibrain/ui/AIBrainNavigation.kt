@@ -47,7 +47,6 @@ import androidx.navigation.compose.rememberNavController
 import com.aibrain.data.AIBrainRepository
 import com.aibrain.data.AgentRole
 import com.aibrain.data.CoordinationPlan
-import com.aibrain.data.ConversationTurn
 import com.aibrain.data.DigitalTwinRecord
 import com.aibrain.data.MemoryCandidate
 import com.aibrain.data.MemoryHistoryEntry
@@ -377,8 +376,10 @@ private fun ConversationScreen(
         OutlinedTextField(
             value = message,
             onValueChange = {
-                message = it
-                repository.sessionStore.saveDraft(it)
+                if (it.length <= 16_000) {
+                    message = it
+                    repository.sessionStore.saveDraft(it)
+                }
             },
             label = { Text("Message") },
             modifier = Modifier.fillMaxWidth(),
@@ -388,18 +389,18 @@ private fun ConversationScreen(
                 enabled = !sending && message.isNotBlank(),
                 onClick = {
                     val submitted = message
-                    message = ""
-                    repository.sessionStore.clearDraft()
                     responseText = ""
                     responseProvider = null
                     responseModel = null
                     error = null
                     sending = true
-                    history = repository.appendConversationTurn("user", submitted)
                     lastResponseText = ""
                     streamJob = scope.launch {
                         var streamCompleted = false
                         try {
+                            history = repository.appendConversationTurn("user", submitted)
+                            message = ""
+                            repository.sessionStore.clearDraft()
                             repository.chatStream(submitted, null, null)
                                 .catch { failure ->
                                     if (failure is CancellationException) throw failure
