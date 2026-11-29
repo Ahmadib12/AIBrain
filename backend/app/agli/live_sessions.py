@@ -278,6 +278,12 @@ class LiveTranslationSessionManager:
             if participant.connected:
                 raise LiveTranslationError("Participant already has an active transport")
             participant.connected = True
+            if peer.connected:
+                try:
+                    peer.outbound.put_nowait({"type": "participant.connected"})
+                except asyncio.QueueFull:
+                    participant.connected = False
+                    raise LiveTranslationError("Participant notification queue is full") from None
             return participant, peer
 
     def detach(self, user_id: str, session_id: UUID) -> None:
