@@ -62,6 +62,11 @@ interface AIBrainApi {
         @Query("limit") limit: Int = 50,
     ): List<Map<String, JsonElement>>
 
+    @GET("/api/v1/providers/catalog")
+    suspend fun providerCatalog(
+        @Header("Authorization") authorization: String,
+    ): ProviderCatalog
+
     @POST("/api/v1/providers/chat")
     suspend fun chat(
         @Header("Authorization") authorization: String,
