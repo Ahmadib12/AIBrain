@@ -31,6 +31,7 @@ class LiveTranslationTransport(
     private val http = client
     private val baseUri = URI(baseUrl.trimEnd('/') + "/")
     private val stopped = AtomicBoolean(false)
+    private val connecting = AtomicBoolean(false)
     private val capturing = AtomicBoolean(false)
     private val clientSequence = AtomicLong(1)
     private val serverSequence = AtomicLong(1)
@@ -57,14 +58,23 @@ class LiveTranslationTransport(
 
     fun connect() {
         check(!stopped.get()) { "Live translation transport has ended" }
+        check(socket == null && connecting.compareAndSet(false, true)) {
+            "Live translation is already connecting or connected"
+        }
+        ready = false
+        capturing.set(false)
+        clientSequence.set(1L)
+        serverSequence.set(1L)
         val scheme = if (baseUri.scheme == "https") "wss" else "ws"
         val url = "$scheme://${baseUri.rawAuthority}/api/v1/agli/live-sessions/$sessionId/stream"
         val request = Request.Builder()
             .url(url)
             .header("Authorization", "Bearer $token")
             .build()
-        socket = http.newWebSocket(request, object : WebSocketListener() {
+        val newSocket = http.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
+                connecting.set(false)
+                socket = webSocket
                 if (stopped.get()) {
                     webSocket.close(1000, "Cancelled before connection")
                     return
@@ -77,7 +87,6 @@ class LiveTranslationTransport(
                         .toString(),
                 )
             }
-
             override fun onMessage(webSocket: WebSocket, text: String) {
                 val event = runCatching { JSONObject(text) }.getOrNull() ?: return
                 val type = event.optString("type")
@@ -152,7 +161,8 @@ class LiveTranslationTransport(
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                if (!stopped.get()) {
+                connecting.set(false)
+                if (!stopped.get() && socket === webSocket) {
                     ready = false
                     capturing.set(false)
                     stopCapture()
@@ -163,6 +173,8 @@ class LiveTranslationTransport(
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                connecting.set(false)
+                if (socket !== webSocket) return
                 ready = false
                 capturing.set(false)
                 stopCapture()
@@ -171,6 +183,7 @@ class LiveTranslationTransport(
                 if (!stopped.get()) onError(recoveryMessage(code, reason))
             }
         })
+        socket = newSocket
         onStatus("Connecting to the other participant…")
     }
 
@@ -324,13 +337,15 @@ class LiveTranslationTransport(
     }
 
     private fun fail(failure: Throwable) {
-        if (!stopped.compareAndSet(false, true)) return
+        if (stopped.get()) return
         ready = false
+        connecting.set(false)
         capturing.set(false)
         stopCapture()
         stopPlayback()
-        socket?.close(1000, "Transport stopped")
+        val failedSocket = socket
         socket = null
-        onError(failure.message?.take(240) ?: "Live translation failed")
+        failedSocket?.close(1011, "Reconnect required")
+        onError(failure.message?.take(240) ?: "Live translation failed; reconnect before continuing")
     }
 }
