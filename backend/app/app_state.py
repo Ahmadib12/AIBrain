@@ -101,6 +101,11 @@ class AppState:
         self.agli_live_transport_async = InMemoryAsyncLiveTranslationTransportAdapter(
             self.agli_live_transport
         )
+        # Preserve the process-local adapters as the clean baseline so an
+        # AppState reused across lifespan restarts never retains a closed
+        # Redis transport or lifecycle adapter.
+        self._agli_live_memory_lifecycle = self.agli_live_lifecycle
+        self._agli_live_memory_transport_async = self.agli_live_transport_async
         self.agli_cancellation = None
         self._agli_live_redis = None
         self.agli_call_bridges = CallAudioBridgeRegistry()
@@ -276,6 +281,11 @@ class AppState:
         finally:
             if client is not None:
                 await client.aclose()
+            # Restore the in-memory baseline after closing the Redis-backed
+            # adapters. A later lifespan startup can safely select Redis again.
+            self.agli_live_lifecycle = self._agli_live_memory_lifecycle
+            self.agli_live_transport_async = self._agli_live_memory_transport_async
+            self.agli_cancellation = None
             self._agli_live_started = False
 
     def close(self) -> None:
