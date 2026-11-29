@@ -80,7 +80,9 @@ jobs:
       - name: Verify Redis integration
         run: pytest -q tests/test_security_recovery_abuse_redis_integration.py
       - name: Run complete regression suite
-        run: pytest -q --junitxml=test-results/python-${{ matrix.python-version }}.xml
+        run: |
+          mkdir -p test-results
+          pytest -q --junitxml=test-results/python-${{ matrix.python-version }}.xml
       - name: Upload Python test results
         if: always()
         uses: actions/upload-artifact@v4
