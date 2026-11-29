@@ -49,6 +49,23 @@ class AIBrainApiClientTest {
         }
     }
 
+    @Test fun providerPickerIncludesOnlyEnabledProviders() {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/api/v1/providers/catalog") { exchange ->
+            assertEquals("Bearer providers-token", exchange.requestHeaders.getFirst("Authorization"))
+            val response = """{"providers":[{"id":"openai","enabled":true},{"id":"gemini","enabled":false},{"id":"local","enabled":true}]}"""
+            exchange.sendResponseHeaders(200, response.toByteArray().size.toLong())
+            exchange.responseBody.use { it.write(response.toByteArray()) }
+        }
+        server.start()
+        try {
+            val client = AIBrainApiClient("http://127.0.0.1:" + server.address.port)
+            assertEquals(listOf("openai", "local"), client.providers("providers-token"))
+        } finally {
+            server.stop(0)
+        }
+    }
+
     @Test fun streamsAuthenticatedServerSentEvents() {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         server.createContext("/api/v1/providers/chat/stream") { exchange ->
