@@ -21,6 +21,7 @@ class DesktopVoiceTransport(
     baseUrl: String,
     private val token: String,
     private val speechProviderId: String,
+    private val speechOutputProviderId: String? = null,
     private val languageCode: String = "en",
     private val onStatus: (String) -> Unit,
     private val onTranscript: (String) -> Unit,
@@ -36,6 +37,7 @@ class DesktopVoiceTransport(
     @Volatile private var socket: WebSocket? = null
     @Volatile private var line: TargetDataLine? = null
     @Volatile private var captureThread: Thread? = null
+    @Volatile private var playback: javax.sound.sampled.SourceDataLine? = null
     @Volatile private var sessionId: String? = null
 
     init {
@@ -99,6 +101,7 @@ class DesktopVoiceTransport(
     fun cancel() {
         stopped.set(true)
         stopCapture()
+        stopPlayback()
         socket?.sendClose(WebSocket.NORMAL_CLOSURE, "User cancelled")
         val activeSessionId = sessionId
         if (activeSessionId != null) Thread({ closeRemoteSession(activeSessionId) }, "aibrain-voice-revoke").apply {
@@ -153,6 +156,13 @@ class DesktopVoiceTransport(
         captureThread = null
     }
 
+    private fun stopPlayback() {
+        val output = playback
+        playback = null
+        runCatching { output?.drain() }
+        runCatching { output?.stop() }
+        runCatching { output?.close() }
+    }
     private fun closeRemoteSession(id: String) {
         runCatching {
             val request = HttpRequest.newBuilder(base.resolve("api/v1/voice/sessions/$id"))
@@ -183,6 +193,7 @@ class DesktopVoiceTransport(
                     put("type", "start")
                     put("speech_provider_id", speechProviderId)
                     put("audio_format", "pcm_s16le_16000_mono")
+                    speechOutputProviderId?.let { put("speech_output_provider_id", it) }
                 }.toString(),
                 true,
             )
@@ -204,6 +215,7 @@ class DesktopVoiceTransport(
                     "error" -> onError("The voice turn was rejected by the server")
                     "turn.end" -> {
                         stopCapture()
+                        stopPlayback()
                         onStatus("Voice turn complete")
                         socket = null
                         sessionId = null
@@ -215,8 +227,23 @@ class DesktopVoiceTransport(
         }
 
         override fun onBinary(webSocket: WebSocket, data: java.nio.ByteBuffer, last: Boolean): CompletableFuture<*>? {
-            // Audio playback is intentionally not enabled until a platform output
-            // path and negotiated output codec are configured.
+            try {
+                var output = playback
+                if (output == null) {
+                    val format = AudioFormat(24_000f, 16, 1, true, false)
+                    val info = javax.sound.sampled.DataLine.Info(javax.sound.sampled.SourceDataLine::class.java, format)
+                    output = AudioSystem.getLine(info) as javax.sound.sampled.SourceDataLine
+                    output.open(format)
+                    output.start()
+                    playback = output
+                }
+                val bytes = ByteArray(data.remaining())
+                data.get(bytes)
+                output.write(bytes, 0, bytes.size)
+            } catch (failure: Throwable) {
+                onError("Could not play the assistant voice response")
+                stopPlayback()
+            }
             webSocket.request(1)
             return null
         }
@@ -227,6 +254,7 @@ class DesktopVoiceTransport(
 
         override fun onClose(webSocket: WebSocket, statusCode: Int, reason: String): CompletableFuture<*>? {
             stopCapture()
+            stopPlayback()
             socket = null
             sessionId = null
             if (!stopped.get() && statusCode != WebSocket.NORMAL_CLOSURE) onError("Voice transport closed")
