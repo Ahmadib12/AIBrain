@@ -544,8 +544,11 @@ class AIBrainApiClient(baseUrl: String) {
         require(collection.matches(Regex("[a-z][a-z0-9_-]{1,63}")))
         require(recoveryPassphrase.size >= 16)
         val keyStore = DesktopAutomationCollectionKeyStore.forOwner(ownerId)
-        val key = keyStore.get(ownerId, collection, epoch, recoveryPassphrase.copyOf())
-            ?: error("No local key exists for this collection and epoch")
+        val vaultPassphrase = recoveryPassphrase.copyOf()
+        val key = try {
+            keyStore.get(ownerId, collection, epoch, vaultPassphrase)
+                ?: error("No local key exists for this collection and epoch")
+        } finally { vaultPassphrase.fill(0.toChar()) }
         return try {
             backupMergedAutomationCollectionKey(
                 token, ownerId, deviceId, collection, epoch, key, recoveryPassphrase,
