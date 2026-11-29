@@ -372,6 +372,11 @@ async def live_translation_stream(websocket: WebSocket, session_id: UUID) -> Non
                     event = await asyncio.wait_for(participant.outbound.get(), timeout=30.0)
                 except asyncio.TimeoutError:
                     try:
+                        state.agli_live_sessions.get(user["id"], session_id)
+                    except LiveTranslationError:
+                        await websocket.close(code=4404, reason="Live session expired or closed")
+                        return
+                    try:
                         current_owner = state.identity.resolve_token(auth_token)
                     except LookupError:
                         await websocket.close(code=4401, reason="Authentication expired")
