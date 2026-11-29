@@ -54,6 +54,16 @@ A worker-local `asyncio.Queue` cannot deliver to a participant connected to anot
 - Cancellation and revocation use a shared terminal/cancellation record plus a wake-up signal. Every worker hosting a provider task for that session must observe the record and cancel its local tasks. Provider tasks remain local; their authorization to continue is governed by shared active status and consent.
 - A worker must re-check shared session status and participant consent before each provider stage and before publishing every output chunk. Redis unavailability means no new audio is accepted and no output is emitted.
 
+### Controlled client reconnection
+
+- Android and desktop expose an explicit `reconnect()` operation. They do not retry automatically and do not reconnect while an earlier socket is still active or connecting.
+- Explicit user disconnect is terminal for that transport instance. A recoverable network/lease/coordination close leaves the instance eligible for an explicit reconnect; a new instance may be created when the bearer token must be refreshed.
+- Every reconnect sends a fresh protocol start handshake. The backend authenticates the bearer token again, attaches a new participant transport, and obtains a fresh fencing token. A stale connection cannot continue to publish because Redis fencing rejects its old token.
+- Client and server sequence cursors are reset locally before handshake. The server handshake is authoritative and replaces both cursors with its persisted next-client and next-server values. No client may send microphone frames before receiving the handshake response.
+- Old-socket callbacks and buffered audio are discarded. Capture and playback are stopped on close; there is no retransmission, transcript replay, or continuation of a partially received utterance.
+- A bearer token that has expired or been revoked is rejected by the backend. The caller must obtain a fresh authenticated token and create a new transport instance; the transport never refreshes credentials itself.
+- Reconnection is explicit and session-scoped. It is not a promise that an ended session can be resumed: closed/expired/revoked sessions remain terminal and require a newly created, consented session.
+
 ### Client-facing recovery reasons
 
 The WebSocket endpoint maps transport termination to stable close codes and non-sensitive reason tokens. Clients must stop microphone capture and playback on every terminal close; they must never replay buffered audio.
