@@ -29,7 +29,17 @@ class DesktopAutomationCollectionKeyStore(private val file: Path) {
         validate(ownerId, collection, epoch)
         require(key.size == 32 && passphrase.size >= 16)
         val records = if (Files.exists(file)) load(ownerId, passphrase).toMutableMap() else mutableMapOf()
-        records.put("$collection:$epoch", key.copyOf())?.fill(0)
+        val recordId = "$collection:$epoch"
+        val existing = records[recordId]
+        if (existing != null) {
+            try {
+                check(java.security.MessageDigest.isEqual(existing, key)) {
+                    "A different key is already stored for this immutable collection epoch"
+                }
+                return
+            } finally { records.values.forEach { it.fill(0) } }
+        }
+        records[recordId] = key.copyOf()
         try { persist(ownerId, records, passphrase) }
         finally { records.values.forEach { it.fill(0) } }
     }
