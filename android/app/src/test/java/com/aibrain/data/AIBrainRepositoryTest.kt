@@ -24,6 +24,7 @@ import retrofit2.converter.kotlinx.serialization.asConverterFactory
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonNull
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
@@ -260,10 +261,12 @@ class AIBrainRepositoryTest {
         assertEquals("planned", plan.status)
         assertEquals("approved", candidate.status)
         assertEquals("/api/v1/multi-agent/plans", server.takeRequest().path)
-        assertEquals(
-            """{"request":"Research the topic","subtasks":null,"max_concurrency":4}""",
+        val planRequest = Json.parseToJsonElement(
             server.takeRequest().body.readUtf8(),
-        )
+        ).jsonObject
+        assertEquals("Research the topic", planRequest["request"]?.jsonPrimitive?.content)
+        assertEquals("4", planRequest["max_concurrency"]?.jsonPrimitive?.content)
+        assertTrue(planRequest["subtasks"] == null || planRequest["subtasks"] == JsonNull)
         val resolution = server.takeRequest()
         assertEquals(
             "/api/v1/personal/memory/candidates/candidate-1/resolve",

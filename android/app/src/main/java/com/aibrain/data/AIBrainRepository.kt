@@ -5,6 +5,7 @@ import kotlinx.coroutines.sync.withLock
 import retrofit2.HttpException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.InternalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
@@ -69,6 +70,7 @@ class AIBrainRepository(
         }
     }
 
+    @OptIn(InternalCoroutinesApi::class)
     fun chatStream(message: String, model: String?, provider: String?): Flow<ChatStreamEvent> = channelFlow {
         val token = sessionStore.token()
         if (token == null) {
@@ -95,7 +97,7 @@ class AIBrainRepository(
             .build()
         val call = httpClient.newCall(request)
         val cancellationHandler = currentCoroutineContext()[Job]
-            ?.invokeOnCompletion { cause ->
+            ?.invokeOnCompletion(onCancelling = true) { cause ->
                 if (cause is CancellationException) call.cancel()
             }
         withContext(Dispatchers.IO) {
