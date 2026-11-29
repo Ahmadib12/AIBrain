@@ -937,7 +937,7 @@ class RedisAGLIWebSocketPeerConnection:
     subscription, and exposes explicit acknowledge-after-send semantics.
     """
 
-    def __init__(self, store: RedisAGLILeaseStore, lease: RedisLease, peer_id: str, subscription):
+    def __init__(self, store: RedisAGLILeaseStore, lease: RedisLease, peer_id: str | None, subscription):
         self._store = store
         self.lease = lease
         self.peer_id = peer_id
@@ -952,7 +952,7 @@ class RedisAGLIWebSocketPeerConnection:
         cls, store: RedisAGLILeaseStore, session_id: UUID,
         user_id: str, peer_id: str, fencing_token: str,
     ) -> "RedisAGLIWebSocketPeerConnection":
-        if not peer_id or peer_id == user_id:
+        if peer_id is not None and (not peer_id or peer_id == user_id):
             raise LiveTranslationError("Invalid AGLI peer identity")
         lease = await store.acquire(session_id, user_id, fencing_token)
         try:
@@ -976,7 +976,14 @@ class RedisAGLIWebSocketPeerConnection:
         fencing_token: str,
     ) -> "RedisAGLIWebSocketPeerConnection":
         """Resolve the peer from authenticated lifecycle membership, never caller input."""
-        peer_id = await lifecycle.peer_identity(user_id, session_id)
+        state = await store.read_session(session_id, user_id)
+        if int(state.get("participant_count", "0")) == 2:
+            peer_id = await lifecycle.peer_identity(user_id, session_id)
+        else:
+            # The owner may attach while the invitation is still waiting to be
+            # redeemed. The peer is resolved from authenticated membership at
+            # first publish, after the second participant joins.
+            peer_id = None
         return await cls.open(store, session_id, user_id, peer_id, fencing_token)
 
     async def _renew_loop(self) -> None:
@@ -1026,6 +1033,8 @@ class RedisAGLIWebSocketPeerConnection:
         self._assert_healthy()
         if self._closed:
             raise LiveTranslationError("AGLI shared transport is closed")
+        if self.peer_id is None:
+            raise LiveTranslationError("The other live-session participant has not joined")
         return await self._store.publish_peer_event(self.lease, self.peer_id, event)
 
     async def receive(self, timeout: float = 1.0) -> dict | None:
@@ -1339,8 +1348,9 @@ class RedisAsyncLiveTranslationTransportAdapter:
                 raise LiveTranslationError("Participant already has an attached transport")
             self._connections[key] = connection
         try:
-            peer_connected = await self._store.participant_attached(
-                session_id, connection.peer_id
+            peer_connected = (
+                await self._store.participant_attached(session_id, connection.peer_id)
+                if connection.peer_id is not None else False
             )
             return LiveTransportAttachment(
                 user_id=user_id,
@@ -1411,6 +1421,8 @@ class RedisAsyncLiveTranslationTransportAdapter:
 
     async def publish_to_peer(self, user_id: str, session_id: UUID, event: dict, connection_token: str) -> None:
         connection = await self._connection(user_id, session_id, connection_token)
+        if connection.peer_id is None:
+            connection.peer_id = await self._lifecycle.peer_identity(user_id, session_id)
         await connection.publish(event)
 
     async def next_server_sequence(self, user_id: str, session_id: UUID, connection_token: str) -> int:
