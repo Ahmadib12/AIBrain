@@ -342,9 +342,17 @@ private class DesktopWindow : JFrame("AIBrain") {
                     it["capability"]?.jsonPrimitive?.contentOrNull == "text_translation" &&
                         it["state"]?.jsonPrimitive?.contentOrNull in setOf("available", "verified")
                 }
-                val speechInputs = client.voiceProviders(currentToken).toSet()
-                val speechOutputs = client.voiceOutputProviders(currentToken)
-                val speechProviders = (speechInputs intersect speechOutputs).toList().sorted()
+                val speechProfiles = client.voiceProviderProfiles(currentToken).filter { profile ->
+                    profile["speech_to_text"]?.jsonPrimitive?.booleanOrNull == true &&
+                        profile["text_to_speech"]?.jsonPrimitive?.booleanOrNull == true &&
+                        "pcm_s16le_16000_mono" in profile["supported_audio_formats"]?.jsonArray
+                            ?.mapNotNull { it.jsonPrimitive.contentOrNull }.orEmpty() &&
+                        "pcm_s16le_24000_mono" in profile["supported_output_audio_formats"]?.jsonArray
+                            ?.mapNotNull { it.jsonPrimitive.contentOrNull }.orEmpty()
+                }
+                val speechProviders = speechProfiles.mapNotNull {
+                    it["provider_id"]?.jsonPrimitive?.contentOrNull
+                }.sorted()
                 if (engines.isEmpty() || speechProviders.isEmpty()) {
                     throw IllegalStateException("A trusted translation engine and a speech provider supporting both input and output are required")
                 }
@@ -368,14 +376,21 @@ private class DesktopWindow : JFrame("AIBrain") {
                             JOptionPane.QUESTION_MESSAGE, null, speechProviders.toTypedArray(), speechProviders.firstOrNull(),
                         ) as? String
                         if (selectedProvider == null) { liveTranslateButton.isEnabled = true; return@invokeLater }
-                        val selectedProfile = engines.firstOrNull {
+                        val selectedEngineProfile = engines.firstOrNull {
                             it["engine_id"]?.jsonPrimitive?.contentOrNull == selectedEngine
                         }
-                        val cloud = selectedProfile?.get("execution_location")?.jsonPrimitive?.contentOrNull == "cloud"
-                        val consentText = if (cloud) {
-                            "This translation engine processes content in the cloud. Only continue for content you explicitly classify as public. Both participants must consent. Audio is sent to the configured speech providers and is not retained by the AGLI session by default."
+                        val selectedSpeechProfile = speechProfiles.firstOrNull {
+                            it["provider_id"]?.jsonPrimitive?.contentOrNull == selectedProvider
+                        }
+                        val cloudEngine = selectedEngineProfile
+                            ?.get("execution_location")?.jsonPrimitive?.contentOrNull == "cloud"
+                        val cloudSpeech = selectedSpeechProfile
+                            ?.get("local_processing")?.jsonPrimitive?.booleanOrNull != true
+                        val requiresCloud = cloudEngine || cloudSpeech
+                        val consentText = if (requiresCloud) {
+                            "At least one selected speech or translation stage processes content in the cloud. Only continue for content you explicitly classify as public. Both participants must consent. Audio is sent to the configured providers and is not retained by the AGLI session by default."
                         } else {
-                            "This session uses a local translation engine. Both participants must consent. Audio is sent to the configured local speech/translation services and is not retained by the AGLI session by default."
+                            "All selected speech and translation stages are configured for local processing. Both participants must consent. Audio is not retained by the AGLI session by default."
                         }
                         val consent = JOptionPane.showConfirmDialog(
                             this, consentText, "Microphone and processing consent",
@@ -384,9 +399,9 @@ private class DesktopWindow : JFrame("AIBrain") {
                         if (consent != JOptionPane.YES_OPTION) { liveTranslateButton.isEnabled = true; return@invokeLater }
                         val result = client.createLiveTranslation(
                             currentToken, source, target, selectedEngine, selectedProvider,
-                            dataClassification = if (cloud) "public" else "confidential",
-                            processingPreference = if (cloud) "cloud_allowed" else "local_only",
-                            explicitCloudProcessingConsent = cloud,
+                            dataClassification = if (requiresCloud) "public" else "confidential",
+                            processingPreference = if (requiresCloud) "cloud_allowed" else "local_only",
+                            explicitCloudProcessingConsent = requiresCloud,
                         )
                         val session = result["session"]?.jsonObject ?: error("Session response was incomplete")
                         val sessionId = session["session_id"]?.jsonPrimitive?.contentOrNull
