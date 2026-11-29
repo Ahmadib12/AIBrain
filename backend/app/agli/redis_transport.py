@@ -466,7 +466,7 @@ class RedisAGLILeaseStore:
 
 
 class RedisLiveTranslationLifecycleAdapter(AsyncLiveTranslationLifecycleStore):
-    """Async Redis lifecycle adapter; not yet wired into synchronous route composition."""
+    """Async Redis lifecycle adapter; not yet selected by AppState composition."""
 
     def __init__(self, store: RedisAGLILeaseStore) -> None:
         self._store = store
