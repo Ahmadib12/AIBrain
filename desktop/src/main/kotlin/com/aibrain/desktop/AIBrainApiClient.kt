@@ -392,6 +392,22 @@ class AIBrainApiClient(baseUrl: String) {
         return status
     }
 
+    fun initializeEncryptedAutomationCollection(
+        token: String, ownerId: String, deviceId: String, collection: String,
+        plaintext: ByteArray, collectionKey: ByteArray, recoveryPassphrase: CharArray,
+    ): JsonObject {
+        require(collectionKey.size == 32 && recoveryPassphrase.size >= 16)
+        try {
+            backupMergedAutomationCollectionKey(
+                token, ownerId, deviceId, collection, 1, collectionKey, recoveryPassphrase,
+            )
+        } finally { recoveryPassphrase.fill(0.toChar()) }
+        return try {
+            provisionAutomationCollectionEpoch(token, ownerId, deviceId, collection, 1, collectionKey)
+            syncEncryptedAutomationCollection(token, deviceId, ownerId, collection, 0, 1, collectionKey, plaintext)
+        } finally { plaintext.fill(0) }
+    }
+
     fun migrateLegacyAutomationCollection(
         token: String, ownerId: String, deviceId: String, collection: String,
         legacyVersion: Long, recoveredPlaintext: ByteArray, newKey: ByteArray,
