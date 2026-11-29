@@ -384,6 +384,8 @@ async def create_key_rotation_intent(
     collection: str, request: KeyRotationIntentRequest,
     user: dict = Depends(get_current_user),
 ) -> dict:
+    if user.get("device_id") != request.device_id:
+        raise HTTPException(status_code=403, detail="A matching device-bound session is required")
     try:
         return _repo().create_key_rotation_intent(
             user["id"], device_id=request.device_id,
@@ -411,6 +413,8 @@ async def get_key_rotation_intent(
 async def store_key_recovery_backup(
     request: KeyRecoveryBackupRequest, user: dict = Depends(get_current_user),
 ) -> dict:
+    if user.get("device_id") != request.device_id:
+        raise HTTPException(status_code=403, detail="A matching device-bound session is required")
     try:
         return _repo().store_key_recovery_backup(
             user["id"], device_id=request.device_id, kdf_id=request.kdf_id,
