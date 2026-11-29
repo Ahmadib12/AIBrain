@@ -220,10 +220,11 @@ class DesktopLiveTranslationTransport(
                     }.getOrNull()
                     incomingText.setLength(0)
                     when (event?.get("type")?.jsonPrimitive?.contentOrNull) {
-                        "ready" -> {
+                        "ready", "participant.connected" -> {
                             ready.set(true)
                             onStatus("Connected — hold a conversation using Push to talk")
                         }
+                        "waiting" -> onStatus("Waiting for the other participant to connect…")
                         "utterance.translated" -> {
                             event["translated_text"]?.jsonPrimitive?.contentOrNull?.let(onTranslatedText)
                             onStatus("Translated audio is being delivered to the other participant")
