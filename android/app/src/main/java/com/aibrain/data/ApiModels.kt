@@ -409,6 +409,7 @@ data class AutomationDeviceProofRequest(val nonce: String, val signature_b64: St
 
 @kotlinx.serialization.Serializable
 data class AutomationCoordinatorProposalRequest(
+    val plan_id: String,
     val name: String,
     val description: String = "",
     val trigger_type: String,
