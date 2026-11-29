@@ -53,8 +53,12 @@ class AIBrainApiClientTest {
         server.createContext("/api/v1/providers/chat/stream") { exchange ->
             assertEquals("Bearer stream-token", exchange.requestHeaders.getFirst("Authorization"))
             val request = exchange.requestBody.readBytes().toString(StandardCharsets.UTF_8)
-            assertTrue(request.contains("\\"role\\":\\"user\\""))
-            val response = """data: {"content":"Hello ","provider_id":"mock","model_id":"mock-v1","done":false,"usage":{}}\\n\\ndata: {"content":"world","provider_id":"mock","model_id":"mock-v1","done":true,"usage":{}}\\n\\n"""
+            assertTrue(request.contains("\"role\":\"user\""))
+            val response = """data: {"content":"Hello ","provider_id":"mock","model_id":"mock-v1","done":false,"usage":{}}
+
+data: {"content":"world","provider_id":"mock","model_id":"mock-v1","done":true,"usage":{}}
+
+"""
             exchange.responseHeaders.add("Content-Type", "text/event-stream")
             exchange.sendResponseHeaders(200, response.toByteArray().size.toLong())
             exchange.responseBody.use { it.write(response.toByteArray()) }
