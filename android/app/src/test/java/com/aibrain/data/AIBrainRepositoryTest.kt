@@ -275,6 +275,23 @@ class AIBrainRepositoryTest {
     }
 
     @Test
+    fun chat_context_includes_recent_history_without_duplicating_submitted_turn() {
+        val history = listOf(
+            ConversationTurn("1", "user", "Earlier question", 1),
+            ConversationTurn("2", "assistant", "Earlier answer", 2),
+            ConversationTurn("3", "user", "Current question", 3),
+        )
+
+        val messages = repository.buildConversationMessages(history, "Current question")
+
+        assertEquals(
+            listOf("Earlier question", "Earlier answer", "Current question"),
+            messages.map { it.content },
+        )
+        assertEquals("user", messages.last().role)
+    }
+
+    @Test
     fun local_conversation_history_is_bounded_and_clearable() {
         repository.appendConversationTurn("user", "hello")
         repository.appendConversationTurn("assistant", "welcome")
