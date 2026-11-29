@@ -66,12 +66,14 @@ Digital Twin, records, candidates, history, and sync under
 - Passkey sign-in uses Android Credential Manager and the backend's
   challenge/verification flow; a token is stored only after server verification.
   The flow has contract coverage but has not been exercised with a registered
-  passkey on a physical device. Session listing/revocation is not yet exposed
-  in the client. Session expiry is handled when an authenticated endpoint
-  returns HTTP 401.
-- Conversation history is not durable on the backend; the client keeps only a
-  local encrypted draft and current in-memory response. Offline behavior shows
-  connectivity and retains safe drafts, but does not queue/replay operations.
+  passkey on a physical device. Account security exposes owner-scoped active
+  sessions, explicit revocation of other sessions, and recent session security
+  events. The current session must be ended through logout.
+- Conversation history is stored locally in encrypted preferences, bounded to
+  the most recent 100 turns with a 16,000-character per-turn storage limit.
+  It is not synchronized to the backend and is erased on logout or when the
+  user explicitly clears local history. Offline behavior retains safe drafts,
+  but does not queue/replay operations.
 - Memory consent, confirmed Digital Twin records, saved memories, pending
   candidates, provenance, correction/deletion, history, and server sync
   changes are exposed. Offline synchronization/reconciliation and a client
