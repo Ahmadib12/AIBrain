@@ -304,6 +304,38 @@ interface AIBrainApi {
         @Path("nodeId") nodeId: String,
     ): JsonObject
 
+    @GET("/api/v1/automation/agent-proposals")
+    suspend fun listAutomationAgentProposals(
+        @Header("Authorization") authorization: String,
+        @Query("status") status: String? = null,
+    ): JsonObject
+
+    @POST("/api/v1/automation/agent-proposals/from-coordination/{planId}")
+    suspend fun createCoordinatorAutomationProposal(
+        @Header("Authorization") authorization: String,
+        @Path("planId") planId: String,
+        @Body request: AutomationCoordinatorProposalRequest,
+    ): JsonObject
+
+    @POST("/api/v1/automation/agent-proposals/{proposalId}/review")
+    suspend fun reviewAutomationAgentProposal(
+        @Header("Authorization") authorization: String,
+        @Path("proposalId") proposalId: String,
+        @Body request: AutomationAgentProposalReviewRequest,
+    ): JsonObject
+
+    @GET("/api/v1/automation/trigger-consents")
+    suspend fun listAutomationTriggerConsents(
+        @Header("Authorization") authorization: String,
+        @Query("status") status: String? = null,
+    ): JsonObject
+
+    @POST("/api/v1/automation/trigger-consents/{consentId}/revoke")
+    suspend fun revokeAutomationTriggerConsent(
+        @Header("Authorization") authorization: String,
+        @Path("consentId") consentId: String,
+    ): JsonObject
+
     @POST("/api/v1/automation/trigger-consents")
     suspend fun createAutomationTriggerConsent(
         @Header("Authorization") authorization: String,
