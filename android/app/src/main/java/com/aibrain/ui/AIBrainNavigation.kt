@@ -32,6 +32,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -352,6 +353,8 @@ private fun ConversationScreen(
     var voiceProviderMenuExpanded by remember { mutableStateOf(false) }
     var showVoiceConsent by remember { mutableStateOf(false) }
     var voiceTransport by remember { mutableStateOf<VoiceTransport?>(null) }
+    val currentVoiceTransport by rememberUpdatedState(voiceTransport)
+    val currentStreamJob by rememberUpdatedState(streamJob)
 
     fun startVoiceTransport() {
         val providerId = selectedVoiceProviderId
@@ -448,15 +451,15 @@ private fun ConversationScreen(
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) {
-                voiceTransport?.cancel()
+                currentVoiceTransport?.cancel()
                 voice.stopSpeaking()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            streamJob?.cancel()
-            voiceTransport?.cancel()
+            currentStreamJob?.cancel()
+            currentVoiceTransport?.cancel()
             voice.release()
         }
     }
