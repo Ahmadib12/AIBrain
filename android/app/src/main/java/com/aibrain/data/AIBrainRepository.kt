@@ -682,6 +682,42 @@ class AIBrainRepository(
      * collection key and next epoch. Call only after distributing envelopes
      * for that epoch to all active registered devices and confirming readiness.
      */
+    /**
+     * Explicitly migrates a legacy epoch-0 record after the owner has
+     * independently recovered/decrypted its plaintext. Never guesses that
+     * an epoch-0 server payload is already encrypted with the new format.
+     */
+    suspend fun migrateLegacyAutomationCollection(
+        ownerId: String,
+        deviceId: String,
+        collection: String,
+        legacyBaseVersion: Long,
+        plaintext: ByteArray,
+        newCollectionKey: ByteArray,
+        activeDevicePublicKeys: Map<String, String>,
+        recoveryPassphrase: CharArray,
+    ): kotlinx.serialization.json.JsonObject {
+        require(legacyBaseVersion >= 1 && newCollectionKey.size == 32)
+        require(recoveryPassphrase.size >= 16)
+        val keyBase64 = android.util.Base64.encodeToString(newCollectionKey, android.util.Base64.NO_WRAP)
+        try {
+            createAndStoreAutomationKeyRecoveryBackup(
+                ownerId, deviceId, recoveryPassphrase,
+                listOf(AutomationKeyRecoveryCrypto.CollectionKeyRecord(
+                    collection = collection, epoch = 1, key_b64 = keyBase64,
+                )),
+            )
+        } finally { recoveryPassphrase.fill(0.toChar()) }
+        createAutomationKeyRotationIntent(collection, deviceId, fromEpoch = 0)
+        provisionAutomationCollectionEpoch(
+            ownerId, deviceId, collection, 1, newCollectionKey, activeDevicePublicKeys,
+        )
+        return encryptAndSyncAutomationState(
+            ownerId, deviceId, collection, legacyBaseVersion, 1,
+            newCollectionKey, plaintext,
+        ).also { plaintext.fill(0) }
+    }
+
     suspend fun rotateAutomationCollectionKey(
         ownerId: String,
         deviceId: String,
