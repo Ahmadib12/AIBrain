@@ -54,6 +54,20 @@ A worker-local `asyncio.Queue` cannot deliver to a participant connected to anot
 - Cancellation and revocation use a shared terminal/cancellation record plus a wake-up signal. Every worker hosting a provider task for that session must observe the record and cancel its local tasks. Provider tasks remain local; their authorization to continue is governed by shared active status and consent.
 - A worker must re-check shared session status and participant consent before each provider stage and before publishing every output chunk. Redis unavailability means no new audio is accepted and no output is emitted.
 
+### Client-facing recovery reasons
+
+The WebSocket endpoint maps transport termination to stable close codes and non-sensitive reason tokens. Clients must stop microphone capture and playback on every terminal close; they must never replay buffered audio.
+
+| Close code | Reason token | Client guidance |
+|---|---|---|
+| 4410 | `AGLI_RECOVERY:COORDINATION_UNAVAILABLE` | Shared Redis coordination was unavailable; reconnect only after service recovery. |
+| 4411 | `AGLI_RECOVERY:LEASE_EXPIRED` | The participant lease expired or was fenced; reconnect with a fresh lease. |
+| 4412 | `AGLI_RECOVERY:SESSION_ENDED` | Session expired, closed, or consent was revoked; do not reconnect to the old session. |
+| 4413 | `AGLI_RECOVERY:PEER_UNAVAILABLE` | Peer delivery failed; reconnect only if the session remains active. |
+| 4414 | `AGLI_RECOVERY:RECONNECT_REQUIRED` | A safe reconnect is required; interrupted utterances are discarded. |
+
+Authentication, origin, and invalid-session failures retain their dedicated 4401, 4403, and 4404 close codes. Utterance rejection uses 4400 and is distinct from session termination. Close reasons contain no Redis error text, credentials, participant identity, or provider details. Android and desktop render actionable guidance from the close code and always stop capture/playback first.
+
 ### Temporary Redis/network interruption and lease recovery
 
 - A transport lease is renewed on a worker-local monotonic schedule. The initial lease deadline is derived from the acquisition request start, not the host wall clock, and reserves a safety margin for clock and network uncertainty.
