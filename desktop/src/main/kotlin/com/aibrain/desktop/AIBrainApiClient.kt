@@ -458,6 +458,25 @@ class AIBrainApiClient(baseUrl: String) {
         return request("GET", "/api/v1/automation/sync/key-envelopes/$deviceId/$collection?after_epoch=$afterEpoch", token = token)
     }
 
+    fun restoreAutomationCollectionKeyFromEnvelope(
+        token: String, ownerId: String, deviceId: String, collection: String,
+        epoch: Long, identity: DesktopDeviceIdentityVault.Identity,
+    ): ByteArray {
+        require(epoch > 0)
+        val response = automationKeyEnvelopes(token, deviceId, collection, epoch - 1)
+        val item = response["items"]?.jsonArray?.firstOrNull { value ->
+            value.jsonObject["epoch"]?.jsonPrimitive?.longOrNull == epoch
+        }?.jsonObject ?: error("Collection key envelope is unavailable for this device")
+        val sender = item["created_by_device_id"]?.jsonPrimitive?.content
+            ?: error("Key envelope sender is missing")
+        val envelope = item["envelope_b64"]?.jsonPrimitive?.content
+            ?: error("Key envelope ciphertext is missing")
+        return DesktopAutomationCrypto.decryptKeyEnvelope(
+            envelope, ownerId, sender, deviceId, collection, epoch,
+            identity.encryptionPrivateKey,
+        )
+    }
+
     fun createAutomationKeyRotationIntent(token: String, deviceId: String, collection: String, fromEpoch: Long): JsonObject {
         require(deviceId.isNotBlank() && fromEpoch >= 0)
         val body = buildJsonObject { put("device_id", deviceId); put("from_epoch", fromEpoch) }
