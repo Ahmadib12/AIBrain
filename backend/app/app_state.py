@@ -21,6 +21,10 @@ from backend.app.agli.redis_transport import (
 )
 from backend.app.agli.call_bridge import CallAudioBridgeRegistry
 from backend.app.automation.trigger_verifier import DeviceTriggerEventVerifier
+from backend.app.automation.trigger_sources import (
+    AutomationTriggerSourceVerifier,
+    TrustedProviderTriggerVerifierRegistry,
+)
 from backend.app.auth.webauthn_service import WebAuthnService
 from backend.app.persistence.database import Database
 from backend.app.persistence.automation import AutomationRepository
@@ -175,9 +179,17 @@ class AppState:
         )
         self.memory = MemoryRepository(self.database)
         self.automations = AutomationRepository(self.database)
+        self.integration_connections = IntegrationConnectionRepository(self.database)
+        self.automation_trigger_provider_verifiers = TrustedProviderTriggerVerifierRegistry()
         self.automation_advanced = AdvancedAutomationRepository(
             self.database, self.automations,
-            trigger_event_verifier=DeviceTriggerEventVerifier(self.database),
+            trigger_event_verifier=AutomationTriggerSourceVerifier(
+                self.database,
+                DeviceTriggerEventVerifier(self.database),
+                self.automation_trigger_provider_verifiers,
+                self.integration_connections if hasattr(self, "integration_connections")
+                else IntegrationConnectionRepository(self.database),
+            ),
         )
         self.learning = BehavioralLearningRepository(self.database)
         self.agents = AgentRepository(self.database)
@@ -191,7 +203,6 @@ class AppState:
             self.provider_router,
             self.agent_roles,
         )
-        self.integration_connections = IntegrationConnectionRepository(self.database)
         vault_key = (
             settings.integration_vault_key_b64.get_secret_value()
             if settings.integration_vault_key_b64 is not None else None
