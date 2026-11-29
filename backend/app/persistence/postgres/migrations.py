@@ -3908,6 +3908,14 @@ MIGRATIONS: tuple[PostgresMigration, ...] = (
         CREATE FUNCTION aibrain_reject_automation_event_mutation()
         RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN
+            IF TG_OP = 'DELETE' THEN
+                IF EXISTS (SELECT 1 FROM users u
+                           WHERE u.id=OLD.user_id AND u.deleted_at IS NULL) THEN
+                    RAISE EXCEPTION 'automation events may only be erased with account deletion'
+                        USING ERRCODE='23514';
+                END IF;
+                RETURN OLD;
+            END IF;
             RAISE EXCEPTION 'automation events are immutable'
                 USING ERRCODE='23514';
         END;
@@ -3931,6 +3939,14 @@ MIGRATIONS: tuple[PostgresMigration, ...] = (
         CREATE FUNCTION aibrain_reject_automation_graph_mutation()
         RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN
+            IF TG_OP = 'DELETE' THEN
+                IF EXISTS (SELECT 1 FROM users u
+                           WHERE u.id=OLD.user_id AND u.deleted_at IS NULL) THEN
+                    RAISE EXCEPTION 'automation graphs may only be erased with account deletion'
+                        USING ERRCODE='23514';
+                END IF;
+                RETURN OLD;
+            END IF;
             RAISE EXCEPTION 'automation action graphs are immutable'
                 USING ERRCODE='23514';
         END;
@@ -3992,6 +4008,20 @@ MIGRATIONS: tuple[PostgresMigration, ...] = (
         CREATE TRIGGER prevent_automation_run_step_definition_mutation
             BEFORE UPDATE ON automation_run_steps
             FOR EACH ROW EXECUTE FUNCTION aibrain_validate_automation_run_step_definition();
+        CREATE FUNCTION aibrain_reject_automation_run_step_delete()
+        RETURNS trigger LANGUAGE plpgsql AS $
+        BEGIN
+            IF EXISTS (SELECT 1 FROM users u
+                       WHERE u.id=OLD.user_id AND u.deleted_at IS NULL) THEN
+                RAISE EXCEPTION 'automation run steps may only be erased with account deletion'
+                    USING ERRCODE='23514';
+            END IF;
+            RETURN OLD;
+        END;
+        $;
+        CREATE TRIGGER prevent_automation_run_step_delete
+            BEFORE DELETE ON automation_run_steps
+            FOR EACH ROW EXECUTE FUNCTION aibrain_reject_automation_run_step_delete();
 
         CREATE TABLE automation_step_execution_leases (
             user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
