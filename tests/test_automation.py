@@ -178,3 +178,90 @@ def test_account_erasure_removes_automation_runs_and_trigger_links(client, auth_
             (owner_id,),
         ).fetchone()[0]
         assert remaining == 0, table
+
+
+
+def test_agent_proposal_approval_is_atomic_and_idempotent(client, auth_headers):
+    proposal = client.post(
+        "/api/v1/automation/agent-proposals",
+        headers=auth_headers,
+        json={
+            "name": "Owner-reviewed proposal",
+            "description": "A draft created only after explicit review",
+            "trigger_type": "interval",
+            "trigger": {"interval_seconds": 3600},
+            "planner_label": "test-planner",
+            "graph": {
+                "version": 1,
+                "nodes": [{
+                    "id": "review",
+                    "tool_id": "echo",
+                    "arguments": {"message": "prepare a review"},
+                    "depends_on": [],
+                }],
+            },
+        },
+    )
+    assert proposal.status_code == 201
+    proposal_id = proposal.json()["id"]
+
+    approved = client.post(
+        f"/api/v1/automation/agent-proposals/{proposal_id}/review",
+        headers=auth_headers,
+        json={"decision": "approve", "confirmed": True},
+    )
+    assert approved.status_code == 200
+    result = approved.json()
+    assert result["proposal"]["status"] == "approved"
+    assert result["proposal"]["workflow_id"] == result["workflow"]["id"]
+    assert result["workflow"]["status"] == "draft"
+
+    repeated = client.post(
+        f"/api/v1/automation/agent-proposals/{proposal_id}/review",
+        headers=auth_headers,
+        json={"decision": "approve", "confirmed": True},
+    )
+    assert repeated.status_code == 200
+    assert repeated.json()["workflow"]["id"] == result["workflow"]["id"]
+
+    owner_id = get_app_state().identity.resolve_token(
+        auth_headers["Authorization"].removeprefix("Bearer ")
+    )["id"]
+    count = get_app_state().database.connect().execute(
+        "SELECT COUNT(*) FROM automation_workflows WHERE user_id=?",
+        (owner_id,),
+    ).fetchone()[0]
+    assert count == 1
+
+
+def test_agent_proposal_rejection_creates_no_workflow(client, auth_headers):
+    proposal = client.post(
+        "/api/v1/automation/agent-proposals",
+        headers=auth_headers,
+        json={
+            "name": "Rejected proposal",
+            "trigger_type": "interval",
+            "trigger": {"interval_seconds": 3600},
+            "planner_label": "test-planner",
+            "graph": {
+                "version": 1,
+                "nodes": [{
+                    "id": "review",
+                    "tool_id": "echo",
+                    "arguments": {"message": "do not execute"},
+                    "depends_on": [],
+                }],
+            },
+        },
+    )
+    assert proposal.status_code == 201
+    proposal_id = proposal.json()["id"]
+    rejected = client.post(
+        f"/api/v1/automation/agent-proposals/{proposal_id}/review",
+        headers=auth_headers,
+        json={"decision": "reject", "confirmed": False},
+    )
+    assert rejected.status_code == 200
+    assert rejected.json()["proposal"]["status"] == "rejected"
+    assert rejected.json()["proposal"]["workflow_id"] is None
+    assert rejected.json()["workflow"] is None
