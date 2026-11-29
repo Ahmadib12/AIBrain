@@ -373,8 +373,8 @@ class AIBrainRepository(
     class UnauthorizedException : IllegalStateException("Session unavailable")
 
     companion object {
-        private const val MAX_LOCAL_CONVERSATION_TURNS = 100
-        private const val MAX_LOCAL_TURN_CHARS = 16_000
+        private const val MAX_LOCAL_CONVERSATION_TURNS = 40
+        private const val MAX_LOCAL_TURN_CHARS = 4_000
     }
     class StreamHttpException(val statusCode: Int) :
         IOException("Streaming request failed with HTTP $statusCode")
