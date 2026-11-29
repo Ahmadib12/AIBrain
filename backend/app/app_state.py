@@ -1,5 +1,6 @@
 from backend.app.config import Settings, get_settings
 from backend.app.agli.engine_registry import LanguageEngineRegistry
+from backend.app.agli.live_sessions import LiveTranslationSessionManager
 from backend.app.auth.webauthn_service import WebAuthnService
 from backend.app.persistence.database import Database
 from backend.app.persistence.devices import DeviceRepository
@@ -73,6 +74,7 @@ class AppState:
             )
         # Runtime engines are registered only by trusted server composition.
         self.agli_engines = LanguageEngineRegistry()
+        self.agli_live_sessions = LiveTranslationSessionManager()
         self.devices = DeviceRepository(self.database)
         self.device_security_events = DeviceSecurityEventRepository(self.database)
         self.session_security_events = SessionSecurityEventRepository(self.database)
