@@ -83,6 +83,44 @@ class AutomationEncryptionKeyStore(context: Context) {
     }
 
     /**
+     * Derives a one-use X25519 shared secret with a peer public key. The local
+     * private scalar is decrypted only for the duration of this operation.
+     */
+    @Synchronized
+    fun deriveSharedSecret(peerPublicKey: ByteArray): ByteArray {
+        require(peerPublicKey.size == X25519_KEY_BYTES) { "Peer X25519 public key must be 32 bytes" }
+        val storedPublic = preferences.getString(PUBLIC_KEY, null)
+            ?: error("X25519 identity is not registered locally")
+        val nonce = preferences.getString(PRIVATE_NONCE, null)
+            ?: error("X25519 private-key nonce is missing")
+        val ciphertext = preferences.getString(PRIVATE_CIPHERTEXT, null)
+            ?: error("X25519 private-key ciphertext is missing")
+        check(keyStore.containsAlias(WRAPPING_KEY_ALIAS)) {
+            "Android Keystore wrapping key is unavailable; recovery is required"
+        }
+        val privateBytes = decryptPrivate(decode(nonce), decode(ciphertext))
+        try {
+            val expectedPublic = decode(storedPublic)
+            val actualPublic = X25519PrivateKeyParameters(privateBytes, 0)
+                .generatePublicKey().encoded
+            check(actualPublic.contentEquals(expectedPublic)) {
+                "Stored X25519 key pair does not match"
+            }
+            val agreement = org.bouncycastle.crypto.agreement.X25519Agreement()
+            agreement.init(X25519PrivateKeyParameters(privateBytes, 0))
+            val shared = ByteArray(X25519_KEY_BYTES)
+            agreement.calculateAgreement(
+                org.bouncycastle.crypto.params.X25519PublicKeyParameters(peerPublicKey, 0),
+                shared, 0,
+            )
+            check(shared.any { it != 0.toByte() }) { "Invalid all-zero X25519 shared secret" }
+            return shared
+        } finally {
+            privateBytes.fill(0)
+        }
+    }
+
+    /**
      * Builds the API registration request using the existing enrolled device
      * Ed25519 signer. The callback must sign these exact canonical bytes with
      * the private key corresponding to the public key already registered for
