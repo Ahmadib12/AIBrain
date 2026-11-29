@@ -68,12 +68,14 @@ class AIBrainApiClient(baseUrl: String) {
         token: String,
         sessionId: String,
         invitationToken: String,
+        explicitCloudProcessingConsent: Boolean = false,
     ): JsonObject {
         require(sessionId.matches(Regex("[0-9a-fA-F-]{36}")))
         require(invitationToken.length in 32..128)
         val body = buildJsonObject {
             put("invitation_token", invitationToken)
             put("explicit_audio_consent", true)
+            put("explicit_cloud_processing_consent", explicitCloudProcessingConsent)
         }
         return request("POST", "/api/v1/agli/live-sessions/$sessionId/join", body, token)
     }
