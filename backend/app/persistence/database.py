@@ -4422,6 +4422,17 @@ created_at TEXT NOT NULL,
                 );
                 CREATE INDEX idx_automation_trigger_run_links_owner
                     ON automation_trigger_run_links(user_id,workflow_id,created_at);
+                CREATE TRIGGER prevent_automation_trigger_consent_workflow_rebind
+                BEFORE UPDATE OF workflow_id ON automation_trigger_consents
+                WHEN OLD.workflow_id IS NOT NEW.workflow_id
+                BEGIN SELECT RAISE(ABORT,'trigger consent workflow binding is immutable'); END;
+                CREATE TRIGGER prevent_automation_trigger_run_link_mutation
+                BEFORE UPDATE ON automation_trigger_run_links
+                BEGIN SELECT RAISE(ABORT,'trigger run links are immutable'); END;
+                CREATE TRIGGER prevent_automation_trigger_run_link_delete
+                BEFORE DELETE ON automation_trigger_run_links
+                WHEN EXISTS (SELECT 1 FROM users u WHERE u.id=OLD.user_id AND u.deleted_at IS NULL)
+                BEGIN SELECT RAISE(ABORT,'trigger run links may only be erased with account deletion'); END;
                 """
             ),
         )
