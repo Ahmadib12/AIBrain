@@ -76,6 +76,11 @@ Provider behavior can be configured through environment variables:
 - `AIBRAIN_PROVIDER_MAX_ATTEMPTS` — bounded attempts per provider
 - `AIBRAIN_FALLBACK_ENABLED` — enable or disable fallback routing
 - `AIBRAIN_MOCK_PROVIDER_SIMULATE_FAILURE` — make the mock provider fail predictably
+- `AIBRAIN_OPENAI_API_KEY`, `AIBRAIN_OPENAI_BASE_URL`, `AIBRAIN_OPENAI_MODELS`
+- `AIBRAIN_GEMINI_API_KEY`, `AIBRAIN_GEMINI_BASE_URL`, `AIBRAIN_GEMINI_MODELS`
+- `AIBRAIN_ANTHROPIC_API_KEY`, `AIBRAIN_ANTHROPIC_BASE_URL`, `AIBRAIN_ANTHROPIC_MODELS`
+- `AIBRAIN_GROQ_API_KEY`, `AIBRAIN_GROQ_BASE_URL`, `AIBRAIN_GROQ_MODELS`
+- `AIBRAIN_LOCAL_INFERENCE_BASE_URL`, `AIBRAIN_LOCAL_INFERENCE_MODELS`
 - `AIBRAIN_DATABASE_URL` — SQLite database URL, default `sqlite:///:memory:`
 - `AIBRAIN_TOOL_EXECUTION_RECOVERY_INTERVAL_SECONDS` — recovery worker polling interval, default `60`
 - `AIBRAIN_TOOL_EXECUTION_STALE_AFTER_SECONDS` — age after which a claimed execution is marked `outcome_unknown`, default `300`

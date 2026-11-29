@@ -17,6 +17,20 @@ class Settings(BaseSettings):
     provider_max_attempts: int = 2
     fallback_enabled: bool = True
     mock_provider_simulate_failure: bool = False
+    openai_api_key: SecretStr | None = Field(default=None, repr=False)
+    openai_base_url: str = "https://api.openai.com/v1"
+    openai_models: str = "gpt-4o-mini"
+    anthropic_api_key: SecretStr | None = Field(default=None, repr=False)
+    anthropic_base_url: str = "https://api.anthropic.com"
+    anthropic_models: str = "claude-3-5-haiku-latest"
+    gemini_api_key: SecretStr | None = Field(default=None, repr=False)
+    gemini_base_url: str = "https://generativelanguage.googleapis.com/v1beta"
+    gemini_models: str = "gemini-2.0-flash"
+    groq_api_key: SecretStr | None = Field(default=None, repr=False)
+    groq_base_url: str = "https://api.groq.com/openai/v1"
+    groq_models: str = "llama-3.3-70b-versatile"
+    local_inference_base_url: str = "http://127.0.0.1:11434/v1"
+    local_inference_models: str = "llama3.2"
     database_url: str = "sqlite:///:memory:"
     session_ttl_seconds: int = Field(default=86_400, gt=0)
     max_request_body_bytes: int = Field(default=1_048_576, gt=0)

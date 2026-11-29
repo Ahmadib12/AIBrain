@@ -22,6 +22,16 @@ def test_list_providers(client: TestClient,
     assert not {"api_key", "credential", "secret"} & mock.keys()
 
 
+def test_list_models_is_public_metadata_only(client: TestClient,
+    operator_headers: dict[str, str]) -> None:
+    response = client.get("/api/v1/providers/models", headers=operator_headers)
+    assert response.status_code == 200
+    mock = next(item for item in response.json() if item["provider_id"] == "mock")
+    assert mock["family"] == "other"
+    assert mock["runtime"] == "cloud_api"
+    assert not {"api_key", "credential", "secret"} & mock.keys()
+
+
 def test_provider_status(client: TestClient,
     operator_headers: dict[str, str]) -> None:
     response = client.get("/api/v1/providers/status", headers=operator_headers)

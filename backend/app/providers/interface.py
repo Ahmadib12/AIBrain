@@ -1,9 +1,11 @@
 from abc import ABC, abstractmethod
+from collections.abc import AsyncIterator
 
 from backend.app.providers.schemas import (
     ChatRequest,
     ChatResponse,
     ProviderHealth,
+    StreamChunk,
 )
 
 
@@ -45,3 +47,6 @@ class AIProvider(ABC):
     @abstractmethod
     async def health_check(self) -> ProviderHealth:
         ...
+
+    async def stream(self, request: ChatRequest) -> AsyncIterator[StreamChunk]:
+        raise NotImplementedError("Streaming is not implemented by this provider")
