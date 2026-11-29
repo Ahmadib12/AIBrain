@@ -185,3 +185,41 @@ def test_either_participant_can_withdraw_consent_and_end_shared_session():
     assert closed.status.value == "closed"
     with pytest.raises(LiveTranslationError, match="not active"):
         manager.runtime("owner", snapshot.session_id)
+
+
+
+def test_cloud_allowed_session_requires_creator_cloud_consent():
+    from pydantic import ValidationError
+
+    from backend.app.agli.contracts import ProcessingPreference
+
+    with pytest.raises(ValidationError, match="creator's separate explicit cloud consent"):
+        create_request(
+            data_classification=DataClassification.PUBLIC,
+            processing_preference=ProcessingPreference.CLOUD_ALLOWED,
+            explicit_cloud_processing_consent=False,
+        )
+
+
+def test_cloud_allowed_session_requires_both_participants_cloud_consent():
+    from backend.app.agli.contracts import ProcessingPreference
+
+    manager = LiveTranslationSessionManager()
+    snapshot, invitation = manager.create(
+        "owner",
+        create_request(
+            data_classification=DataClassification.PUBLIC,
+            processing_preference=ProcessingPreference.CLOUD_ALLOWED,
+            explicit_cloud_processing_consent=True,
+        ),
+    )
+    with pytest.raises(LiveTranslationError, match="cloud processing"):
+        manager.join(
+            "guest",
+            snapshot.session_id,
+            LiveTranslationJoin(
+                invitation_token=invitation,
+                explicit_audio_consent=True,
+                explicit_cloud_processing_consent=False,
+            ),
+        )
