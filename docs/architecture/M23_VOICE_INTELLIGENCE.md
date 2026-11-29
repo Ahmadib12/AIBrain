@@ -29,7 +29,7 @@ Deliver provider-neutral, consent-first voice conversations for AIBrain across A
 
 ## Initial implementation boundary
 
-The first slice introduces metadata-only Pydantic contracts and a process-local, bounded, thread-safe session lifecycle manager. It requires explicit audio consent, enforces owner scoping and monotonic TTL expiry, and supports owner-wide revocation. It does not yet capture audio, transcribe speech, synthesize audio, persist sessions, or expose public API routes.
+The initial M23A slice introduces metadata-only Pydantic contracts and a process-local, bounded, thread-safe session lifecycle manager. M23B adds explicit asynchronous STT/TTS protocols, capability-checked provider registration, explicit provider selection with no silent fallback, deterministic in-memory fake adapters, transcript credential filtering, and bounded ephemeral audio-stream validation. These are contracts and test adapters, not production speech engines. No audio is persisted.
 
 ## Security and privacy acceptance criteria
 
@@ -57,5 +57,5 @@ The first slice introduces metadata-only Pydantic contracts and a process-local,
 ## Status
 
 - Branch: feat/m23-voice-intelligence (based on feat/m22-desktop-client).
-- Implemented first slice: voice contracts and metadata-only session manager.
-- Not implemented yet: audio capture, STT/TTS adapters, real-time transport, authenticated API routes, UI, and device acceptance.
+- Implemented: metadata-only voice contracts and session lifecycle manager (M23A); provider-neutral STT/TTS protocols, capability registry, deterministic test adapters, transcript validation, and bounded audio-stream helper (M23B).
+- Not implemented yet: production STT/TTS engines, microphone capture, real-time transport, authenticated API routes, orchestration turn integration, UI, and device acceptance.
