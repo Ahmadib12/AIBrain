@@ -31,6 +31,9 @@ class AIBrainApiClient(baseUrl: String) {
             ?.takeIf { it.isNotBlank() } ?: error("Login response did not contain a session token")
     }
 
+    fun agliCallBridges(token: String): List<JsonObject> =
+        requestArray("GET", "/api/v1/agli/call-bridges", token).map { it.jsonObject }
+
     fun agliEngines(token: String): List<JsonObject> =
         requestArray("GET", "/api/v1/agli/engines", token).map { it.jsonObject }
 
