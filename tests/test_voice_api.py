@@ -129,3 +129,24 @@ def test_logout_revokes_active_voice_sessions(
         headers=auth_headers,
     )
     assert after_logout.status_code == 401
+
+
+
+def test_voice_session_allows_memory_only_with_active_memory_consent(
+    client: TestClient,
+    auth_headers: dict[str, str],
+) -> None:
+    from backend.app.app_state import get_app_state
+
+    profile = client.get("/api/v1/auth/me", headers=auth_headers)
+    assert profile.status_code == 200
+    user_id = profile.json()["user"]["id"]
+    get_app_state().memory.grant_consent(user_id)
+
+    response = client.post(
+        "/api/v1/voice/sessions",
+        headers=auth_headers,
+        json={"explicit_audio_consent": True, "use_memory": True},
+    )
+    assert response.status_code == 201
+    assert response.json()["use_memory"] is True
