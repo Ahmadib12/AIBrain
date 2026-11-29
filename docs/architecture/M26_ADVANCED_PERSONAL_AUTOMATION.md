@@ -526,3 +526,19 @@ Implemented foundations are not the same as M26 acceptance completion. The follo
 6. **Acceptance evidence:** all backend tests, Android/Desktop builds, cryptographic interoperability checks, migration checks, emulator/device tests, multi-device recovery/revocation scenarios and CI acceptance remain deferred by explicit project direction. No test/build/CI pass is claimed.
 
 All of this remains M26. Do not start M27 until the remaining implementation and later acceptance gates are closed.
+
+
+## M26 follow-through — trigger proposals and local collection-key custody
+
+- Trigger consent can now be explicitly bound to one owner-activated workflow. The consent record is owner-scoped and source-specific; a paused or archived workflow does not receive new run proposals.
+- A cryptographically verified device trigger event is persisted and, when its active consent is bound to an active workflow, atomically creates a pending-review run proposal from the immutable workflow snapshot. Event insertion, proposal insertion and the event-to-run link share one transaction. Review-queue limits are enforced before commit. This path still does not execute tools.
+- Added owner-scoped APIs to list agent proposals and trigger consents. Android now supports coordinator-plan mapping, agent proposal approval/rejection, device trigger consent creation, signed event submission, consent revocation and trigger review-queue visibility. Desktop supports coordinator proposal creation, agent proposal review and consent revocation.
+- Added Android Keystore-backed local storage for per-owner/per-collection/per-epoch 256-bit keys. Added desktop passphrase-encrypted local collection-key storage using the same Argon2id parameters as the recovery archive. Restored keys are persisted locally before envelope provisioning; initialization, legacy migration and rotation helpers persist new epoch keys. Same-epoch key replacement is rejected.
+- Added Android and desktop helpers that load local collection keys for encrypted sync/decryption and zero transient key buffers. These are collection-level primitives; background synchronization is not yet bound to every actual AIBrain memory, settings and conversation repository.
+
+## Updated M26 remaining implementation boundaries
+
+- The typed workflow system still does not own a lease/fencing-controlled dispatch worker. Each step can create a normal gateway authorization request and the reconciliation worker projects its ledger state, but the generic tool gateway intentionally does not dispatch arbitrary state-changing tools. Provider-enforced workflow idempotency propagation and compensation remain blocked on the trusted runner/dispatcher lifecycle.
+- Calendar and integration trigger providers remain fail-closed until provider-specific signed-event verifiers are implemented and registered. Android's signed device-event path is available; desktop device-trigger authoring/signing parity remains to be completed.
+- Recovery phrase creation/confirmation/export UX and background binding of encrypted sync to actual AIBrain collections remain product work.
+- No tests, builds, CI, emulator or cross-device acceptance checks have been run. Verification remains deferred by explicit project direction.
