@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -14,6 +15,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedTextField
@@ -53,6 +56,7 @@ import com.aibrain.data.MemoryHistoryEntry
 import com.aibrain.data.MemoryRecord
 import com.aibrain.data.MemorySyncChange
 import com.aibrain.data.PasskeyAuthenticator
+import com.aibrain.data.ProviderCatalogEntry
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.catch
@@ -320,6 +324,11 @@ private fun ConversationScreen(
     var responseText by remember { mutableStateOf("") }
     var lastResponseText by remember { mutableStateOf("") }
     val history by repository.conversationHistoryState.collectAsState()
+    var providerCatalog by remember { mutableStateOf(listOf<ProviderCatalogEntry>()) }
+    var selectedProviderId by remember { mutableStateOf<String?>(null) }
+    var selectedModelId by remember { mutableStateOf<String?>(null) }
+    var providerMenuExpanded by remember { mutableStateOf(false) }
+    var modelMenuExpanded by remember { mutableStateOf(false) }
     var responseProvider by remember { mutableStateOf<String?>(null) }
     var responseModel by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -338,6 +347,19 @@ private fun ConversationScreen(
             voice.startListening()
         } else {
             error = "Microphone permission was denied"
+        }
+    }
+
+    LaunchedEffect(repository) {
+        try {
+            providerCatalog = repository.providerCatalog().providers
+        } catch (failure: Exception) {
+            if (failure is CancellationException) throw failure
+            if (repository.handleUnauthorizedIfNeeded(failure)) {
+                onUnauthorized()
+            } else {
+                error = "Provider list unavailable; automatic routing remains available"
+            }
         }
     }
 
@@ -383,6 +405,66 @@ private fun ConversationScreen(
                 },
             ) {
                 Text(if (listening) "Stop listening" else "Push to talk")
+            }
+        }
+        Row(modifier = Modifier.fillMaxWidth()) {
+            Box {
+                TextButton(onClick = { providerMenuExpanded = true }) {
+                    val providerName = providerCatalog.firstOrNull { it.id == selectedProviderId }?.name
+                    Text("Provider: ${providerName ?: "Automatic"}")
+                }
+                DropdownMenu(
+                    expanded = providerMenuExpanded,
+                    onDismissRequest = { providerMenuExpanded = false },
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("Automatic routing") },
+                        onClick = {
+                            selectedProviderId = null
+                            selectedModelId = null
+                            providerMenuExpanded = false
+                        },
+                    )
+                    providerCatalog.forEach { provider ->
+                        DropdownMenuItem(
+                            text = { Text(provider.name) },
+                            onClick = {
+                                selectedProviderId = provider.id
+                                selectedModelId = null
+                                providerMenuExpanded = false
+                            },
+                        )
+                    }
+                }
+            }
+            val selectedProvider = providerCatalog.firstOrNull { it.id == selectedProviderId }
+            if (selectedProvider != null) {
+                Box {
+                    TextButton(onClick = { modelMenuExpanded = true }) {
+                        Text("Model: ${selectedModelId ?: "Automatic"}")
+                    }
+                    DropdownMenu(
+                        expanded = modelMenuExpanded,
+                        onDismissRequest = { modelMenuExpanded = false },
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Automatic model") },
+                            onClick = {
+                                selectedModelId = null
+                                modelMenuExpanded = false
+                            },
+                        )
+                        selectedProvider.models.forEach { model ->
+                            DropdownMenuItem(
+                                text = { Text(model) },
+                                onClick = {
+                                    selectedModelId = model
+                                    modelMenuExpanded = false
+                                },
+                            )
+                        }
+                    }
+                }
             }
         }
         LazyColumn(modifier = Modifier.weight(1f)) {
@@ -446,7 +528,12 @@ private fun ConversationScreen(
                             repository.appendConversationTurn("user", submitted)
                             message = ""
                             repository.sessionStore.clearDraft()
-                            repository.chatStream(submitted, null, null, priorHistory)
+                            repository.chatStream(
+                                submitted,
+                                selectedModelId,
+                                selectedProviderId,
+                                priorHistory,
+                            )
                                 .catch { failure ->
                                     if (failure is CancellationException) throw failure
                                     if (repository.handleUnauthorizedIfNeeded(failure)) {
