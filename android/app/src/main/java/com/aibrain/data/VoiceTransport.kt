@@ -81,6 +81,12 @@ class VoiceTransport(
                     ?: error("Voice session response was invalid")
             }
             sessionId = createdSessionId
+            if (stopped.get()) {
+                closeRemoteSession(createdSessionId)
+                sessionId = null
+                onComplete()
+                return
+            }
             val wsUrl = base.replaceFirst("https://", "wss://")
                 .replaceFirst("http://", "ws://") +
                 "/api/v1/voice/sessions/$createdSessionId/stream"
