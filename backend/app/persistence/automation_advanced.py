@@ -183,17 +183,22 @@ class AdvancedAutomationRepository:
             now = _now()
             for node in graph["nodes"]:
                 key = hashlib.sha256(f"{owner_id}:{run_id}:{node['id']}".encode()).hexdigest()
+                deadline_expired = (
+                    node["deadline_at"] is not None
+                    and datetime.fromisoformat(node["deadline_at"]) <= datetime.now(timezone.utc)
+                )
+                step_status = "blocked" if deadline_expired else "awaiting_authorization"
                 self.database.connect().execute(
                     """INSERT INTO automation_run_steps
                        (id,user_id,run_id,node_id,tool_id,arguments_json,dependencies_json,
                         idempotency_key,timeout_seconds,deadline_at,compensation_json,
                         status,tool_request_id,created_at,updated_at)
-                       VALUES (?,?,?,?,?,?,?,?,?,?,?,'awaiting_authorization',NULL,?,?)""",
+                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,NULL,?,?)""",
                     (str(uuid.uuid4()), owner_id, run_id, node["id"], node["tool_id"],
                      _json(node["arguments"]), _json(node["depends_on"]), key,
                      node["timeout_seconds"], node["deadline_at"],
                      _json(node["compensation"]) if node["compensation"] is not None else None,
-                     now, now),
+                     step_status, now, now),
                 )
             self._event(owner_id, run["workflow_id"], "run.execution_prepared",
                         {"step_count": len(graph["nodes"]),
@@ -222,6 +227,43 @@ class AdvancedAutomationRepository:
             items.append(item)
         return {"run_id": run_id, "run_status": run["status"], "dispatch_enabled": False,
                 "items": items}
+
+
+    def cancel_run(self, owner_id: str, run_id: str) -> dict:
+        """Cancel unstarted workflow intents; never conceal a possibly-running action."""
+        with self.database.transaction(immediate=True):
+            run = self.database.connect().execute(
+                "SELECT workflow_id,status FROM automation_runs WHERE id=? AND user_id=?",
+                (run_id, owner_id),
+            ).fetchone()
+            if run is None:
+                raise LookupError("Automation run not found")
+            if run["status"] == "cancelled":
+                return self.get_run_steps(owner_id, run_id)
+            if run["status"] != "accepted":
+                raise ValueError("Only an accepted run can be cancelled here")
+            running = self.database.connect().execute(
+                """SELECT COUNT(*) AS count FROM automation_run_steps
+                   WHERE run_id=? AND user_id=? AND status IN ('running','outcome_unknown')""",
+                (run_id, owner_id),
+            ).fetchone()["count"]
+            if running:
+                raise PermissionError("A running or uncertain step must be reconciled before cancellation")
+            now = _now()
+            self.database.connect().execute(
+                """UPDATE automation_run_steps SET status='cancelled',updated_at=?
+                   WHERE run_id=? AND user_id=?
+                     AND status IN ('awaiting_authorization','ready','blocked')""",
+                (now, run_id, owner_id),
+            )
+            self.database.connect().execute(
+                """UPDATE automation_runs SET status='cancelled',
+                   review_reason='owner_cancelled',reviewed_at=? WHERE id=? AND user_id=?""",
+                (now, run_id, owner_id),
+            )
+            self._event(owner_id, run["workflow_id"], "run.cancelled",
+                        {"actor": "owner", "dispatch_enabled": False}, run_id)
+        return self.get_run_steps(owner_id, run_id)
 
     def create_agent_proposal(self, owner_id: str, *, name: str, description: str,
                               trigger_type: str, trigger: dict, graph: dict[str, Any],
