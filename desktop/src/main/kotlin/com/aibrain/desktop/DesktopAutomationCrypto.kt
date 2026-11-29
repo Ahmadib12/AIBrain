@@ -50,7 +50,7 @@ object DesktopAutomationCrypto {
         require(collectionKey.size == KEY_BYTES && plaintext.size <= 245_760)
         require(ownerId.isNotBlank() && collection.matches(Regex("[a-z][a-z0-9_-]{1,63}")) && epoch > 0)
         val nonce = ByteArray(NONCE_BYTES).also(random::nextBytes)
-        val aad = "aibrain.automation.sync.v1:$ownerId:$collection:$epoch".toByteArray(StandardCharsets.UTF_8)
+        val aad = "{\\"collection\\":\\"$collection\\",\\"encryption_epoch\\":$epoch,\\"owner_id\\":\\"$ownerId\\",\\"version\\":$VERSION}".toByteArray(StandardCharsets.UTF_8)
         val key = hkdf(collectionKey, MessageDigest.getInstance("SHA-256").digest(aad), "aibrain.automation.sync.payload.v1")
         try {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
@@ -193,7 +193,7 @@ object DesktopAutomationCrypto {
     }
 
     private fun envelopeAad(owner: String, sender: String, recipient: String, collection: String, epoch: Long) =
-        "aibrain.automation.key-envelope.v1:$owner:$sender:$recipient:$collection:$epoch".toByteArray(StandardCharsets.UTF_8)
+        "{\\"collection\\":\\"$collection\\",\\"epoch\\":$epoch,\\"owner_id\\":\\"$owner\\",\\"recipient_device_id\\":\\"$recipient\\",\\"sender_device_id\\":\\"$sender\\",\\"version\\":$VERSION}".toByteArray(StandardCharsets.UTF_8)
     private fun utf8(chars: CharArray): ByteArray {
         val buffer = StandardCharsets.UTF_8.encode(CharBuffer.wrap(chars))
         return ByteArray(buffer.remaining()).also(buffer::get)
