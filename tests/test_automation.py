@@ -34,6 +34,8 @@ def test_interval_automation_requires_explicit_activation_and_review(client, aut
     assert activated.status_code == 200
     due = datetime.fromisoformat(activated.json()["next_run_at"]) + timedelta(seconds=1)
     assert get_app_state().automations.enqueue_due(now=due) == 1
+    # Repeated scheduler scans must not duplicate the same scheduled occurrence.
+    assert get_app_state().automations.enqueue_due(now=due) == 0
 
     pending = client.get(
         "/api/v1/automation/runs?status=pending_review",
