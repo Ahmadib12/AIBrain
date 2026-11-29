@@ -233,6 +233,27 @@ class AIBrainApiClient(baseUrl: String) {
         return request("POST", "/api/v1/multi-agent/plans/$planId/cancel", token = token)
     }
 
+    fun registerAutomationEncryptionKey(
+        token: String, ownerId: String, deviceId: String,
+        x25519PublicKeyBase64: String, enrolledEd25519PrivateKey: PrivateKey,
+    ): JsonObject {
+        require(ownerId.isNotBlank() && deviceId.isNotBlank() && x25519PublicKeyBase64.isNotBlank())
+        // Match backend canonical JSON ordering exactly. This signer is the
+        // existing enrolled device identity, not a newly-created identity.
+        val payload = "{\\"device_id\\":\\"$deviceId\\",\\"owner_id\\":\\"$ownerId\\","
+            + "\\"purpose\\":\\"aibrain.automation.sync.encryption-key\\","
+            + "\\"version\\":1,\\"x25519_public_key_b64\\":\\"$x25519PublicKeyBase64\\"}"
+        val signer = Signature.getInstance("Ed25519")
+        signer.initSign(enrolledEd25519PrivateKey)
+        signer.update(payload.toByteArray(Charsets.UTF_8))
+        val signature = java.util.Base64.getEncoder().encodeToString(signer.sign())
+        val body = buildJsonObject {
+            put("public_key_b64", x25519PublicKeyBase64)
+            put("signature_b64", signature)
+        }
+        return request("POST", "/api/v1/automation/sync/encryption-key", body, token)
+    }
+
     // M26E encrypted collection continuity and recovery APIs.
     fun automationEncryptionKeys(token: String): JsonObject =
         request("GET", "/api/v1/automation/sync/encryption-keys", token = token)
