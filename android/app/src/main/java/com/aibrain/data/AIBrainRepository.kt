@@ -505,6 +505,47 @@ class AIBrainRepository(
         }
     }
 
+    suspend fun listAutomationAgentProposals(status: String? = "pending_owner_review"): kotlinx.serialization.json.JsonObject {
+        require(status == null || status in setOf("pending_owner_review", "approved", "rejected"))
+        return authenticated { token -> api.listAutomationAgentProposals(authorization(token), status) }
+    }
+
+    suspend fun createCoordinatorAutomationProposal(
+        planId: String,
+        request: AutomationCoordinatorProposalRequest,
+    ): kotlinx.serialization.json.JsonObject {
+        require(planId.isNotBlank())
+        return authenticated { token ->
+            api.createCoordinatorAutomationProposal(authorization(token), planId, request)
+        }
+    }
+
+    suspend fun reviewAutomationAgentProposal(
+        proposalId: String,
+        decision: String,
+        confirmed: Boolean,
+    ): kotlinx.serialization.json.JsonObject {
+        require(proposalId.isNotBlank() && decision in setOf("approve", "reject"))
+        return authenticated { token ->
+            api.reviewAutomationAgentProposal(
+                authorization(token), proposalId,
+                AutomationAgentProposalReviewRequest(decision, confirmed),
+            )
+        }
+    }
+
+    suspend fun listAutomationTriggerConsents(status: String? = "active"): kotlinx.serialization.json.JsonObject {
+        require(status == null || status in setOf("active", "revoked"))
+        return authenticated { token -> api.listAutomationTriggerConsents(authorization(token), status) }
+    }
+
+    suspend fun revokeAutomationTriggerConsent(consentId: String): kotlinx.serialization.json.JsonObject {
+        require(consentId.isNotBlank())
+        return authenticated { token ->
+            api.revokeAutomationTriggerConsent(authorization(token), consentId)
+        }
+    }
+
     suspend fun enrollAndroidDevice(
         signingKeyStore: AutomationDeviceSigningKeyStore,
         platform: String,
