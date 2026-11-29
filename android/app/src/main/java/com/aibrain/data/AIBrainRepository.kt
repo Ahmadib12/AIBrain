@@ -403,6 +403,13 @@ class AIBrainRepository(
         }
     }
 
+    suspend fun leaveLiveTranslation(sessionId: String): LiveTranslationSession {
+        require(sessionId.isNotBlank())
+        return authenticated { token ->
+            api.leaveLiveTranslation(authorization(token), sessionId)
+        }
+    }
+
     suspend fun closeLiveTranslation(sessionId: String): LiveTranslationSession {
         require(sessionId.isNotBlank())
         return authenticated { token ->
