@@ -1,7 +1,8 @@
 """Consent-aware bridge from speech recognition into existing intelligence orchestration."""
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable
 from dataclasses import dataclass
+from threading import Event
 from uuid import UUID
 
 from backend.app.intelligence.core import CentralIntelligenceCore, OrchestrationCore
@@ -46,6 +47,39 @@ class VoiceTurnCoordinator:
         self._memory = memory
         self._memory_assembler = memory_assembler or MemoryContextAssembler()
 
+    @staticmethod
+    async def _await_active(
+        awaitable: Awaitable,
+        cancellation: Event,
+        *,
+        timeout_seconds: float,
+    ):
+        """Await work while observing synchronous logout/close/expiry cancellation."""
+        task = asyncio.create_task(awaitable)
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout_seconds
+        try:
+            while True:
+                if cancellation.is_set():
+                    task.cancel()
+                    await asyncio.gather(task, return_exceptions=True)
+                    raise VoiceTurnError("Voice session is no longer active")
+                remaining = deadline - loop.time()
+                if remaining <= 0:
+                    task.cancel()
+                    await asyncio.gather(task, return_exceptions=True)
+                    raise VoiceTurnError("Voice provider timed out")
+                done, _ = await asyncio.wait(
+                    {task},
+                    timeout=min(0.05, remaining),
+                )
+                if done:
+                    return task.result()
+        except asyncio.CancelledError:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            raise
+
     async def process(
         self,
         *,
@@ -58,16 +92,18 @@ class VoiceTurnCoordinator:
     ) -> VoiceTurnResult:
         try:
             session = self._sessions.get(owner_id, session_id)
+            cancellation = self._sessions.cancellation_event(owner_id, session_id)
             speech_provider = self._providers.resolve_speech_to_text(
                 speech_provider_id,
                 language_code=session.language_code,
             )
-            transcript = await asyncio.wait_for(
+            transcript = await self._await_active(
                 speech_provider.transcribe(
                     bounded_audio_chunks(audio_chunks),
                     language_code=session.language_code,
                 ),
-                timeout=30.0,
+                cancellation,
+                timeout_seconds=30.0,
             )
             # A provider result is untrusted even when its adapter is registered.
             transcript = SpeechRecognitionResult.model_validate(
@@ -75,6 +111,7 @@ class VoiceTurnCoordinator:
             )
             if not transcript.is_final:
                 raise VoiceTurnError("A final speech transcript is required")
+            self._sessions.get(owner_id, session_id)
 
             memory_context = None
             if session.use_memory:
@@ -99,11 +136,19 @@ class VoiceTurnCoordinator:
                 allow_fallback=False,
             )
             if memory_context is None:
-                response = await core.process(request)
+                response = await self._await_active(
+                    core.process(request),
+                    cancellation,
+                    timeout_seconds=60.0,
+                )
             else:
                 if not isinstance(core, OrchestrationCore):
                     raise VoiceTurnError("Approved memory context is unavailable")
-                response = await core.process(request, memory_context=memory_context)
+                response = await self._await_active(
+                    core.process(request, memory_context=memory_context),
+                    cancellation,
+                    timeout_seconds=60.0,
+                )
 
             audio_output = None
             if speech_output_provider_id is not None:
@@ -121,25 +166,22 @@ class VoiceTurnCoordinator:
                 )
 
                 async def guarded_audio_output():
-                    try:
-                        async for chunk in bounded_audio_chunks(generated_audio):
-                            # Revalidate ownership and lifecycle for every output
-                            # chunk so logout/close interrupts a slow TTS stream.
-                            self._sessions.get(owner_id, session_id)
-                            yield chunk
-                    except VoiceSessionError:
-                        raise VoiceTurnError(
-                            "Voice session is no longer active"
-                        ) from None
-                    except Exception:
-                        raise VoiceTurnError(
-                            "Speech output could not be completed"
-                        ) from None
+                    bounded_output = bounded_audio_chunks(generated_audio)
+                    iterator = bounded_output.__aiter__()
+                    while True:
+                        try:
+                            chunk = await self._await_active(
+                                iterator.__anext__(),
+                                cancellation,
+                                timeout_seconds=30.0,
+                            )
+                        except StopAsyncIteration:
+                            break
+                        self._sessions.get(owner_id, session_id)
+                        yield chunk
 
                 audio_output = guarded_audio_output()
 
-            # A logout, close, or TTL expiry during slow provider/core work
-            # prevents stale output from being delivered.
             self._sessions.get(owner_id, session_id)
             return VoiceTurnResult(
                 transcript=transcript,
