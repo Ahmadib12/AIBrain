@@ -301,7 +301,7 @@ async def _utterance_audio(
                 raise LiveTranslationPipelineError("Invalid audio frame")
             sequence = struct.unpack(">Q", payload[:8])[0]
             try:
-                sessions.accept_client_sequence(user_id, session_id, sequence, connection_token)
+                await sessions.accept_client_sequence(user_id, session_id, sequence, connection_token)
             except LiveTranslationError:
                 raise LiveTranslationPipelineError("Invalid audio frame sequence") from None
             payload = payload[8:]
@@ -321,7 +321,7 @@ async def _utterance_audio(
         if not isinstance(control, dict) or set(control) != {"type", "sequence"} or control["type"] != "utterance.end":
             raise LiveTranslationPipelineError("Unexpected utterance control frame")
         try:
-            sessions.accept_client_sequence(user_id, session_id, control["sequence"], connection_token)
+            await sessions.accept_client_sequence(user_id, session_id, control["sequence"], connection_token)
         except LiveTranslationError:
             raise LiveTranslationPipelineError("Invalid control frame sequence") from None
         if frames == 0:
@@ -348,7 +348,7 @@ async def live_translation_stream(websocket: WebSocket, session_id: UUID) -> Non
         return
 
     try:
-        attachment = state.agli_live_transport.attach_transport(user["id"], session_id)
+        attachment = await state.agli_live_transport_async.attach_transport(user["id"], session_id)
         connection_token = attachment.connection_token
     except LiveTranslationError:
         await websocket.close(code=4404, reason="Live session unavailable")
@@ -369,7 +369,7 @@ async def live_translation_stream(websocket: WebSocket, session_id: UUID) -> Non
             "protocol_version": 1,
         }:
             raise LiveTranslationPipelineError("Invalid start frame")
-        ready_sequence = state.agli_live_transport.next_server_sequence(user["id"], session_id, connection_token)
+        ready_sequence = await state.agli_live_transport_async.next_server_sequence(user["id"], session_id, connection_token)
         await websocket.send_json({
             "type": "ready" if attachment.peer_connected else "waiting",
             "audio_format": _AUDIO_INPUT_FORMAT,
@@ -394,8 +394,8 @@ async def live_translation_stream(websocket: WebSocket, session_id: UUID) -> Non
                 if current_owner.get("id") != user.get("id"):
                     raise WebSocketDisconnect(4401)
                 try:
-                    state.agli_live_transport.begin_utterance(user["id"], session_id, connection_token)
-                    pipeline_task = state.agli_live_transport.register_pipeline_task(
+                    await state.agli_live_transport_async.begin_utterance(user["id"], session_id, connection_token)
+                    pipeline_task = await state.agli_live_transport_async.register_pipeline_task(
                         user["id"], session_id, connection_token
                     )
                 except LiveTranslationError:
@@ -410,12 +410,12 @@ async def live_translation_stream(websocket: WebSocket, session_id: UUID) -> Non
                         user_id=user["id"],
                         session_id=session_id,
                         audio_chunks=_utterance_audio(
-                            websocket, sessions=state.agli_live_transport,
+                            websocket, sessions=state.agli_live_transport_async,
                             user_id=user["id"], session_id=session_id,
                             connection_token=connection_token,
                         ),
                     )
-                    await state.agli_live_transport.publish_to_peer(
+                    await state.agli_live_transport_async.publish_to_peer(
                         user["id"],
                         session_id,
                         {
@@ -432,7 +432,7 @@ async def live_translation_stream(websocket: WebSocket, session_id: UUID) -> Non
                     audio_stream = result.audio_chunks
                     try:
                         async for chunk in audio_stream:
-                            await state.agli_live_transport.publish_to_peer(
+                            await state.agli_live_transport_async.publish_to_peer(
                                 user["id"],
                                 session_id,
                                 {"type": "audio.chunk", "bytes": chunk},
@@ -442,7 +442,7 @@ async def live_translation_stream(websocket: WebSocket, session_id: UUID) -> Non
                         close_audio = getattr(audio_stream, "aclose", None)
                         if close_audio is not None:
                             await close_audio()
-                    await state.agli_live_transport.publish_to_peer(
+                    await state.agli_live_transport_async.publish_to_peer(
                         user["id"], session_id, {"type": "utterance.end"},
                         connection_token=connection_token,
                     )
@@ -451,7 +451,7 @@ async def live_translation_stream(websocket: WebSocket, session_id: UUID) -> Non
                         close_audio = getattr(result.audio_chunks, "aclose", None)
                         if close_audio is not None:
                             await close_audio()
-                    state.agli_live_transport.unregister_pipeline_task(
+                    await state.agli_live_transport_async.unregister_pipeline_task(
                         user["id"], session_id, pipeline_task
                     )
                     if cancellation is not None and cancellation_task is not None:
@@ -460,7 +460,7 @@ async def live_translation_stream(websocket: WebSocket, session_id: UUID) -> Non
         async def send_loop():
             while True:
                 try:
-                    event = await state.agli_live_transport.receive_event(
+                    event = await state.agli_live_transport_async.receive_event(
                         user["id"], session_id, connection_token, timeout=30.0
                     )
                 except asyncio.TimeoutError:
@@ -477,10 +477,10 @@ async def live_translation_stream(websocket: WebSocket, session_id: UUID) -> Non
                     if current_owner.get("id") != user.get("id"):
                         await websocket.close(code=4401, reason="Authentication expired")
                         return
-                    sequence = state.agli_live_transport.next_server_sequence(user["id"], session_id, connection_token)
+                    sequence = await state.agli_live_transport_async.next_server_sequence(user["id"], session_id, connection_token)
                     await websocket.send_json({"type": "session.ping", "event_sequence": sequence})
                     continue
-                sequence = state.agli_live_transport.next_server_sequence(user["id"], session_id, connection_token)
+                sequence = state.agli_live_transport_async.next_server_sequence(user["id"], session_id, connection_token)
                 if event.get("type") == "audio.chunk":
                     framed_audio = struct.pack(">Q", sequence) + event["bytes"]
                     await asyncio.wait_for(
@@ -535,4 +535,4 @@ async def live_translation_stream(websocket: WebSocket, session_id: UUID) -> Non
         except RuntimeError:
             pass
     finally:
-        state.agli_live_transport.detach_transport(user["id"], session_id, connection_token)
+        await state.agli_live_transport_async.detach_transport(user["id"], session_id, connection_token)
