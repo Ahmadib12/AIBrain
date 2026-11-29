@@ -1,0 +1,319 @@
+"""Bounded, owner-scoped AGLI live-translation session lifecycle.
+
+Session state and participant queues are process-local. Multi-worker deployments
+must use sticky routing or a shared coordination backend before enabling this
+transport across workers.
+"""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import hmac
+import secrets
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+from enum import Enum
+from threading import RLock
+from time import monotonic
+from uuid import UUID, uuid4
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+
+class LiveTranslationStatus(str, Enum):
+    ACTIVE = "active"
+    CLOSED = "closed"
+    EXPIRED = "expired"
+
+
+class LiveParticipantRole(str, Enum):
+    SOURCE = "source"
+    TARGET = "target"
+
+
+class LiveTranslationCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    source_language: str = Field(min_length=2, max_length=35)
+    target_language: str = Field(min_length=2, max_length=35)
+    translation_engine_id: str = Field(min_length=1, max_length=100)
+    source_speech_provider_id: str = Field(min_length=1, max_length=100)
+    target_speech_provider_id: str = Field(min_length=1, max_length=100)
+    source_synthesis_provider_id: str = Field(min_length=1, max_length=100)
+    target_synthesis_provider_id: str = Field(min_length=1, max_length=100)
+    explicit_audio_consent: bool
+    max_duration_seconds: int = Field(default=300, ge=30, le=900)
+
+    @field_validator("source_language", "target_language")
+    @classmethod
+    def normalize_language(cls, value: str) -> str:
+        normalized = value.strip().lower()
+        if not all(part and part.isalnum() for part in normalized.split("-")):
+            raise ValueError("Language code must use BCP 47-style segments")
+        return normalized
+
+    @field_validator(
+        "translation_engine_id", "source_speech_provider_id",
+        "target_speech_provider_id", "source_synthesis_provider_id",
+        "target_synthesis_provider_id",
+    )
+    @classmethod
+    def normalize_identity(cls, value: str) -> str:
+        normalized = value.strip().lower()
+        if not normalized or any(ch not in "abcdefghijklmnopqrstuvwxyz0123456789-_." for ch in normalized):
+            raise ValueError("Invalid engine or provider identifier")
+        return normalized
+
+    @model_validator(mode="after")
+    def validate_pair(self):
+        if self.source_language == self.target_language:
+            raise ValueError("Source and target languages must differ")
+        return self
+
+
+class LiveTranslationJoin(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    invitation_token: str = Field(min_length=32, max_length=128)
+    explicit_audio_consent: bool
+
+
+class LiveTranslationSnapshot(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    session_id: UUID
+    status: LiveTranslationStatus
+    source_language: str
+    target_language: str
+    source_participant_connected: bool
+    target_participant_connected: bool
+    created_at: datetime
+    expires_at: datetime
+
+
+class LiveTranslationError(ValueError):
+    """Sanitized session lifecycle or participant error."""
+
+
+@dataclass
+class _Participant:
+    user_id: str
+    role: LiveParticipantRole
+    audio_consent: bool
+    outbound: asyncio.Queue = field(default_factory=lambda: asyncio.Queue(maxsize=16))
+    connected: bool = False
+
+
+@dataclass
+class _LiveSession:
+    session_id: UUID
+    owner_id: str
+    source_language: str
+    target_language: str
+    translation_engine_id: str
+    source_speech_provider_id: str
+    target_speech_provider_id: str
+    source_synthesis_provider_id: str
+    target_synthesis_provider_id: str
+    invitation_digest: bytes
+    created_at: datetime
+    expires_at: datetime
+    deadline: float
+    status: LiveTranslationStatus
+    participants: dict[str, _Participant]
+
+
+class LiveTranslationSessionManager:
+    """Two-party, invitation-based session registry with bounded resources."""
+
+    def __init__(
+        self,
+        *,
+        max_sessions: int = 500,
+        max_sessions_per_owner: int = 3,
+        clock=monotonic,
+    ) -> None:
+        if not 1 <= max_sessions <= 10_000:
+            raise ValueError("Live translation capacity is outside supported bounds")
+        if not 1 <= max_sessions_per_owner <= 20:
+            raise ValueError("Per-owner live translation capacity is outside supported bounds")
+        self._max_sessions = max_sessions
+        self._max_sessions_per_owner = max_sessions_per_owner
+        self._clock = clock
+        self._sessions: dict[UUID, _LiveSession] = {}
+        self._lock = RLock()
+
+    def create(self, owner_id: str, request: LiveTranslationCreate) -> tuple[LiveTranslationSnapshot, str]:
+        owner = owner_id.strip()
+        if not owner or len(owner) > 200:
+            raise LiveTranslationError("An authenticated owner is required")
+        if not request.explicit_audio_consent:
+            raise LiveTranslationError("Explicit audio consent is required")
+        now = datetime.now(timezone.utc)
+        invitation = secrets.token_urlsafe(32)
+        with self._lock:
+            self._expire_locked()
+            self._prune_locked()
+            if len(self._sessions) >= self._max_sessions:
+                raise LiveTranslationError("Live translation capacity is exhausted")
+            owned = sum(
+                session.owner_id == owner and session.status == LiveTranslationStatus.ACTIVE
+                for session in self._sessions.values()
+            )
+            if owned >= self._max_sessions_per_owner:
+                raise LiveTranslationError("Per-owner live translation capacity is exhausted")
+            session_id = uuid4()
+            session = _LiveSession(
+                session_id=session_id,
+                owner_id=owner,
+                source_language=request.source_language,
+                target_language=request.target_language,
+                translation_engine_id=request.translation_engine_id,
+                source_speech_provider_id=request.source_speech_provider_id,
+                target_speech_provider_id=request.target_speech_provider_id,
+                source_synthesis_provider_id=request.source_synthesis_provider_id,
+                target_synthesis_provider_id=request.target_synthesis_provider_id,
+                invitation_digest=hashlib.sha256(invitation.encode("utf-8")).digest(),
+                created_at=now,
+                expires_at=now + timedelta(seconds=request.max_duration_seconds),
+                deadline=self._clock() + request.max_duration_seconds,
+                status=LiveTranslationStatus.ACTIVE,
+                participants={
+                    owner: _Participant(owner, LiveParticipantRole.SOURCE, True)
+                },
+            )
+            self._sessions[session_id] = session
+            return self._snapshot(session), invitation
+
+    def join(self, user_id: str, session_id: UUID, request: LiveTranslationJoin) -> LiveTranslationSnapshot:
+        user = user_id.strip()
+        if not user or len(user) > 200:
+            raise LiveTranslationError("An authenticated participant is required")
+        if not request.explicit_audio_consent:
+            raise LiveTranslationError("Each participant must explicitly consent to audio processing")
+        digest = hashlib.sha256(request.invitation_token.encode("utf-8")).digest()
+        with self._lock:
+            session = self._active(session_id)
+            if user == session.owner_id:
+                raise LiveTranslationError("Session owner is already a participant")
+            if user in session.participants:
+                raise LiveTranslationError("Participant has already joined")
+            if len(session.participants) >= 2:
+                raise LiveTranslationError("Live translation session is full")
+            if not hmac.compare_digest(digest, session.invitation_digest):
+                raise LiveTranslationError("Invitation is invalid")
+            session.invitation_digest = b""
+            session.participants[user] = _Participant(user, LiveParticipantRole.TARGET, True)
+            return self._snapshot(session)
+
+    def get(self, user_id: str, session_id: UUID) -> LiveTranslationSnapshot:
+        with self._lock:
+            session = self._active(session_id)
+            if user_id not in session.participants:
+                raise LiveTranslationError("Live translation session was not found")
+            return self._snapshot(session)
+
+    def attach(self, user_id: str, session_id: UUID) -> tuple[_Participant, _Participant]:
+        with self._lock:
+            session = self._active(session_id)
+            participant = session.participants.get(user_id)
+            if participant is None:
+                raise LiveTranslationError("Live translation session was not found")
+            peer = next((p for uid, p in session.participants.items() if uid != user_id), None)
+            if peer is None:
+                raise LiveTranslationError("The other participant has not joined")
+            if participant.connected:
+                raise LiveTranslationError("Participant already has an active transport")
+            participant.connected = True
+            return participant, peer
+
+    def detach(self, user_id: str, session_id: UUID) -> None:
+        with self._lock:
+            session = self._sessions.get(session_id)
+            if session is not None and user_id in session.participants:
+                session.participants[user_id].connected = False
+
+    def publish_to_peer(self, user_id: str, session_id: UUID, event: dict) -> None:
+        with self._lock:
+            session = self._active(session_id)
+            participant = session.participants.get(user_id)
+            if participant is None:
+                raise LiveTranslationError("Live translation session was not found")
+            peer = next((p for uid, p in session.participants.items() if uid != user_id), None)
+            if peer is None or not peer.connected:
+                raise LiveTranslationError("The other participant is not connected")
+            try:
+                peer.outbound.put_nowait(event)
+            except asyncio.QueueFull:
+                raise LiveTranslationError("Peer delivery queue is full") from None
+
+    def close(self, user_id: str, session_id: UUID) -> LiveTranslationSnapshot:
+        with self._lock:
+            session = self._active(session_id)
+            if user_id not in session.participants:
+                raise LiveTranslationError("Live translation session was not found")
+            if user_id != session.owner_id:
+                raise LiveTranslationError("Only the session owner may close the session")
+            session.status = LiveTranslationStatus.CLOSED
+            self._notify_closed(session)
+            return self._snapshot(session)
+
+    def revoke_owner(self, owner_id: str) -> int:
+        closed = 0
+        with self._lock:
+            for session in self._sessions.values():
+                if session.owner_id == owner_id and session.status == LiveTranslationStatus.ACTIVE:
+                    session.status = LiveTranslationStatus.CLOSED
+                    self._notify_closed(session)
+                    closed += 1
+        return closed
+
+    def _active(self, session_id: UUID) -> _LiveSession:
+        session = self._sessions.get(session_id)
+        if session is None:
+            raise LiveTranslationError("Live translation session was not found")
+        if session.status == LiveTranslationStatus.ACTIVE and self._clock() >= session.deadline:
+            session.status = LiveTranslationStatus.EXPIRED
+            self._notify_closed(session)
+        if session.status != LiveTranslationStatus.ACTIVE:
+            raise LiveTranslationError("Live translation session is not active")
+        return session
+
+    def _expire_locked(self) -> None:
+        for session in self._sessions.values():
+            if session.status == LiveTranslationStatus.ACTIVE and self._clock() >= session.deadline:
+                session.status = LiveTranslationStatus.EXPIRED
+                self._notify_closed(session)
+
+    def _prune_locked(self) -> None:
+        self._sessions = {
+            session_id: session
+            for session_id, session in self._sessions.items()
+            if session.status == LiveTranslationStatus.ACTIVE
+        }
+
+    @staticmethod
+    def _notify_closed(session: _LiveSession) -> None:
+        for participant in session.participants.values():
+            try:
+                participant.outbound.put_nowait({"type": "session.closed"})
+            except asyncio.QueueFull:
+                # Closing is fail-safe even if a bounded queue is full.
+                pass
+
+    @staticmethod
+    def _snapshot(session: _LiveSession) -> LiveTranslationSnapshot:
+        return LiveTranslationSnapshot(
+            session_id=session.session_id,
+            status=session.status,
+            source_language=session.source_language,
+            target_language=session.target_language,
+            source_participant_connected=any(
+                p.role == LiveParticipantRole.SOURCE and p.connected
+                for p in session.participants.values()
+            ),
+            target_participant_connected=any(
+                p.role == LiveParticipantRole.TARGET and p.connected
+                for p in session.participants.values()
+            ),
+            created_at=session.created_at,
+            expires_at=session.expires_at,
+        )
