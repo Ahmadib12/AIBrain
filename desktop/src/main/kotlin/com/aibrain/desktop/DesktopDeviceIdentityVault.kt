@@ -48,7 +48,12 @@ class DesktopDeviceIdentityVault(private val file: Path) {
         val encryption = X25519PrivateKeyParameters(random)
         val encryptionPrivate = encryption.encoded
         val encryptionPublic = encryption.generatePublicKey().encoded
-        persist(signing.private.encoded, signingPublicRaw, encryptionPrivate, passphrase)
+        val signingPrivateEncoded = signing.private.encoded
+        try {
+            persist(signingPrivateEncoded, signingPublicRaw, encryptionPrivate, passphrase)
+        } finally {
+            signingPrivateEncoded.fill(0)
+        }
         val identity = Identity(
             signing.private, b64(signingPublicRaw), encryptionPrivate.copyOf(),
             b64(encryptionPublic), sha256(signingPublicRaw),
