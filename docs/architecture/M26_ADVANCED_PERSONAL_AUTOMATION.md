@@ -571,3 +571,12 @@ An owner can now explicitly execute a workflow step only after the step has a no
 - Repeating an already successful approval returns the same linked draft. Rejection remains a terminal review decision and creates no workflow.
 - The workflow remains a draft: approval does not activate a schedule, authorize a tool, or execute an action.
 - Regression coverage is planned for concurrent approvals, repeated approval, rollback on workflow-capacity failure, and rejection. Verification remains deferred; no tests or migrations were run.
+
+
+### M26B follow-through — persistent step leases and fencing
+
+- Added migration 67 with one durable lease row per owner/run/node, a monotonic fencing token, worker identity, expiry and owner-integrity guard.
+- Added bounded lease acquisition, renewal and release operations. Acquisition is limited to accepted runs whose step is already marked ready and has a gateway request binding; it never creates or approves a tool request.
+- Competing workers cannot take an unexpired lease. Reclaim after expiry increments the fencing token; renewal/release from an older worker generation is rejected. Successful acquisitions and releases are audit events.
+- This is a coordination substrate only. No workflow dispatcher consumes the lease yet, no provider side effect is enabled, and state-changing/consequential execution remains disabled until fencing is enforced end-to-end by the authorized runner/provider boundary.
+- Added an unrun regression test covering busy lease rejection, expiry/reclaim, token increment and stale-worker renewal/release rejection. Tests/builds/CI remain deferred.
