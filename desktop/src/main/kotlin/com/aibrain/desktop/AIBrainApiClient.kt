@@ -266,10 +266,15 @@ class AIBrainApiClient(baseUrl: String) {
         val devices = response["items"]?.jsonArray
             ?: error("Encryption-key registry response is incomplete")
         require(devices.isNotEmpty())
+        val initialStatus = automationKeyRotationStatus(token, collection, epoch)
+        val missing = initialStatus["missing_device_ids"]?.jsonArray
+            ?.map { it.jsonPrimitive.content }?.toSet()
+            ?: error("Rotation readiness response is incomplete")
         devices.forEach { value ->
             val item = value.jsonObject
             val recipient = item["device_id"]?.jsonPrimitive?.content
                 ?: error("Device registry entry is incomplete")
+            if (recipient !in missing) return@forEach
             val publicKey = item["public_key_b64"]?.jsonPrimitive?.content
                 ?: error("Device public key is unavailable")
             val envelope = DesktopAutomationCrypto.encryptKeyEnvelope(
