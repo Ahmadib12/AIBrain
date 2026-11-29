@@ -42,6 +42,7 @@ class AIBrainApiClient(baseUrl: String) {
         speechProviderId: String,
         dataClassification: String = "confidential",
         processingPreference: String = "local_only",
+        explicitCloudProcessingConsent: Boolean = false,
     ): JsonObject {
         require(sourceLanguage.isNotBlank() && targetLanguage.isNotBlank())
         require(engineId.matches(Regex("[a-z0-9_.-]{1,100}")))
@@ -58,6 +59,7 @@ class AIBrainApiClient(baseUrl: String) {
             put("max_duration_seconds", 300)
             put("data_classification", dataClassification)
             put("processing_preference", processingPreference)
+            put("explicit_cloud_processing_consent", explicitCloudProcessingConsent)
         }
         return request("POST", "/api/v1/agli/live-sessions", body, token)
     }
