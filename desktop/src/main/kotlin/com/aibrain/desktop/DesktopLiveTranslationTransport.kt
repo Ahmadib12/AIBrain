@@ -258,6 +258,7 @@ class DesktopLiveTranslationTransport(
             data: CharSequence,
             last: Boolean,
         ): CompletionStage<*>? {
+            if (socket !== webSocket || stopped.get()) return CompletableFuture.completedFuture(null)
             synchronized(incomingText) {
                 incomingText.append(data)
                 if (last) {
@@ -330,6 +331,7 @@ class DesktopLiveTranslationTransport(
             data: ByteBuffer,
             last: Boolean,
         ): CompletionStage<*>? {
+            if (socket !== webSocket || stopped.get()) return CompletableFuture.completedFuture(null)
             val bytes = ByteArray(data.remaining())
             data.get(bytes)
             if (bytes.size <= 8) {
