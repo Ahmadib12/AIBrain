@@ -143,3 +143,29 @@ def test_recognition_result_normalizes_language_and_rejects_malformed_code() -> 
     ).language_code == "en-us"
     with pytest.raises(ValueError, match="BCP 47"):
         SpeechRecognitionResult(text="hello", language_code="en--us")
+
+
+
+def test_registry_checks_explicit_audio_format_capability() -> None:
+    registry = VoiceProviderRegistry()
+    provider = FakeSpeechToTextProvider()
+    registry.register(
+        VoiceProviderCapabilities(
+            provider_id="pcm-only",
+            speech_to_text=True,
+            supported_audio_formats=("pcm_s16le_16000_mono",),
+        ),
+        speech_to_text=provider,
+    )
+    assert registry.supports_audio_format("pcm-only", "pcm_s16le_16000_mono")
+    assert not registry.supports_audio_format("pcm-only", "opus")
+    assert not registry.supports_audio_format("unknown", "pcm_s16le_16000_mono")
+
+
+def test_voice_capabilities_reject_unsupported_audio_format() -> None:
+    with pytest.raises(ValueError, match="Unsupported or duplicate"):
+        VoiceProviderCapabilities(
+            provider_id="bad-format",
+            speech_to_text=True,
+            supported_audio_formats=("not-a-real-format",),
+        )
