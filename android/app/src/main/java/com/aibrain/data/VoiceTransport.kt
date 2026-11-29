@@ -105,6 +105,8 @@ class VoiceTransport(
 
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: okhttp3.Response?) {
                     stopCapture()
+                    sessionId?.let(::closeRemoteSession)
+                    sessionId = null
                     socket = null
                     if (!stopped.get()) onError("Voice transport failed")
                 }
@@ -116,6 +118,8 @@ class VoiceTransport(
                 }
             })
         } catch (failure: Throwable) {
+            sessionId?.let(::closeRemoteSession)
+            sessionId = null
             onError(failure.message?.take(240) ?: "Voice session could not start")
         }
     }
