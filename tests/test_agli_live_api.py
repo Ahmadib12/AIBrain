@@ -15,34 +15,39 @@ from backend.app.voice.testing import FakeSpeechToTextProvider, FakeTextToSpeech
 
 
 class FakeTranslationEngine:
+    def __init__(self, engine_id: str) -> None:
+        self.engine_id = engine_id
+
     async def translate(self, request):
         return TranslationResult(
             translated_text="Bonjour",
             source_language=request.source_language or "und",
             target_language=request.target_language,
-            engine_id="agli-test-translator",
+            engine_id=self.engine_id,
             engine_version="1",
         )
 
 
 def _local_translation_profile(state):
+    engine_id = f"agli-test-translator-{uuid4().hex[:12]}"
     profile = EngineCapabilityProfile(
-        engine_id="agli-test-translator",
+        engine_id=engine_id,
         engine_version="1",
         capability=LanguageCapability.TEXT_TRANSLATION,
         state=EngineCapabilityState.AVAILABLE,
         execution_location=EngineExecutionLocation.LOCAL,
         supported_languages=("en", "fr"),
     )
-    state.agli_engines.register(profile, FakeTranslationEngine())
+    state.agli_engines.register(profile, FakeTranslationEngine(engine_id))
     return profile
 
 
-def _register_fake_voice_provider() -> None:
+def _register_fake_voice_provider() -> str:
     state = get_app_state()
+    provider_id = f"agli-test-{uuid4().hex[:12]}"
     state.voice_providers.register(
         VoiceProviderCapabilities(
-            provider_id="agli-test",
+            provider_id=provider_id,
             speech_to_text=True,
             text_to_speech=True,
             local_processing=True,
@@ -53,6 +58,7 @@ def _register_fake_voice_provider() -> None:
         speech_to_text=FakeSpeechToTextProvider("Hello"),
         text_to_speech=FakeTextToSpeechProvider(),
     )
+    return provider_id
 
 
 def test_agli_engine_discovery_requires_authentication(client: TestClient) -> None:
@@ -64,17 +70,17 @@ def test_live_translation_create_and_join_require_separate_consent(
     client: TestClient,
     auth_headers: dict[str, str],
 ) -> None:
-    _register_fake_voice_provider()
+    provider_id = _register_fake_voice_provider()
     state = get_app_state()
     profile = _local_translation_profile(state)
     request = {
         "source_language": "en",
         "target_language": "fr",
         "translation_engine_id": profile.engine_id,
-        "source_speech_provider_id": "agli-test",
-        "target_speech_provider_id": "agli-test",
-        "source_synthesis_provider_id": "agli-test",
-        "target_synthesis_provider_id": "agli-test",
+        "source_speech_provider_id": provider_id,
+        "target_speech_provider_id": provider_id,
+        "source_synthesis_provider_id": provider_id,
+        "target_synthesis_provider_id": provider_id,
         "explicit_audio_consent": True,
         "data_classification": "confidential",
         "processing_preference": "local_only",
@@ -140,9 +146,10 @@ def test_cloud_speech_provider_requires_public_classification_and_explicit_conse
     auth_headers: dict[str, str],
 ) -> None:
     state = get_app_state()
+    cloud_provider_id = f"agli-cloud-test-{uuid4().hex[:12]}"
     state.voice_providers.register(
         VoiceProviderCapabilities(
-            provider_id="agli-cloud-test",
+            provider_id=cloud_provider_id,
             speech_to_text=True,
             text_to_speech=True,
             local_processing=False,
@@ -163,10 +170,10 @@ def test_cloud_speech_provider_requires_public_classification_and_explicit_conse
         "source_language": "en",
         "target_language": "fr",
         "translation_engine_id": profile.engine_id,
-        "source_speech_provider_id": "agli-cloud-test",
-        "target_speech_provider_id": "agli-cloud-test",
-        "source_synthesis_provider_id": "agli-cloud-test",
-        "target_synthesis_provider_id": "agli-cloud-test",
+        "source_speech_provider_id": cloud_provider_id,
+        "target_speech_provider_id": cloud_provider_id,
+        "source_synthesis_provider_id": cloud_provider_id,
+        "target_synthesis_provider_id": cloud_provider_id,
         "explicit_audio_consent": True,
         "data_classification": "confidential",
         "processing_preference": "local_only",
