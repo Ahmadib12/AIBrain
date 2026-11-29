@@ -904,6 +904,8 @@ class RedisAGLIWebSocketPeerConnection:
         self._subscription = subscription
         self._closed = False
         self._renew_task: asyncio.Task | None = None
+        self._renewal_failure: LiveTranslationError | None = None
+        self._failure_event = asyncio.Event()
 
     @classmethod
     async def open(
@@ -932,11 +934,26 @@ class RedisAGLIWebSocketPeerConnection:
                 await self._store.renew(self.lease)
         except asyncio.CancelledError:
             raise
-        except Exception as exc:
+        except Exception:
             self._closed = True
-            raise LiveTranslationError("AGLI shared transport lease renewal failed") from exc
+            self._renewal_failure = LiveTranslationError(
+                "AGLI shared transport lease renewal failed"
+            )
+            self._failure_event.set()
+
+    def _assert_healthy(self) -> None:
+        if self._renewal_failure is not None:
+            raise self._renewal_failure
+        if self._closed:
+            raise LiveTranslationError("AGLI shared transport is closed")
+
+    async def wait_for_failure(self) -> None:
+        """Wait until lease renewal fails so a WebSocket handler can terminate promptly."""
+        await self._failure_event.wait()
+        self._assert_healthy()
 
     async def accept_client_sequence(self, sequence: int) -> int:
+        self._assert_healthy()
         if self._closed:
             raise LiveTranslationError("AGLI shared transport is closed")
         return await self._store.accept_client_sequence(self.lease, sequence)
@@ -949,16 +966,19 @@ class RedisAGLIWebSocketPeerConnection:
         )
 
     async def publish(self, event: dict) -> int:
+        self._assert_healthy()
         if self._closed:
             raise LiveTranslationError("AGLI shared transport is closed")
         return await self._store.publish_peer_event(self.lease, self.peer_id, event)
 
     async def receive(self, timeout: float = 1.0) -> dict | None:
+        self._assert_healthy()
         if self._closed:
             raise LiveTranslationError("AGLI shared transport is closed")
         return await self._subscription.receive(timeout)
 
     async def acknowledge(self, event_id: str) -> None:
+        self._assert_healthy()
         if self._closed:
             raise LiveTranslationError("AGLI shared transport is closed")
         await self._subscription.acknowledge(event_id)
