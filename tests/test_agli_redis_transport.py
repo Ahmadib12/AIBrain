@@ -430,6 +430,19 @@ async def test_ephemeral_peer_relay_delivers_and_acknowledges_without_persisting
         await subscription.acknowledge(event["event_id"])
         assert await asyncio.wait_for(publisher, timeout=1.0) == 1
 
+        audio_publisher = asyncio.create_task(
+            store.publish_peer_event(
+                owner_lease, "relay-guest",
+                {"type": "audio.chunk", "bytes": b"\x00\x01\x02"},
+            )
+        )
+        audio_event = await asyncio.wait_for(subscription.receive(timeout=1.0), timeout=1.5)
+        assert audio_event["type"] == "audio.chunk"
+        assert audio_event["bytes"] == b"\x00\x01\x02"
+        assert audio_event["event_sequence"] == 2
+        await subscription.acknowledge(audio_event["event_id"])
+        assert await asyncio.wait_for(audio_publisher, timeout=1.0) == 2
+
         # The payload was transported over Pub/Sub, not written into Redis keys.
         keys = await redis.keys("*")
         stored_values = []
