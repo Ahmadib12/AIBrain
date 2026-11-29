@@ -1,5 +1,6 @@
 from fastapi import APIRouter
 
+from backend.app.api.v1.automation import router as automation_router
 from backend.app.api.v1.agli import router as agli_router
 from backend.app.api.v1.agli_live import router as agli_live_router
 from backend.app.api.v1.agents import router as agents_router
@@ -22,6 +23,7 @@ from backend.app.api.v1.voice_stream import router as voice_stream_router
 
 api_router = APIRouter()
 api_router.include_router(health_router)
+api_router.include_router(automation_router)
 api_router.include_router(devices_router)
 api_router.include_router(security_notifications_router)
 api_router.include_router(agli_router, prefix="/agli")
