@@ -117,19 +117,21 @@ The mechanism is implemented but not yet composed: AppState does not create the 
 
 The WebSocket route now depends on an awaitable transport facade rather than calling the synchronous process-local manager directly. `AsyncLiveTranslationTransportCoordinator` defines awaitable attach/detach, client sequencing, utterance admission, pipeline-task registration, peer publication, server sequencing, and event reception. `InMemoryAsyncLiveTranslationTransportAdapter` preserves current single-process behavior while satisfying that contract, and AppState composes it explicitly. The route awaits all transport operations, including sequence acceptance for incoming audio/control frames. This removes the sync-only route dependency and creates a clean injection seam for a Redis-backed implementation; it does not itself activate Redis or enable cross-worker routing. The existing in-memory manager remains the active implementation. A Redis-backed `RedisAsyncLiveTranslationTransportAdapter` now implements the awaitable contract: it creates lease-fenced participant connections, resolves peers through the encrypted lifecycle directory, enforces the shared utterance quota and client sequence cursor, relays peer events, allocates shared ping sequences, and acknowledges relay events only after the WebSocket send completes. Redis-assigned `event_sequence` values are preserved by the route rather than allocated a second time. Attach failures release the lease; detach cancels worker-local pipeline tasks and closes the subscription/lease. Cloud-enabled relay publication independently verifies both participants' cloud consent.
 
-## 7. Remaining application integration requirements
-- Keep the existing process-local manager for development and explicitly single-worker deployments.
-- Complete dependency injection so the WebSocket route depends on the transport protocol independently of the lifecycle store; then implement the shared Redis coordinator and cross-worker event delivery.
-- Select the shared implementation only through explicit deployment configuration. Validate all required Redis settings at startup.
-- Do not instantiate a process-local manager in shared mode if Redis is missing or unhealthy.
-- Keep local provider task tracking separate from shared session state, but subscribe each worker to shared cancellation signals for sessions with local active tasks.
-- Ensure account/session revocation can enumerate or index all active sessions for an owner across workers and atomically close them.
-- Preserve current API contracts and protocol v1 sequencing semantics. Any incompatible wire change requires an explicit protocol version increment.
-- Keep process-local mode's limitations visible in health/capability metadata so operators cannot mistake it for a horizontally scalable deployment.
+## 7. Application integration and deployment controls
 
+The Redis lifecycle and transport adapters are now composed by AppState during application startup when explicitly selected. Configuration:
+
+- AGLI_LIVE_BACKEND=memory is the default and preserves single-process behavior.
+- AGLI_LIVE_BACKEND=redis selects the shared lifecycle, fenced WebSocket transport, and distributed cancellation hub.
+- Redis mode requires AGLI_LIVE_REDIS_URL and AGLI_LIVE_REDIS_HMAC_KEY (at least 32 UTF-8 bytes), plus optional key-prefix, timeout, and quota settings.
+- Production rejects non-TLS redis:// URLs. Redis is pinged during startup; missing configuration, connection failure, or adapter initialization failure aborts startup. There is no fallback to process-local state.
+- The WebSocket route starts a per-session cancellation watcher on each worker and stops it when the connection ends. The watcher treats Redis session state as authoritative and cancels worker-local provider tasks when the session is terminal or shared coordination becomes unavailable.
+- The Redis transport supports an owner attaching while an invitation is pending; utterances remain blocked until the second participant joins and peer identity can be resolved.
+- The peer event relay uses transient Redis Pub/Sub plus acknowledgement-after-send. It is not a durable queue and does not replay events after disconnect. Clients reconnect and resume using shared sequence cursors.
+- Process-local mode remains single-worker only. Redis mode has implementation and configuration support, but multi-worker production readiness remains gated on the acceptance evidence below.
 ## 8. Required acceptance evidence before multi-worker support
 
-The adapter is not complete until the following are tested against real Redis and at least two independent application processes:
+The Redis adapter is implemented and selectable, but multi-worker production readiness is not established until the following are tested against real Redis and at least two independent application processes:
 
 - Concurrent invitation redemption: exactly one join succeeds.
 - Concurrent attach: at most one live lease per participant.
@@ -144,4 +146,4 @@ The adapter is not complete until the following are tested against real Redis an
 - Cluster-slot behavior, failover, and persistence rollback are exercised.
 - Load tests establish bounded memory, queue depth, Redis operations, and provider task counts.
 
-Until these gates have evidence, the documented multi-worker limitation remains in force. Authoring this contract does not claim that a Redis adapter or multi-worker support exists.
+Until these gates have evidence, treat Redis mode as an integration-ready implementation under verification, not a production-certified multi-worker deployment. Do not claim multi-worker readiness based on code presence or successful startup alone.
