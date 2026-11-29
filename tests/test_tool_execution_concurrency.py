@@ -359,3 +359,67 @@ def test_recovery_rolls_back_attempt_if_request_transition_fails(tmp_path):
     finally:
         database_b.shutdown()
         database_a.shutdown()
+
+def test_stale_execution_recovery_processes_only_one_bounded_batch(tmp_path):
+    database_a, database_b, user_id, repository_a, _ = create_repositories(
+        tmp_path
+    )
+    try:
+        requests = []
+        for index in range(3):
+            request = repository_a.create(
+                user_id,
+                tool_id="bounded-recovery-test",
+                arguments={"operation": f"recover claim {index}"},
+                status="approved",
+                authorization_policy="read_only",
+            )
+            repository_a.claim_for_execution(user_id, request["id"])
+            requests.append(request)
+
+        stale_before = (
+            datetime.now(timezone.utc) + timedelta(minutes=1)
+        ).isoformat()
+        assert repository_a.recover_stale_execution_attempts(
+            stale_before=stale_before,
+            limit=2,
+        ) == 2
+
+        states = [
+            repository_a.get(user_id, request["id"])["status"]
+            for request in requests
+        ]
+        assert states.count("outcome_unknown") == 2
+        assert states.count("executing") == 1
+
+        # A later bounded sweep drains the remaining candidate without
+        # revisiting attempts that have already reached a terminal state.
+        assert repository_a.recover_stale_execution_attempts(
+            stale_before=stale_before,
+            limit=2,
+        ) == 1
+        assert all(
+            repository_a.get(user_id, request["id"])["status"] == "outcome_unknown"
+            for request in requests
+        )
+    finally:
+        database_b.shutdown()
+        database_a.shutdown()
+
+
+@pytest.mark.parametrize("limit", [0, -1, 501, True, 1.5])
+def test_stale_execution_recovery_rejects_invalid_batch_limits(tmp_path, limit):
+    database_a, database_b, user_id, repository_a, _ = create_repositories(
+        tmp_path
+    )
+    try:
+        stale_before = datetime.now(timezone.utc).isoformat()
+        with pytest.raises(ValueError, match="batch limit"):
+            repository_a.recover_stale_execution_attempts(
+                stale_before=stale_before,
+                limit=limit,
+            )
+    finally:
+        database_b.shutdown()
+        database_a.shutdown()
+
