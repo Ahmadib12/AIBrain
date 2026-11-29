@@ -454,3 +454,8 @@ See [Desktop README](desktop/README.md). M22 remains in progress: WebAuthn
 enrollment/authentication ceremonies, native OS credential storage, advanced
 multi-agent and memory workflows, packaging/signing, accessibility, and
 desktop runtime acceptance remain outstanding.
+
+
+## Voice intelligence — M23
+
+M23 begins the provider-neutral voice foundation in `backend/app/voice/`. The first slice defines metadata-only voice session/event contracts and a bounded, owner-scoped, process-local session lifecycle requiring explicit audio consent. It does not yet capture or persist audio, perform speech recognition/synthesis, or expose public voice API routes. See [M23 Voice Intelligence Architecture](docs/architecture/M23_VOICE_INTELLIGENCE.md) for boundaries, workstreams, and acceptance gates.
