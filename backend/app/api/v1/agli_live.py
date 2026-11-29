@@ -454,7 +454,9 @@ async def live_translation_stream(websocket: WebSocket, session_id: UUID) -> Non
         async def send_loop():
             while True:
                 try:
-                    event = await state.agli_live_sessions.receive_event(\n                        user["id"], session_id, connection_token, timeout=30.0\n                    )
+                    event = await state.agli_live_sessions.receive_event(
+                        user["id"], session_id, connection_token, timeout=30.0
+                    )
                 except asyncio.TimeoutError:
                     try:
                         state.agli_live_sessions.get(user["id"], session_id)
