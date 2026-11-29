@@ -141,6 +141,7 @@ private class DesktopWindow : JFrame("AIBrain") {
         leftActions.add(JButton("Plans").apply { addActionListener { manageMultiAgentPlans() } })
         leftActions.add(JButton("Memory").apply { addActionListener { managePersonalMemory() } })
         leftActions.add(JButton("Security").apply { addActionListener { manageSecurity() } })
+        leftActions.add(JButton("Automation").apply { addActionListener { manageAutomation() } })
         leftActions.add(JButton("Devices & sync").apply { addActionListener { manageDeviceContinuity() } })
         controls.add(leftActions, BorderLayout.WEST)
         controls.add(composer, BorderLayout.CENTER)
@@ -894,6 +895,191 @@ private class DesktopWindow : JFrame("AIBrain") {
                 }
             }
         }.start()
+    }
+
+
+    private fun manageAutomation() {
+        val currentToken = token ?: run {
+            showError(IllegalStateException("Sign in before managing personal automation")); return
+        }
+        val client = api ?: return
+        val requestEpoch = sessionEpoch
+        status.text = "Loading personal automation…"
+        Thread {
+            try {
+                val workflows = client.automationWorkflows(currentToken)
+                val runs = client.automationRuns(currentToken)
+                SwingUtilities.invokeLater {
+                    if (isCurrentSession(currentToken, requestEpoch)) {
+                        showAutomationMenu(client, currentToken, workflows, runs)
+                    }
+                }
+            } catch (failure: Throwable) {
+                if (failure is SessionExpiredException) invalidateExpiredSession(currentToken, requestEpoch)
+                SwingUtilities.invokeLater {
+                    if (isCurrentSession(currentToken, requestEpoch)) showError(failure)
+                }
+            }
+        }.apply { isDaemon = true; name = "aibrain-automation-load"; start() }
+    }
+
+    private fun showAutomationMenu(
+        client: AIBrainApiClient,
+        currentToken: String,
+        workflows: List<JsonObject>,
+        runs: List<JsonObject>,
+    ) {
+        val choices = arrayOf("Create draft workflow", "Manage a workflow", "Review a scheduled run", "Refresh", "Close")
+        val selected = JOptionPane.showInputDialog(
+            this,
+            "Schedules create owner-review proposals only. Accepting a run does not authorize or execute tools.",
+            "Personal automation",
+            JOptionPane.PLAIN_MESSAGE,
+            null,
+            choices,
+            choices.first(),
+        ) as? String ?: return
+        when (selected) {
+            "Create draft workflow" -> {
+                val name = JOptionPane.showInputDialog(this, "Workflow name")?.trim().orEmpty()
+                if (name.isEmpty()) return
+                val description = JOptionPane.showInputDialog(this, "Description (optional)") ?: ""
+                val toolId = JOptionPane.showInputDialog(this, "Registered tool ID")?.trim().orEmpty()
+                val argsText = JOptionPane.showInputDialog(this, "Tool arguments as a JSON object", "{}") ?: return
+                val intervalText = JOptionPane.showInputDialog(this, "Repeat interval in seconds (60–2592000)", "3600") ?: return
+                val args = runCatching { Json.parseToJsonElement(argsText).jsonObject }.getOrElse {
+                    showError(IllegalArgumentException("Tool arguments must be a valid JSON object")); return
+                }
+                val interval = intervalText.toLongOrNull()
+                if (interval == null || interval !in 60L..2_592_000L) {
+                    showError(IllegalArgumentException("Interval must be between 60 seconds and 30 days")); return
+                }
+                val confirmed = JOptionPane.showConfirmDialog(
+                    this,
+                    "Create a disabled draft for tool '$toolId' every $interval seconds? It will not execute until separately activated, reviewed, and authorized.",
+                    "Confirm draft creation",
+                    JOptionPane.YES_NO_OPTION,
+                )
+                if (confirmed != JOptionPane.YES_OPTION) return
+                Thread {
+                    try {
+                        client.createAutomationGraphWorkflow(currentToken, name, description, interval, toolId, args)
+                        SwingUtilities.invokeLater {
+                            if (isCurrentSession(currentToken, sessionEpoch)) {
+                                status.text = "Draft workflow created; activation remains a separate owner action"
+                                JOptionPane.showMessageDialog(this, "Draft created. Review and activate it separately.")
+                            }
+                        }
+                    } catch (failure: Throwable) {
+                        SwingUtilities.invokeLater { showError(failure) }
+                    }
+                }.apply { isDaemon = true; start() }
+            }
+            "Manage a workflow" -> {
+                if (workflows.isEmpty()) {
+                    JOptionPane.showMessageDialog(this, "No workflows have been created yet.")
+                    return
+                }
+                val rows = workflows.map { item ->
+                    val id = item["id"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val name = item["name"]?.jsonPrimitive?.contentOrNull ?: "Workflow"
+                    val state = item["status"]?.jsonPrimitive?.contentOrNull ?: "unknown"
+                    "$name [$id] · $state"
+                }
+                val row = JOptionPane.showInputDialog(this, "Select a workflow", "Workflows",
+                    JOptionPane.QUESTION_MESSAGE, null, rows.toTypedArray(), rows.first()) as? String ?: return
+                val id = row.substringAfter("[").substringBefore("]")
+                val state = workflows.firstOrNull { it["id"]?.jsonPrimitive?.contentOrNull == id }
+                    ?.get("status")?.jsonPrimitive?.contentOrNull ?: return
+                val actions = when (state) {
+                    "draft", "paused" -> arrayOf("Activate", "Archive", "Cancel")
+                    "active" -> arrayOf("Pause", "Archive", "Cancel")
+                    else -> arrayOf("Close")
+                }
+                val action = JOptionPane.showInputDialog(this, "Choose an action", "Workflow controls",
+                    JOptionPane.QUESTION_MESSAGE, null, actions, actions.first()) as? String ?: return
+                if (action == "Cancel" || action == "Close") return
+                if (action == "Activate" && JOptionPane.showConfirmDialog(
+                        this, "Activate this schedule? Due times create review proposals; they do not execute tools.",
+                        "Confirm activation", JOptionPane.YES_NO_OPTION) != JOptionPane.YES_OPTION) return
+                Thread {
+                    try {
+                        when (action) {
+                            "Activate" -> client.activateAutomationWorkflow(currentToken, id)
+                            "Pause" -> client.pauseAutomationWorkflow(currentToken, id)
+                            "Archive" -> client.archiveAutomationWorkflow(currentToken, id)
+                        }
+                        SwingUtilities.invokeLater { status.text = "Workflow $action completed" }
+                    } catch (failure: Throwable) {
+                        SwingUtilities.invokeLater { showError(failure) }
+                    }
+                }.apply { isDaemon = true; start() }
+            }
+            "Review a scheduled run" -> {
+                val pending = runs.filter { it["status"]?.jsonPrimitive?.contentOrNull == "pending_review" }
+                if (pending.isEmpty()) {
+                    JOptionPane.showMessageDialog(this, "No scheduled runs are waiting for review.")
+                    return
+                }
+                val rows = pending.map { item ->
+                    val id = item["id"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val workflow = item["workflow_id"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    "$workflow · $id"
+                }
+                val row = JOptionPane.showInputDialog(this, "Select a run proposal", "Run review",
+                    JOptionPane.QUESTION_MESSAGE, null, rows.toTypedArray(), rows.first()) as? String ?: return
+                val runId = row.substringAfter("·").trim()
+                val decision = JOptionPane.showOptionDialog(this,
+                    "Accepting creates step intents only. Each tool still requires its own gateway authorization and any required passkey approval.",
+                    "Review scheduled run", JOptionPane.DEFAULT_OPTION, JOptionPane.WARNING_MESSAGE,
+                    null, arrayOf("Accept for preparation", "Reject", "Cancel"), "Cancel")
+                if (decision !in 0..1) return
+                Thread {
+                    try {
+                        client.reviewAutomationRun(currentToken, runId, if (decision == 0) "accept" else "reject")
+                        if (decision == 0) {
+                            client.prepareAutomationRun(currentToken, runId)
+                            val steps = client.automationRunSteps(currentToken, runId)["items"]?.jsonArray
+                                ?.map { it.jsonObject }.orEmpty()
+                            SwingUtilities.invokeLater {
+                                val summary = steps.joinToString("\n") { step ->
+                                    "${step["node_id"]?.jsonPrimitive?.contentOrNull} · ${step["status"]?.jsonPrimitive?.contentOrNull}"
+                                }
+                                val requestApproval = JOptionPane.showConfirmDialog(
+                                    this,
+                                    "Prepared steps:\n$summary\n\nCreate a gateway authorization request for the first eligible step? This does not execute it.",
+                                    "Workflow prepared",
+                                    JOptionPane.YES_NO_OPTION,
+                                )
+                                if (requestApproval == JOptionPane.YES_OPTION) {
+                                    val eligible = steps.firstOrNull {
+                                        it["status"]?.jsonPrimitive?.contentOrNull in setOf("awaiting_authorization", "ready")
+                                    }
+                                    val nodeId = eligible?.get("node_id")?.jsonPrimitive?.contentOrNull
+                                    if (nodeId != null) {
+                                        Thread {
+                                            try {
+                                                client.requestAutomationStepAuthorization(currentToken, runId, nodeId)
+                                                SwingUtilities.invokeLater {
+                                                    status.text = "Gateway authorization request created; complete the normal approval flow"
+                                                }
+                                            } catch (failure: Throwable) {
+                                                SwingUtilities.invokeLater { showError(failure) }
+                                            }
+                                        }.apply { isDaemon = true; start() }
+                                    }
+                                }
+                            }
+                        } else {
+                            SwingUtilities.invokeLater { status.text = "Scheduled run rejected" }
+                        }
+                    } catch (failure: Throwable) {
+                        SwingUtilities.invokeLater { showError(failure) }
+                    }
+                }.apply { isDaemon = true; start() }
+            }
+            "Refresh" -> manageAutomation()
+        }
     }
 
     private fun manageDeviceContinuity() {
