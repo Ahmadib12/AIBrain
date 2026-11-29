@@ -28,13 +28,23 @@ class _Session:
 class VoiceSessionManager:
     """Thread-safe session registry with strict capacity and monotonic TTL."""
 
-    def __init__(self, *, ttl_seconds: int = 900, max_sessions: int = 1_000, clock=monotonic) -> None:
+    def __init__(
+        self,
+        *,
+        ttl_seconds: int = 900,
+        max_sessions: int = 1_000,
+        max_sessions_per_owner: int = 4,
+        clock=monotonic,
+    ) -> None:
         if not 30 <= ttl_seconds <= 3_600:
             raise ValueError("Voice session TTL must be between 30 and 3600 seconds")
         if not 1 <= max_sessions <= 100_000:
             raise ValueError("Voice session capacity is outside supported bounds")
+        if not 1 <= max_sessions_per_owner <= 100:
+            raise ValueError("Per-owner voice session capacity is outside supported bounds")
         self._ttl_seconds = ttl_seconds
         self._max_sessions = max_sessions
+        self._max_sessions_per_owner = max_sessions_per_owner
         self._clock = clock
         self._sessions: dict[UUID, _Session] = {}
         self._lock = RLock()
@@ -57,6 +67,12 @@ class VoiceSessionManager:
             }
             if len(self._sessions) >= self._max_sessions:
                 raise VoiceSessionError("Voice session capacity is exhausted")
+            owner_sessions = sum(
+                session.owner_id == owner
+                for session in self._sessions.values()
+            )
+            if owner_sessions >= self._max_sessions_per_owner:
+                raise VoiceSessionError("Per-owner voice session capacity is exhausted")
             session = _Session(
                 session_id=uuid4(), owner_id=owner, mode=request.mode,
                 language_code=request.language_code, use_memory=request.use_memory,
