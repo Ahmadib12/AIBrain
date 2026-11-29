@@ -13,6 +13,8 @@ Requires JDK 17 or newer and Gradle 8.10.2 or newer.
 cd desktop
 gradle test
 gradle run
+# Build a native application image (JDK jpackage)
+gradle installDist
 ```
 
 Configure the API origin before launch:
@@ -37,6 +39,8 @@ The default API URL is intentionally invalid.
 - Optional local session persistence encrypted with AES-256-GCM; key material
   is derived from a separate user-supplied vault passphrase with PBKDF2-HMAC-SHA256.
 - Atomic vault writes and owner-only POSIX file permissions where supported.
+- CI builds a native application image for each runner OS (Windows, macOS, Linux) and publishes it as a short-lived workflow artifact.
+- Local logout invalidates the in-memory session immediately; server-side revocation is confirmed asynchronously so the UI does not block on network failure.
 - 401 handling clears the encrypted local session.
 - No provider API keys, account passwords, or bearer tokens are written to logs.
 - Backend remains authoritative for authorization and model/provider routing.
@@ -50,4 +54,4 @@ the user profile directory. Do not use an untrusted shared workstation.
 
 This M22 client is not feature parity with Android yet. Native OS keychain/credential-manager integration, passkey enrollment/authentication ceremonies, advanced multi-agent live progress/retry/dependency editing, advanced memory record editing/history and candidate-review screens, file attachments, offline queues, auto-updates,
 signed installers, and hardware/device acceptance remain open M22 work or
-release gates. The desktop client does not claim these capabilities are done.
+release gates. CI app-images are unsigned and are not installation packages. The desktop client does not claim these capabilities are done.
