@@ -326,3 +326,34 @@ erasure review, and dedicated acceptance verification remain open.
   handling for already-copied keys, multi-device conflict UX, desktop parity,
   and end-to-end acceptance verification remain outstanding. No builds/tests
   were run because verification is deferred.
+
+
+### M26E — Epoch-bound encrypted collection synchronization
+
+- Migration 62 adds an explicit encryption epoch to current sync state and
+  append-only sync history. Existing pre-encryption rows are marked epoch 0;
+  clients must treat those rows as legacy/untrusted plaintext-format data and
+  must not attempt to decrypt them as versioned encrypted payloads.
+- New sync writes require a positive epoch and an active device with a
+  registered X25519 identity plus a key envelope for that exact collection,
+  epoch, and current recipient key version. Missing envelope or key identity
+  fails closed.
+- The server rejects writes that move a collection's encryption epoch
+  backwards. Version conflicts remain explicit and include the current epoch.
+- Android now encrypts actual collection bytes with HKDF-SHA256 and
+  AES-256-GCM. The payload format is version byte + 64-bit epoch + 96-bit
+  nonce + authenticated ciphertext/tag. The SHA-256 digest covers the complete
+  encoded payload.
+- GCM associated data binds owner, collection, epoch, and format version, but
+  intentionally does not bind a device ID so the same encrypted collection
+  can be decrypted by another enrolled device after it receives the matching
+  collection key envelope.
+- Android repository helpers now encrypt-and-sync payloads and verify the
+  digest/format/epoch before decrypting. The server stores ciphertext only.
+- Legacy epoch-0 records cannot be decrypted by the new client path. A user-
+  approved migration/re-encryption flow is required; no silent fallback to
+  plaintext or automatic key regeneration is permitted.
+- Epoch binding is implemented, but coordinated key rotation/re-encryption,
+  recovery/backup, key revocation propagation, conflict merge UX, desktop
+  cryptographic parity, and end-to-end verification remain open.
+- No tests or builds were run; the project has deferred verification.
