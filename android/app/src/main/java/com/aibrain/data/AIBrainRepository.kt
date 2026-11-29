@@ -194,7 +194,16 @@ class AIBrainRepository(
         history: List<ConversationTurn>,
         message: String,
     ): List<ChatMessage> {
-        val context = history.takeLast(MAX_CONTEXT_TURNS)
+        // The UI persists the submitted user turn before starting the network
+        // request so it survives process death. Do not send that same turn twice.
+        val priorHistory = if (
+            history.lastOrNull()?.let { it.role == "user" && it.content == message } == true
+        ) {
+            history.dropLast(1)
+        } else {
+            history
+        }
+        val context = priorHistory.takeLast(MAX_CONTEXT_TURNS)
             .filter { it.role == "user" || it.role == "assistant" }
             .map { ChatMessage(it.role, it.content) }
         return context + ChatMessage("user", message)
