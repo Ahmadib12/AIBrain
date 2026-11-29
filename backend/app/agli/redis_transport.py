@@ -130,9 +130,19 @@ if redis.call('HGET', KEYS[1], 'requires_cloud_consent') == '1' and redis.call('
 local old_until = tonumber(redis.call('HGET', KEYS[1], prefix .. ':lease_until_ms') or '0')
 if old_until > now_ms then return {'busy'} end
 local lease_until = now_ms + tonumber(ARGV[3])
+local previous_state = redis.call('HGET', KEYS[1], prefix .. ':transport_state')
+if previous_state == 'disconnected' then
+  redis.call('HINCRBY', KEYS[1], prefix .. ':transport_recovery_generation', 1)
+  redis.call('HSET', KEYS[1],
+    prefix .. ':transport_last_recovery_at_ms', tostring(now_ms),
+    prefix .. ':transport_last_recovery_reason',
+      redis.call('HGET', KEYS[1], prefix .. ':transport_disconnect_reason') or 'unknown')
+end
 redis.call('HSET', KEYS[1],
   prefix .. ':lease_token', ARGV[2],
-  prefix .. ':lease_until_ms', tostring(lease_until))
+  prefix .. ':lease_until_ms', tostring(lease_until),
+  prefix .. ':transport_state', 'connected')
+redis.call('HDEL', KEYS[1], prefix .. ':transport_disconnected_at_ms')
 local client_seq = tonumber(redis.call('HGET', KEYS[1], prefix .. ':client_sequence') or '0')
 local server_seq = tonumber(redis.call('HGET', KEYS[1], prefix .. ':server_sequence') or '0')
 return {'ok', tostring(client_seq + 1), tostring(server_seq + 1), tostring(lease_until)}
@@ -158,7 +168,13 @@ local prefix = ARGV[1]
 if redis.call('HGET', KEYS[1], prefix .. ':lease_token') ~= ARGV[2] then
   return 0
 end
+local now_parts = redis.call('TIME')
+local now_ms = (tonumber(now_parts[1]) * 1000) + math.floor(tonumber(now_parts[2]) / 1000)
 redis.call('HDEL', KEYS[1], prefix .. ':lease_token', prefix .. ':lease_until_ms')
+redis.call('HSET', KEYS[1],
+  prefix .. ':transport_state', 'disconnected',
+  prefix .. ':transport_disconnect_reason', 'transport_detached',
+  prefix .. ':transport_disconnected_at_ms', tostring(now_ms))
 return 1
 """
 
@@ -547,6 +563,8 @@ class RedisAGLILeaseStore:
             f"{owner_key}:cloud_consent_at_ms": str(created_at_ms if explicit_cloud_processing_consent else 0),
             f"{owner_key}:client_sequence": "0",
             f"{owner_key}:server_sequence": "0",
+            f"{owner_key}:transport_state": "disconnected",
+            f"{owner_key}:transport_recovery_generation": "0",
             f"identity:{owner_key}": encrypted_owner,
         }
         args: list[object] = []
