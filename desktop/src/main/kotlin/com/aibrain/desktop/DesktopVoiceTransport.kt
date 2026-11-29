@@ -81,8 +81,7 @@ class DesktopVoiceTransport(
                     if (failure != null) fail(failure)
                     else {
                         socket = ws
-                        onStatus("Connected; preparing microphone")
-                        startCaptureWhenReady()
+                        onStatus("Connected; waiting for server readiness")
                     }
                 }
         } catch (failure: Throwable) {
