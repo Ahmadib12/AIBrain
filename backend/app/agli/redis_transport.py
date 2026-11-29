@@ -1094,7 +1094,27 @@ class RedisAGLICancellationHub:
         task = asyncio.current_task()
         if task is None:
             raise LiveTranslationError("An asynchronous provider task is required")
+        # Serialize local registration with watcher cancellation. Checking the
+        # authoritative Redis state while holding this lock closes the race
+        # where revocation is observed before a just-starting task is added.
         async with self._lock:
+            try:
+                status, expires_at = await self._store._redis.hmget(
+                    self._store._state_key(session_id), "status", "expires_at_ms"
+                )
+                seconds, microseconds = await self._store._redis.time()
+            except RedisError:
+                raise LiveTranslationError(
+                    "AGLI cancellation coordination is unavailable"
+                ) from None
+            now_ms = int(seconds) * 1000 + int(microseconds) // 1000
+            if (
+                status is None
+                or self._store._text(status) != "active"
+                or expires_at is None
+                or int(self._store._text(expires_at)) <= now_ms
+            ):
+                raise LiveTranslationError("AGLI session is no longer active")
             self._tasks.setdefault(session_id, set()).add(task)
         return task
 
