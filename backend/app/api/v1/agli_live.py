@@ -365,6 +365,7 @@ async def live_translation_stream(websocket: WebSocket, session_id: UUID) -> Non
         if not isinstance(start, dict) or start != {
             "type": "start",
             "audio_format": _AUDIO_INPUT_FORMAT,
+            "protocol_version": 1,
         }:
             raise LiveTranslationPipelineError("Invalid start frame")
         await websocket.send_json({
