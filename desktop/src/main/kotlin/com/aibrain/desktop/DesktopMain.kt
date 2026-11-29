@@ -1351,11 +1351,15 @@ private class DesktopWindow : JFrame("AIBrain") {
                     val version = latest["backup_version"]?.jsonPrimitive?.longOrNull
                         ?: error("Recovery backup version is invalid")
                     val records = client.restoreAutomationKeyRecoveryBackup(
-                        deviceToken, ownerId, version, phrase,
+                        deviceToken, ownerId, version, phrase.copyOf(),
+                    )
+                    val collectionKeyStore = DesktopAutomationCollectionKeyStore(
+                        Path.of(System.getProperty("user.home"), ".aibrain", "collection-keys.enc"),
                     )
                     records.forEach { record ->
                         val key = java.util.Base64.getDecoder().decode(record.key_b64)
                         try {
+                            collectionKeyStore.put(ownerId, record.collection, record.epoch, key, phrase)
                             client.provisionAutomationCollectionEpoch(
                                 deviceToken, ownerId, currentDeviceId,
                                 record.collection, record.epoch, key,
