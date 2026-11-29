@@ -30,10 +30,10 @@ def test_ai_routes_reject_requests_when_shared_capacity_is_full(
 
     try:
         paths = (
-                "/api/v1/providers/chat",
-                "/api/v1/intelligence/process",
-                "/api/v1/intelligence/process/stream",
-            )
+            "/api/v1/providers/chat",
+            "/api/v1/intelligence/process",
+            "/api/v1/intelligence/process/stream",
+        )
         for path in paths:
             response = client.post(path, json=payload, headers=auth_headers)
             assert response.status_code == 503
@@ -46,6 +46,7 @@ def test_ai_routes_reject_requests_when_shared_capacity_is_full(
 
 
 def test_ai_capacity_is_released_after_request_completes(
+    client: TestClient,
     monkeypatch: pytest.MonkeyPatch,
     auth_headers: dict[str, str],
 ) -> None:
