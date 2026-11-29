@@ -398,7 +398,7 @@ async def live_translation_stream(websocket: WebSocket, session_id: UUID) -> Non
                 try:
                     state.agli_live_sessions.begin_utterance(user["id"], session_id, connection_token)
                     pipeline_task = state.agli_live_sessions.register_pipeline_task(
-                        user["id"], session_id
+                        user["id"], session_id, connection_token
                     )
                 except LiveTranslationError:
                     raise LiveTranslationPipelineError("Session utterance quota or consent is unavailable") from None
