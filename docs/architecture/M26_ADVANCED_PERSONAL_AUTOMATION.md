@@ -217,3 +217,20 @@ claims automatic workflow dispatch or trusted calendar/integration ingestion.
 M26 is not acceptance-complete: execution lifecycle integration, coordinator
 provenance, cross-device content-key lifecycle, Android/desktop UX, account
 erasure review, and dedicated acceptance verification remain open.
+
+
+### M26D — trusted provider trigger adapter boundary
+
+- Added a server-composed provider verifier registry for calendar and integration
+  event sources. There is no API for clients to register verifiers.
+- The trigger verifier rechecks active, owner-scoped consent and scope at ingest,
+  binds provider events to the exact integration connection and active grant,
+  then delegates cryptographic event verification to the registered provider
+  adapter. Exceptions and missing adapters fail closed.
+- Device events continue to use the enrolled device Ed25519 public key.
+- No calendar or integration provider verifier is registered by default. Those
+  event sources therefore remain unavailable until a concrete provider adapter
+  is implemented, reviewed, and registered by trusted server composition.
+- This boundary does not claim generic webhook authenticity, OAuth credentials
+  as webhook signatures, or event dispatch. Accepted events remain non-executing
+  records pending later workflow review/dispatch integration.
