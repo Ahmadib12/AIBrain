@@ -45,7 +45,7 @@ The current AGLI `LIVE_TRANSLATION` capability is metadata only: the engine regi
 ### M25C — Authenticated live-session API and transport
 - Create, inspect, join, leave, close, and revoke owner-scoped sessions.
 - Authenticate WebSocket upgrades using the existing bearer-header convention; validate Origin and require TLS outside loopback.
-- Enforce participant/session ownership, short-lived join authorization, per-owner capacity, monotonic expiry, replay-resistant event sequencing, and bounded control frames.
+- Enforce participant/session ownership, short-lived join authorization, per-owner capacity, monotonic expiry, replay-resistant client audio/control sequencing across reconnects, protocol version negotiation, and bounded control frames.
 - Keep audio and transcript content ephemeral by default; do not add persistence or telemetry containing raw audio/transcripts.
 - Expose explicit capability availability without claiming that a registered engine is healthy or verified.
 
@@ -97,7 +97,7 @@ The current M25 branch now contains the first end-to-end implementation slice:
 - Hardened cloud-processing consent: selecting `cloud_allowed` requires separate explicit consent from the creator and the invited participant; the session enforces the participant gate independently of the creator's choice.
 - Added a trusted speech-recognition → exact AGLI translation engine → speech-synthesis coordinator. It reuses the existing M23 voice registry and AGLI engine executor; it does not create a parallel provider stack. Local/cloud policy is checked across all four speech stages and the translation engine, not only the translator.
 - Added composition-time provider-backed AGLI translators for configured non-mock providers. Each adapter calls one exact provider/model with fallback disabled. Local/cloud engine profiles are server-composed; no client can register an engine or provider.
-- Added authenticated engine discovery, live-session create/join/get/close routes, and an authenticated TLS-protected two-party WebSocket transport with bounded audio frames, peer backpressure, event delivery, and periodic authentication revalidation.
+- Added authenticated engine discovery, live-session create/join/get/close routes, and an authenticated TLS-protected two-party WebSocket transport with bounded audio frames, peer backpressure, event delivery, and periodic authentication revalidation. Client audio frames now carry strictly monotonic 64-bit sequence numbers; the server rejects gaps/replays and preserves each participant's sequence cursor across transport reconnects. The protocol negotiates version 1 and returns the next expected client sequence.
 - Added Android and desktop live-session controls and push-to-talk audio transports. The invitation token is shown once to the session creator and must be shared explicitly. Both clients disclose that this path is microphone-based and does not intercept arbitrary SIM/PSTN calls.
 - Added a provider-neutral call-audio bridge contract and authenticated capability-discovery endpoint. No call-audio adapter is registered by default.
 - Expanded language metadata to include Hausa, Kanuri, Chinese, Yoruba, Swahili, Hindi, Portuguese, German, and Russian. These catalogue entries remain **registered metadata**, not proof that a configured speech/translation provider supports them.
@@ -107,7 +107,7 @@ The current M25 branch now contains the first end-to-end implementation slice:
 - The current pipeline is utterance-based push-to-talk: each bounded utterance is transcribed, translated, and synthesized. It is not yet simultaneous low-latency streaming speech-to-speech.
 - Configured AGLI model adapters currently declare English, Spanish, French, and Arabic. Other catalogue languages remain registered but unavailable for execution until a trusted engine explicitly declares and demonstrates support.
 - Provider profiles represent configured adapters, not measured live health or translation quality. A provider can still fail at runtime; there is no silent fallback.
-- Live session state and peer queues are process-local. Multi-worker deployment is not supported without sticky routing or shared session/cancellation coordination.
+- Live session state and peer queues are process-local. Multi-worker deployment is not supported without sticky routing or shared session/cancellation coordination. Client-to-server audio/control sequencing is enforced per participant, including reconnects; server-to-client event sequencing and durable cross-worker ordering are still outstanding.
 - A trusted call-audio bridge contract, empty composition-owned registry, and authenticated capability-discovery route now exist. No VoIP, platform-dialer, carrier, or SIM bridge is registered; network/VoIP routing integration and approved platform/carrier adapters remain outstanding. Direct arbitrary cellular/SIM call audio is not implemented and cannot be assumed available to an ordinary Android app.
 - Real-time latency, echo cancellation, acoustic feedback, headset/speaker switching, and physical-device behavior have not been measured or accepted.
 - Tests have been authored for session, consent, ownership, API, and pipeline boundaries, but have **not been run**. All CI, emulator, physical-device, and deployment acceptance remains deferred.
