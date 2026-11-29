@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from backend.app.persistence.contracts import DatabaseProtocol
+from backend.app.persistence.validation import validate_personal_payload
 
 _TOOL_ID = re.compile(r"^[a-z][a-z0-9_.:-]{1,95}$")
 _NODE_ID = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$")
@@ -554,10 +555,18 @@ class AdvancedAutomationRepository:
 
     def review_agent_proposal(self, owner_id: str, proposal_id: str, *,
                               decision: str, confirmed: bool) -> dict:
+        """Atomically review a proposal and, on approval, create exactly one draft.
+
+        The proposal row is the serialization point. BEGIN IMMEDIATE prevents
+        concurrent reviewers from creating competing workflows. The unique,
+        immutable workflow_id binding makes successful approval retries return
+        the same draft rather than creating another one.
+        """
         if decision not in {"approve", "reject"}:
             raise ValueError("Unsupported proposal decision")
         if decision == "approve" and confirmed is not True:
             raise PermissionError("Explicit owner confirmation is required")
+
         with self.database.transaction(immediate=True):
             row = self.database.connect().execute(
                 "SELECT * FROM automation_agent_proposals WHERE id=? AND user_id=?",
@@ -565,34 +574,89 @@ class AdvancedAutomationRepository:
             ).fetchone()
             if row is None:
                 raise LookupError("Agent workflow proposal not found")
-            if row["status"] != "pending_owner_review":
-                raise ValueError("Proposal has already been reviewed")
-            proposal = json.loads(row["proposal_json"])
-            status = "approved" if decision == "approve" else "rejected"
-            self.database.connect().execute(
-                "UPDATE automation_agent_proposals SET status=?,reviewed_at=? WHERE id=? AND user_id=?",
-                (status, _now(), proposal_id, owner_id),
-            )
-        if decision == "approve":
-            try:
-                return self.create_graph_workflow(
-                    owner_id, name=proposal["name"], description=proposal["description"],
-                    trigger_type=proposal["trigger_type"], trigger=proposal["trigger"],
-                    graph=proposal["graph"],
-                )
-            except Exception:
-                # Capacity/database failures must not strand a proposal in an
-                # approved state when no corresponding workflow was created.
-                with self.database.transaction(immediate=True):
+
+            # A repeated approval is safe and returns the already-bound draft.
+            if row["status"] == "approved" and row["workflow_id"] and decision == "approve":
+                workflow_id = row["workflow_id"]
+            else:
+                if row["status"] != "pending_owner_review":
+                    raise ValueError("Proposal has already been reviewed")
+                if decision == "reject":
                     self.database.connect().execute(
                         """UPDATE automation_agent_proposals
-                           SET status='pending_owner_review',reviewed_at=NULL
-                           WHERE id=? AND user_id=? AND status='approved'""",
-                        (proposal_id, owner_id),
+                           SET status='rejected',reviewed_at=?
+                           WHERE id=? AND user_id=? AND status='pending_owner_review'""",
+                        (_now(), proposal_id, owner_id),
                     )
-                raise
-        return self.get_agent_proposal(owner_id, proposal_id)
+                    workflow_id = None
+                else:
+                    proposal = json.loads(row["proposal_json"])
+                    normalized = validate_action_graph(proposal["graph"])
+                    validate_personal_payload({
+                        "name": proposal["name"],
+                        "description": proposal["description"],
+                    })
+                    validate_personal_payload(proposal["name"])
+                    validate_personal_payload(proposal["description"])
+                    trigger_type = proposal["trigger_type"]
+                    trigger = proposal["trigger"]
+                    steps = [f"{node['id']}: {node['tool_id']}" for node in normalized["nodes"]]
+                    if len(steps) < 1 or len(steps) > 20:
+                        raise ValueError("Workflow step count is invalid")
 
+                    owner = self.database.connect().execute(
+                        "SELECT id FROM users WHERE id=? AND deleted_at IS NULL",
+                        (owner_id,),
+                    ).fetchone()
+                    if owner is None:
+                        raise LookupError("Owner account not found")
+                    count = self.database.connect().execute(
+                        "SELECT COUNT(*) AS count FROM automation_workflows WHERE user_id=?",
+                        (owner_id,),
+                    ).fetchone()["count"]
+                    if count >= 50:
+                        raise ValueError("Workflow limit reached for this account")
+
+                    workflow_id = str(uuid.uuid4())
+                    now = _now()
+                    self.database.connect().execute(
+                        """INSERT INTO automation_workflows
+                           (id,user_id,name,description,trigger_type,trigger_json,steps_json,
+                            status,next_run_at,last_run_at,created_at,updated_at)
+                           VALUES (?,?,?,?,?,?,?,'draft',NULL,NULL,?,?)""",
+                        (workflow_id, owner_id, proposal["name"].strip(),
+                         proposal["description"].strip(), trigger_type, _json(trigger),
+                         _json(steps), now, now),
+                    )
+                    graph_json = _json(normalized)
+                    self.database.connect().execute(
+                        """INSERT INTO automation_workflow_graphs
+                           (workflow_id,user_id,graph_json,graph_digest,created_at)
+                           VALUES (?,?,?,?,?)""",
+                        (workflow_id, owner_id, graph_json,
+                         hashlib.sha256(graph_json.encode("utf-8")).hexdigest(), now),
+                    )
+                    self.automations._event(
+                        owner_id, workflow_id, "workflow.created",
+                        {"trigger_type": trigger_type, "step_count": len(steps)},
+                    )
+                    self._event(
+                        owner_id, workflow_id, "workflow.graph_created",
+                        {"node_count": len(normalized["nodes"])},
+                    )
+                    updated = self.database.connect().execute(
+                        """UPDATE automation_agent_proposals
+                           SET status='approved',reviewed_at=?,workflow_id=?
+                           WHERE id=? AND user_id=? AND status='pending_owner_review'
+                             AND workflow_id IS NULL""",
+                        (now, workflow_id, proposal_id, owner_id),
+                    )
+                    if updated.rowcount != 1:
+                        raise ValueError("Proposal review changed while approval was being committed")
+
+        approved = self.get_agent_proposal(owner_id, proposal_id)
+        workflow = self.get_graph(owner_id, workflow_id)["workflow"] if workflow_id else None
+        return {"proposal": approved, "workflow": workflow}
     def grant_trigger_consent(self, owner_id: str, *, source_type: str,
                               source_id: str, scopes: list[str], consent_version: str,
                               workflow_id: str | None = None) -> dict:
