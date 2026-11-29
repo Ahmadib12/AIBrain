@@ -9,6 +9,8 @@ import retrofit2.http.PATCH
 import retrofit2.http.DELETE
 import retrofit2.http.Path
 import retrofit2.http.Query
+import retrofit2.http.PUT
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonElement
 
 interface AIBrainApi {
@@ -234,6 +236,62 @@ interface AIBrainApi {
         @Header("Authorization") authorization: String,
         @Path("memoryId") memoryId: String,
     ): Map<String, JsonElement>
+    @POST("/api/v1/automation/graphs/workflows")
+    suspend fun createAutomationGraphWorkflow(
+        @Header("Authorization") authorization: String,
+        @Body request: AutomationGraphWorkflowRequest,
+    ): JsonObject
+
+    @GET("/api/v1/automation/graphs/workflows/{workflowId}")
+    suspend fun automationGraphWorkflow(
+        @Header("Authorization") authorization: String,
+        @Path("workflowId") workflowId: String,
+    ): JsonObject
+
+    @POST("/api/v1/automation/runs/{runId}/prepare")
+    suspend fun prepareAutomationRun(
+        @Header("Authorization") authorization: String,
+        @Path("runId") runId: String,
+    ): JsonObject
+
+    @GET("/api/v1/automation/runs/{runId}/steps")
+    suspend fun automationRunSteps(
+        @Header("Authorization") authorization: String,
+        @Path("runId") runId: String,
+    ): JsonObject
+
+    @POST("/api/v1/automation/runs/{runId}/steps/{nodeId}/authorization-request")
+    suspend fun requestAutomationStepAuthorization(
+        @Header("Authorization") authorization: String,
+        @Path("runId") runId: String,
+        @Path("nodeId") nodeId: String,
+    ): JsonObject
+
+    @POST("/api/v1/automation/trigger-consents")
+    suspend fun createAutomationTriggerConsent(
+        @Header("Authorization") authorization: String,
+        @Body request: AutomationTriggerConsentRequest,
+    ): JsonObject
+
+    @POST("/api/v1/automation/trigger-events")
+    suspend fun submitAutomationTriggerEvent(
+        @Header("Authorization") authorization: String,
+        @Body request: AutomationTriggerEventRequest,
+    ): JsonObject
+
+    @PUT("/api/v1/automation/sync")
+    suspend fun syncAutomationState(
+        @Header("Authorization") authorization: String,
+        @Body request: AutomationEncryptedSyncRequest,
+    ): JsonObject
+
+    @GET("/api/v1/automation/sync/{deviceId}/{collection}")
+    suspend fun readAutomationState(
+        @Header("Authorization") authorization: String,
+        @Path("deviceId") deviceId: String,
+        @Path("collection") collection: String,
+    ): JsonObject
+
 }
 
 @kotlinx.serialization.Serializable
