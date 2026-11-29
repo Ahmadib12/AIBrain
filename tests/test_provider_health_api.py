@@ -1,3 +1,5 @@
+import asyncio
+
 from fastapi.testclient import TestClient
 
 from backend.app.app_state import get_app_state
@@ -21,7 +23,7 @@ def test_provider_health_endpoint_exposes_only_safe_snapshot_fields():
     state.provider_health.register(
         "calendar", "calendar-adapter", "1.2", HealthyProbe()
     )
-    snapshot = __import__("asyncio").run(state.provider_health.check("calendar"))
+    snapshot = asyncio.run(state.provider_health.check("calendar"))
     with TestClient(app) as client:
         registered = client.post(
             "/api/v1/auth/register",
