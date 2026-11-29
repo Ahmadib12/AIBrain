@@ -185,3 +185,12 @@ data class StreamChunkApi(
     val provider_id: String? = null,
     val model_id: String? = null,
 )
+
+
+@Serializable
+data class ConversationTurn(
+    val id: String,
+    val role: String,
+    val content: String,
+    val created_at: Long,
+)
