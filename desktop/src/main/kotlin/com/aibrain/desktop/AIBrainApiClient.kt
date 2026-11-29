@@ -233,6 +233,69 @@ class AIBrainApiClient(baseUrl: String) {
         return request("POST", "/api/v1/multi-agent/plans/$planId/cancel", token = token)
     }
 
+    data class DesktopDeviceSession(val deviceId: String, val accessToken: String)
+
+    /**
+     * Enrolls a desktop Ed25519 identity, proves possession, and returns a
+     * device-bound session. Account token is used only for enrollment; the
+     * returned token is required for encrypted collection key operations.
+     */
+    fun enrollDesktopDevice(
+        accountToken: String,
+        platform: String,
+        appVersion: String,
+        displayName: String?,
+        identity: DesktopDeviceIdentityVault.Identity,
+    ): DesktopDeviceSession {
+        require(platform in setOf("windows", "macos", "linux"))
+        require(appVersion.isNotBlank() && appVersion.length <= 50)
+        val enrollment = buildJsonObject {
+            put("platform", platform); put("app_version", appVersion)
+            if (!displayName.isNullOrBlank()) put("display_name", displayName.take(80))
+            put("public_key_fingerprint", identity.signingFingerprint)
+        }
+        val created = request("POST", "/api/v1/devices", enrollment, accountToken)
+        val deviceId = created["device_id"]?.jsonPrimitive?.content
+            ?: error("Device enrollment response did not contain an ID")
+        val publicKeyBody = buildJsonObject {
+            put("public_key_b64", identity.signingPublicKeyBase64)
+        }
+        request("PUT", "/api/v1/devices/$deviceId/key", publicKeyBody, accountToken)
+
+        fun prove(challengePath: String, verifyPath: String): JsonObject {
+            val challenge = request("POST", challengePath, token = accountToken)
+            val challengeId = challenge["challenge_id"]?.jsonPrimitive?.content
+                ?: error("Device proof challenge is incomplete")
+            val nonce = challenge["nonce"]?.jsonPrimitive?.content
+                ?: error("Device proof nonce is missing")
+            val message = challenge["message_b64"]?.jsonPrimitive?.content
+                ?: error("Device proof message is missing")
+            val signature = Base64.getEncoder().encodeToString(
+                identity.sign(Base64.getDecoder().decode(message)),
+            )
+            val body = buildJsonObject { put("nonce", nonce); put("signature_b64", signature) }
+            return request("POST", "$verifyPath?challenge_id=$challengeId", body, accountToken)
+        }
+
+        prove("/api/v1/devices/$deviceId/challenge", "/api/v1/devices/$deviceId/verify")
+        val sessionChallenge = request("POST", "/api/v1/devices/$deviceId/session/challenge", token = accountToken)
+        val challengeId = sessionChallenge["challenge_id"]?.jsonPrimitive?.content
+            ?: error("Device session challenge is incomplete")
+        val nonce = sessionChallenge["nonce"]?.jsonPrimitive?.content
+            ?: error("Device session nonce is missing")
+        val message = sessionChallenge["message_b64"]?.jsonPrimitive?.content
+            ?: error("Device session message is missing")
+        val signature = Base64.getEncoder().encodeToString(identity.sign(Base64.getDecoder().decode(message)))
+        val proof = buildJsonObject { put("nonce", nonce); put("signature_b64", signature) }
+        val session = request(
+            "POST", "/api/v1/devices/$deviceId/session/verify?challenge_id=$challengeId",
+            proof, accountToken,
+        )
+        val deviceToken = session["access_token"]?.jsonPrimitive?.content
+            ?.takeIf { it.isNotBlank() } ?: error("Device-bound session was not issued")
+        return DesktopDeviceSession(deviceId, deviceToken)
+    }
+
     fun registerAutomationEncryptionKey(
         token: String, ownerId: String, deviceId: String,
         x25519PublicKeyBase64: String, enrolledEd25519PrivateKey: PrivateKey,
