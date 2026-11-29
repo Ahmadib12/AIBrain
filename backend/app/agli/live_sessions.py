@@ -129,6 +129,7 @@ class _Participant:
     cloud_processing_consent_at: datetime | None
     outbound: asyncio.Queue = field(default_factory=lambda: asyncio.Queue(maxsize=16))
     connected: bool = False
+    connection_token: str | None = None
     utterances: int = 0
     last_client_sequence: int = 0
     last_server_sequence: int = 0
@@ -343,6 +344,7 @@ class LiveTranslationSessionManager:
             if participant.connected:
                 raise LiveTranslationError("Participant already has an active transport")
             participant.connected = True
+            participant.connection_token = secrets.token_urlsafe(32)
             if peer.connected:
                 try:
                     peer.outbound.put_nowait({
@@ -351,10 +353,11 @@ class LiveTranslationSessionManager:
                     })
                 except asyncio.QueueFull:
                     participant.connected = False
+                    participant.connection_token = None
                     raise LiveTranslationError("Participant notification queue is full") from None
             return participant, peer
 
-    def next_server_sequence(self, user_id: str, session_id: UUID) -> int:
+    def next_server_sequence(self, user_id: str, session_id: UUID, connection_token: str | None = None) -> int:
         """Allocate the next ordered outbound event/audio sequence for a participant.
 
         Terminal session notifications must remain sequenceable after consent revocation
@@ -365,10 +368,12 @@ class LiveTranslationSessionManager:
             participant = session.participants.get(user_id) if session is not None else None
             if participant is None:
                 raise LiveTranslationError("Live translation session was not found")
+            if connection_token is not None and not self._owns_connection(participant, connection_token):
+                raise LiveTranslationError("Transport attachment is stale")
             participant.last_server_sequence += 1
             return participant.last_server_sequence
 
-    def accept_client_sequence(self, user_id: str, session_id: UUID, sequence: int) -> int:
+    def accept_client_sequence(self, user_id: str, session_id: UUID, sequence: int, connection_token: str | None = None) -> int:
         """Accept exactly the next frame sequence; reject replay, gaps, and stale reconnects."""
         if not isinstance(sequence, int) or isinstance(sequence, bool) or sequence < 1:
             raise LiveTranslationError("Invalid client frame sequence")
@@ -377,6 +382,8 @@ class LiveTranslationSessionManager:
             participant = session.participants.get(user_id)
             if participant is None or not participant.connected:
                 raise LiveTranslationError("Participant is not connected")
+            if connection_token is not None and not self._owns_connection(participant, connection_token):
+                raise LiveTranslationError("Transport attachment is stale")
             if sequence != participant.last_client_sequence + 1:
                 raise LiveTranslationError("Client frame sequence is stale or out of order")
             participant.last_client_sequence = sequence
@@ -419,23 +426,28 @@ class LiveTranslationSessionManager:
                 if not task.done():
                     task.cancel()
 
-    def begin_utterance(self, user_id: str, session_id: UUID) -> None:
+    def begin_utterance(self, user_id: str, session_id: UUID, connection_token: str | None = None) -> None:
         """Apply a hard per-participant utterance quota for each live session."""
         with self._lock:
             session = self._active(session_id)
             participant = session.participants.get(user_id)
             if participant is None or not participant.connected:
                 raise LiveTranslationError("Participant is not connected")
+            if connection_token is not None and not self._owns_connection(participant, connection_token):
+                raise LiveTranslationError("Transport attachment is stale")
             if participant.utterances >= 120:
                 raise LiveTranslationError("Participant utterance quota is exhausted")
             participant.utterances += 1
 
-    def detach(self, user_id: str, session_id: UUID) -> None:
+    def detach(self, user_id: str, session_id: UUID, connection_token: str | None = None) -> None:
         with self._lock:
             session = self._sessions.get(session_id)
             if session is not None and user_id in session.participants:
                 participant = session.participants[user_id]
+                if connection_token is not None and not self._owns_connection(participant, connection_token):
+                    return
                 participant.connected = False
+                participant.connection_token = None
                 self._cancel_pipeline_tasks_locked(session_id, user_id)
                 # Never replay queued transcript/audio/control events into a new
                 # transport after reconnect. Sequence cursors remain monotonic.
@@ -445,7 +457,7 @@ class LiveTranslationSessionManager:
                     except asyncio.QueueEmpty:
                         break
 
-    async def publish_to_peer(self, user_id: str, session_id: UUID, event: dict) -> None:
+    async def publish_to_peer(self, user_id: str, session_id: UUID, event: dict, connection_token: str | None = None) -> None:
         # Queue insertion is deliberately non-blocking and occurs under the same
         # lock as detach(). This closes the check-then-await race where an event
         # could be enqueued after detach had drained the queue.
@@ -454,6 +466,8 @@ class LiveTranslationSessionManager:
             participant = session.participants.get(user_id)
             if participant is None:
                 raise LiveTranslationError("Live translation session was not found")
+            if connection_token is not None and not self._owns_connection(participant, connection_token):
+                raise LiveTranslationError("Transport attachment is stale")
             peer = next((p for uid, p in session.participants.items() if uid != user_id), None)
             if peer is None or not peer.connected:
                 raise LiveTranslationError("The other participant is not connected")
@@ -498,6 +512,14 @@ class LiveTranslationSessionManager:
                     self._notify_closed(session)
                     closed += 1
         return closed
+
+    @staticmethod
+    def _owns_connection(participant: _Participant, connection_token: str) -> bool:
+        return bool(
+            participant.connected
+            and participant.connection_token is not None
+            and secrets.compare_digest(participant.connection_token, connection_token)
+        )
 
     def _active(self, session_id: UUID) -> _LiveSession:
         session = self._sessions.get(session_id)
