@@ -141,6 +141,7 @@ private class DesktopWindow : JFrame("AIBrain") {
         leftActions.add(JButton("Plans").apply { addActionListener { manageMultiAgentPlans() } })
         leftActions.add(JButton("Memory").apply { addActionListener { managePersonalMemory() } })
         leftActions.add(JButton("Security").apply { addActionListener { manageSecurity() } })
+        leftActions.add(JButton("Devices & sync").apply { addActionListener { manageDeviceContinuity() } })
         controls.add(leftActions, BorderLayout.WEST)
         controls.add(composer, BorderLayout.CENTER)
         controls.add(JButton("Send").apply { addActionListener { sendMessage() } }, BorderLayout.EAST)
@@ -895,6 +896,142 @@ private class DesktopWindow : JFrame("AIBrain") {
         }.start()
     }
 
+    private fun manageDeviceContinuity() {
+        val accountToken = token
+        val client = api
+        if (accountToken == null || client == null) {
+            showError(IllegalStateException("Sign in before managing device continuity")); return
+        }
+        val phraseField = JPasswordField()
+        val prompt = JPanel(BorderLayout(8, 8)).apply {
+            add(JLabel("Device identity vault passphrase (16+ characters)"), BorderLayout.NORTH)
+            add(phraseField, BorderLayout.CENTER)
+        }
+        if (JOptionPane.showConfirmDialog(this, prompt, "Unlock desktop device identity",
+                JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE) != JOptionPane.OK_OPTION) return
+        val identityPassphrase = phraseField.password
+        if (identityPassphrase.size < 16) {
+            identityPassphrase.fill(0.toChar())
+            showError(IllegalArgumentException("Use at least 16 characters for the device identity passphrase")); return
+        }
+        val requestEpoch = sessionEpoch
+        val identityPath = Path.of(System.getProperty("user.home"), ".aibrain", "device-identity.enc")
+        val identityVault = DesktopDeviceIdentityVault(identityPath)
+        val preferences = java.util.prefs.Preferences.userNodeForPackage(DesktopWindow::class.java)
+        val storedDeviceId = preferences.get("device_id", null)
+        status.text = "Preparing secure desktop device…"
+        Thread {
+            var identity: DesktopDeviceIdentityVault.Identity? = null
+            try {
+                identity = if (Files.exists(identityPath)) identityVault.load(identityPassphrase)
+                    else identityVault.create(identityPassphrase)
+                val deviceId = storedDeviceId?.let { existingId ->
+                    val owned = client.ownedDevices(accountToken)
+                    val current = owned.firstOrNull {
+                        it["device_id"]?.jsonPrimitive?.contentOrNull == existingId
+                    } ?: error("Stored desktop device is not present in this account")
+                    when (current["status"]?.jsonPrimitive?.contentOrNull) {
+                        "active", "pending" -> existingId
+                        else -> error("This desktop device was revoked; use a fresh device identity")
+                    }
+                }
+                val session = if (deviceId == null) {
+                    client.enrollDesktopDevice(
+                        accountToken,
+                        when {
+                            System.getProperty("os.name").lowercase().contains("win") -> "windows"
+                            System.getProperty("os.name").lowercase().contains("mac") -> "macos"
+                            else -> "linux"
+                        },
+                        "0.1.0", "AIBrain Desktop", identity,
+                    ) { createdId -> preferences.put("device_id", createdId) }
+                } else {
+                    val current = client.ownedDevices(accountToken).first {
+                        it["device_id"]?.jsonPrimitive?.contentOrNull == deviceId
+                    }
+                    if (current["status"]?.jsonPrimitive?.contentOrNull == "pending") {
+                        client.resumeDesktopDeviceEnrollment(accountToken, deviceId, identity)
+                    } else {
+                        client.createDesktopDeviceSession(accountToken, deviceId, identity)
+                    }
+                }
+                val ownerId = client.accountProfile(session.accessToken)["id"]?.jsonPrimitive?.content
+                    ?: error("Account ID unavailable")
+                client.registerDesktopAutomationEncryptionKey(session, ownerId, identity)
+                val deviceRows = client.ownedDevices(session.accessToken)
+                SwingUtilities.invokeLater {
+                    if (!isCurrentSession(accountToken, requestEpoch)) return@invokeLater
+                    sessionEpoch++
+                    token = session.accessToken
+                    api = client
+                    status.text = "Desktop device enrolled; encrypted sync identity registered"
+                    showDesktopDeviceList(client, session.accessToken, session.deviceId, deviceRows)
+                }
+            } catch (error: Throwable) {
+                SwingUtilities.invokeLater {
+                    if (isCurrentSession(accountToken, requestEpoch)) {
+                        status.text = "Desktop device setup failed"
+                        showError(error)
+                    }
+                }
+            } finally {
+                identityPassphrase.fill(0.toChar())
+                identity?.destroy()
+            }
+        }.start()
+    }
+
+    private fun showDesktopDeviceList(
+        client: AIBrainApiClient,
+        deviceToken: String,
+        currentDeviceId: String,
+        devices: List<JsonObject>,
+    ) {
+        val rows = devices.map { item ->
+            val id = item["device_id"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val name = item["display_name"]?.jsonPrimitive?.contentOrNull ?: "Device"
+            val platform = item["platform"]?.jsonPrimitive?.contentOrNull ?: "unknown"
+            val state = item["status"]?.jsonPrimitive?.contentOrNull ?: "unknown"
+            DeviceRow(id, state == "active", "$name · $platform · $state" + if (id == currentDeviceId) " · THIS DEVICE" else "")
+        }
+        val list = JList(rows.toTypedArray()).apply { selectionMode = ListSelectionModel.SINGLE_SELECTION }
+        val panel = JPanel(BorderLayout(8, 8)).apply {
+            add(JLabel("Revoking a device blocks server access, but cannot erase keys or plaintext already copied to it."), BorderLayout.NORTH)
+            add(JScrollPane(list), BorderLayout.CENTER)
+            preferredSize = java.awt.Dimension(680, 380)
+        }
+        val choice = JOptionPane.showOptionDialog(this, panel, "Enrolled devices",
+            JOptionPane.DEFAULT_OPTION, JOptionPane.PLAIN_MESSAGE, null,
+            arrayOf("Revoke selected device", "Close"), "Close")
+        if (choice != 0) return
+        val selected = list.selectedValue
+        if (selected == null || !selected.active) {
+            showError(IllegalArgumentException("Select an active device first")); return
+        }
+        if (JOptionPane.showConfirmDialog(this, "Revoke ${selected.label}?",
+                "Confirm device revocation", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE) != JOptionPane.YES_OPTION) return
+        val requestEpoch = sessionEpoch
+        Thread {
+            try {
+                client.revokeOwnedDevice(deviceToken, selected.id)
+                SwingUtilities.invokeLater {
+                    if (!isCurrentSession(deviceToken, requestEpoch)) return@invokeLater
+                    if (selected.id == currentDeviceId) {
+                        token = null; api = null; sessionEpoch++
+                        runCatching { vault.clear() }
+                        status.text = "This desktop device was revoked; sign in on an active device"
+                    } else {
+                        status.text = "Selected device revoked"
+                        showDesktopDeviceList(client, deviceToken, currentDeviceId,
+                            client.ownedDevices(deviceToken))
+                    }
+                }
+            } catch (error: Throwable) {
+                SwingUtilities.invokeLater { if (isCurrentSession(deviceToken, requestEpoch)) showError(error) }
+            }
+        }.start()
+    }
+
     private fun manageSecurity() {
         val currentToken = token
         val client = api
@@ -1274,6 +1411,8 @@ private class DesktopWindow : JFrame("AIBrain") {
     private data class AgentRole(val id: String, val name: String) { override fun toString() = name }
     private data class PlanRow(val plan: JsonObject, val label: String) { override fun toString() = label }
     private data class MemoryRow(val id: String, val label: String) { override fun toString() = label }
+    private data class DeviceRow(val id: String, val active: Boolean, val label: String) { override fun toString() = label }
+
     private data class PasskeyRow(val id: String, val active: Boolean, val label: String) { override fun toString() = label }
     private data class SessionRow(val ref: String, val current: Boolean, val label: String)
 
