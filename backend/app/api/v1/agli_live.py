@@ -368,11 +368,14 @@ async def live_translation_stream(websocket: WebSocket, session_id: UUID) -> Non
             "protocol_version": 1,
         }:
             raise LiveTranslationPipelineError("Invalid start frame")
+        ready_sequence = state.agli_live_sessions.next_server_sequence(user["id"], session_id)
         await websocket.send_json({
             "type": "ready" if _peer.connected else "waiting",
             "audio_format": _AUDIO_INPUT_FORMAT,
             "protocol_version": 1,
+            "event_sequence": ready_sequence,
             "next_client_sequence": participant.last_client_sequence + 1,
+            "next_server_event_sequence": participant.last_server_sequence + 1,
         })
 
         coordinator = LiveTranslationCoordinator(
@@ -448,15 +451,19 @@ async def live_translation_stream(websocket: WebSocket, session_id: UUID) -> Non
                     if current_owner.get("id") != user.get("id"):
                         await websocket.close(code=4401, reason="Authentication expired")
                         return
-                    await websocket.send_json({"type": "session.ping"})
+                    sequence = state.agli_live_sessions.next_server_sequence(user["id"], session_id)
+                    await websocket.send_json({"type": "session.ping", "event_sequence": sequence})
                     continue
+                sequence = state.agli_live_sessions.next_server_sequence(user["id"], session_id)
                 if event.get("type") == "audio.chunk":
+                    framed_audio = struct.pack(">Q", sequence) + event["bytes"]
                     await asyncio.wait_for(
-                        websocket.send_bytes(event["bytes"]), timeout=30.0
+                        websocket.send_bytes(framed_audio), timeout=30.0
                     )
                 else:
+                    sequenced_event = {**event, "event_sequence": sequence}
                     await asyncio.wait_for(
-                        websocket.send_json(event), timeout=10.0
+                        websocket.send_json(sequenced_event), timeout=10.0
                     )
                 if event.get("type") == "session.closed":
                     return
