@@ -384,6 +384,29 @@ class AIBrainApiClient(baseUrl: String) {
         return request("PUT", "/api/v1/automation/sync", body, token)
     }
 
+    data class AutomationSyncConflictSnapshot(
+        val version: Long, val encryptionEpoch: Long, val plaintext: ByteArray,
+    )
+
+    fun loadAutomationSyncConflictForReview(
+        token: String, ownerId: String, deviceId: String, collection: String,
+        collectionKey: ByteArray,
+    ): AutomationSyncConflictSnapshot {
+        val remote = readEncryptedAutomationCollection(token, deviceId, collection)
+        val version = remote["version"]?.jsonPrimitive?.longOrNull
+            ?: error("Remote sync version is missing")
+        val epoch = remote["encryption_epoch"]?.jsonPrimitive?.longOrNull
+            ?: error("Remote sync epoch is missing")
+        val ciphertext = remote["ciphertext_b64"]?.jsonPrimitive?.content
+            ?: error("Remote encrypted collection is unavailable")
+        val digest = remote["ciphertext_sha256"]?.jsonPrimitive?.content
+            ?: error("Remote ciphertext digest is missing")
+        val plaintext = DesktopAutomationCrypto.decryptSyncPayload(
+            ciphertext, digest, collectionKey, ownerId, collection, epoch,
+        )
+        return AutomationSyncConflictSnapshot(version, epoch, plaintext)
+    }
+
     fun readEncryptedAutomationCollection(token: String, deviceId: String, collection: String): JsonObject =
         request("GET", "/api/v1/automation/sync/$deviceId/$collection", token = token)
 
