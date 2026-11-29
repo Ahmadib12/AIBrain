@@ -77,6 +77,24 @@ async def list_models(
     ]
 
 
+@router.get("/catalog", response_model=dict)
+async def user_provider_catalog(
+    _user: dict = Depends(get_current_user),
+) -> dict:
+    """Expose only enabled provider choices to an authenticated app session."""
+    return {
+        "providers": [
+            {
+                "id": provider.id,
+                "name": provider.name,
+                "models": list(provider.models),
+                "capabilities": list(provider.capabilities),
+            }
+            for provider in provider_router.registry.enabled()
+        ]
+    }
+
+
 @router.post("/chat/stream")
 async def chat_stream(
     request: ChatRequest,
