@@ -389,7 +389,11 @@ class AdvancedAutomationRepository:
                  AND EXISTS (
                      SELECT 1 FROM automation_run_steps s
                      WHERE s.user_id=r.user_id AND s.run_id=r.id
-                       AND s.status NOT IN ('completed','failed','blocked','cancelled')
+                       AND (
+                           s.status NOT IN ('completed','failed','cancelled')
+                           OR (s.status='blocked' AND s.tool_request_id IS NULL
+                               AND s.deadline_at IS NULL)
+                       )
                  )
                ORDER BY r.created_at,r.id LIMIT ?""",
             (limit,),
