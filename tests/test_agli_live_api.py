@@ -16,6 +16,7 @@ def _register_fake_voice_provider() -> None:
             provider_id="agli-test",
             speech_to_text=True,
             text_to_speech=True,
+            local_processing=True,
             supported_languages=("en", "fr"),
             supported_audio_formats=("pcm_s16le_16000_mono",),
             supported_output_audio_formats=("pcm_s16le_24000_mono",),
