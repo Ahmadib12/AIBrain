@@ -11,6 +11,9 @@ import retrofit2.http.Query
 import kotlinx.serialization.json.JsonElement
 
 interface AIBrainApi {
+    @POST("/api/v1/auth/register")
+    suspend fun register(@Body request: RegisterRequest): Map<String, JsonElement>
+
     @POST("/api/v1/auth/login")
     suspend fun login(@Body request: LoginRequest): AuthResponse
 
