@@ -1,0 +1,109 @@
+from uuid import uuid4
+
+from fastapi.testclient import TestClient
+
+from backend.app.agli.contracts import EngineExecutionLocation
+from backend.app.agli.schemas import LanguageCapability
+from backend.app.app_state import get_app_state
+from backend.app.voice.contracts import VoiceProviderCapabilities
+from backend.app.voice.testing import FakeSpeechToTextProvider, FakeTextToSpeechProvider
+
+
+def _register_fake_voice_provider() -> None:
+    state = get_app_state()
+    state.voice_providers.register(
+        VoiceProviderCapabilities(
+            provider_id="agli-test",
+            speech_to_text=True,
+            text_to_speech=True,
+            supported_languages=("en", "fr"),
+            supported_audio_formats=("pcm_s16le_16000_mono",),
+            supported_output_audio_formats=("pcm_s16le_24000_mono",),
+        ),
+        speech_to_text=FakeSpeechToTextProvider("Hello"),
+        text_to_speech=FakeTextToSpeechProvider(),
+    )
+
+
+def test_agli_engine_discovery_requires_authentication(client: TestClient) -> None:
+    response = client.get("/api/v1/agli/engines")
+    assert response.status_code == 401
+
+
+def test_live_translation_create_and_join_require_separate_consent(
+    client: TestClient,
+    auth_headers: dict[str, str],
+) -> None:
+    _register_fake_voice_provider()
+    state = get_app_state()
+    profile = next(
+        item
+        for item in state.agli_engines.list_profiles()
+        if item.capability == LanguageCapability.TEXT_TRANSLATION
+        and item.execution_location == EngineExecutionLocation.LOCAL
+    )
+    request = {
+        "source_language": "en",
+        "target_language": "fr",
+        "translation_engine_id": profile.engine_id,
+        "source_speech_provider_id": "agli-test",
+        "target_speech_provider_id": "agli-test",
+        "source_synthesis_provider_id": "agli-test",
+        "target_synthesis_provider_id": "agli-test",
+        "explicit_audio_consent": True,
+        "data_classification": "confidential",
+        "processing_preference": "local_only",
+    }
+    created = client.post(
+        "/api/v1/agli/live-sessions",
+        headers=auth_headers,
+        json=request,
+    )
+    assert created.status_code == 201
+    payload = created.json()
+    session_id = payload["session"]["session_id"]
+    invitation = payload["invitation_token"]
+    assert len(invitation) >= 32
+
+    guest_email = f"agli-live-{uuid4().hex}@example.com"
+    password = "strong-live-test-password"
+    registered = client.post(
+        "/api/v1/auth/register",
+        json={"email": guest_email, "password": password},
+    )
+    assert registered.status_code == 200
+    login = client.post(
+        "/api/v1/auth/login",
+        json={"email": guest_email, "password": password},
+    )
+    assert login.status_code == 200
+    guest_headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+    rejected = client.post(
+        f"/api/v1/agli/live-sessions/{session_id}/join",
+        headers=guest_headers,
+        json={
+            "invitation_token": invitation,
+            "explicit_audio_consent": False,
+        },
+    )
+    assert rejected.status_code == 404
+
+    joined = client.post(
+        f"/api/v1/agli/live-sessions/{session_id}/join",
+        headers=guest_headers,
+        json={
+            "invitation_token": invitation,
+            "explicit_audio_consent": True,
+            "explicit_cloud_processing_consent": False,
+        },
+    )
+    assert joined.status_code == 200
+    assert joined.json()["target_language"] == "fr"
+
+    closed = client.delete(
+        f"/api/v1/agli/live-sessions/{session_id}",
+        headers=auth_headers,
+    )
+    assert closed.status_code == 200
+    assert closed.json()["status"] == "closed"
