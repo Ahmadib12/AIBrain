@@ -29,6 +29,12 @@ memory review, and logout. Repository tests cover SSE fragments/errors,
 cancellation, expired sessions, logout during network failure, and explicit
 request recovery after an interrupted request.
 
+The debug APK packaging failure was reproduced as a Java heap-space failure in
+`PackageAndroidArtifact$IncrementalSplitterRunnable`. The Android build now
+uses a 1536 MB Gradle heap, a 768 MB Kotlin daemon, and one Gradle worker for
+bounded CI/emulator host memory use. No APK split or resource configuration was
+disabled to hide the failure.
+
 Run the same checks locally with an Android SDK and an API 35 emulator:
 
 ```bash

@@ -6,6 +6,10 @@ on:
       - feat/m21-android-client
   pull_request:
 
+concurrency:
+  group: android-m21-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
 jobs:
   android-unit-tests:
     runs-on: ubuntu-latest
