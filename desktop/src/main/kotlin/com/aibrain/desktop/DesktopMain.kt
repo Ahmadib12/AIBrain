@@ -103,6 +103,7 @@ private class DesktopWindow : JFrame("AIBrain") {
         leftActions.add(JButton("Multi-agent").apply { addActionListener { createMultiAgentPlan() } })
         leftActions.add(JButton("Plans").apply { addActionListener { manageMultiAgentPlans() } })
         leftActions.add(JButton("Memory").apply { addActionListener { managePersonalMemory() } })
+        leftActions.add(JButton("Security").apply { addActionListener { manageSecurity() } })
         controls.add(leftActions, BorderLayout.WEST)
         controls.add(composer, BorderLayout.CENTER)
         controls.add(JButton("Send").apply { addActionListener { sendMessage() } }, BorderLayout.EAST)
@@ -377,6 +378,110 @@ private class DesktopWindow : JFrame("AIBrain") {
         }.start()
     }
 
+    private fun manageSecurity() {
+        val currentToken = token
+        val client = api
+        if (currentToken == null || client == null) {
+            showError(IllegalStateException("Sign in before reviewing account security")); return
+        }
+        status.text = "Loading passkeys and security events…"
+        Thread {
+            try {
+                val keys = client.passkeys(currentToken)
+                val recovery = client.passkeyRecoveryStatus(currentToken)
+                val events = client.securityEvents(currentToken)
+                SwingUtilities.invokeLater { showSecurityManager(client, currentToken, keys, recovery, events) }
+            } catch (error: Throwable) {
+                if (error is SessionExpiredException) {
+                    token = null
+                    conversation.clear()
+                    vault.clear()
+                    SwingUtilities.invokeLater { status.text = "Session expired; sign in again" }
+                }
+                SwingUtilities.invokeLater { showError(error) }
+            }
+        }.start()
+    }
+
+    private fun showSecurityManager(
+        client: AIBrainApiClient,
+        currentToken: String,
+        keys: List<JsonObject>,
+        recovery: JsonObject,
+        events: List<JsonObject>,
+    ) {
+        val rows = keys.map { item ->
+            val id = item["id"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val name = item["name"]?.jsonPrimitive?.contentOrNull ?: "Unnamed passkey"
+            val device = item["device_type"]?.jsonPrimitive?.contentOrNull ?: "unknown device"
+            val created = item["created_at"]?.jsonPrimitive?.contentOrNull ?: "unknown"
+            val revoked = item["revoked_at"]?.jsonPrimitive?.contentOrNull
+            val state = if (revoked == null) "active" else "revoked"
+            PasskeyRow(id, revoked == null, name + " · " + device + " · " + state + " · " + created)
+        }
+        val activeEvents = events.take(15).map { item ->
+            val type = item["event_type"]?.jsonPrimitive?.contentOrNull ?: "security event"
+            val method = item["auth_method"]?.jsonPrimitive?.contentOrNull ?: "unknown method"
+            val whenAt = item["occurred_at"]?.jsonPrimitive?.contentOrNull ?: "unknown time"
+            type + " · " + method + " · " + whenAt
+        }
+        val recoveryRemaining = recovery["remaining"]?.jsonPrimitive?.intOrNull ?: 0
+        val summary = JTextArea(
+            "Registered passkeys: " + keys.size +
+            "\nUnused recovery codes: " + recoveryRemaining +
+            "\n\nRecent session security events:\n" + (activeEvents.joinToString("\n").ifBlank { "No recent events." }) +
+            "\n\nPasskey enrollment and sign-in require a WebAuthn authenticator ceremony and are not yet available in this desktop UI."
+        )
+        summary.isEditable = false
+        summary.lineWrap = true
+        summary.wrapStyleWord = true
+        val list = JList(rows.toTypedArray())
+        list.selectionMode = ListSelectionModel.SINGLE_SELECTION
+        val panel = JPanel(BorderLayout(8, 8))
+        panel.add(summary, BorderLayout.NORTH)
+        panel.add(JScrollPane(list), BorderLayout.CENTER)
+        panel.preferredSize = java.awt.Dimension(700, 440)
+        val options = arrayOf("Revoke selected active passkey", "Close")
+        val choice = JOptionPane.showOptionDialog(this, panel, "Account security",
+            JOptionPane.DEFAULT_OPTION, JOptionPane.PLAIN_MESSAGE, null, options, options[1])
+        if (choice == 0) {
+            val selected = list.selectedIndex
+            if (selected < 0 || !rows[selected].active) {
+                showError(IllegalArgumentException("Select an active passkey first")); return
+            }
+            val confirm = JOptionPane.showConfirmDialog(this,
+                "Revoke this passkey? Password reauthentication is required.",
+                "Confirm passkey revocation", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE)
+            if (confirm != JOptionPane.YES_OPTION) return
+            val passwordField = JPasswordField()
+            val entered = JOptionPane.showConfirmDialog(this, passwordField,
+                "Re-enter account password", JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE)
+            if (entered != JOptionPane.OK_OPTION) return
+            val password = passwordField.password
+            status.text = "Reauthenticating and revoking passkey…"
+            Thread {
+                try {
+                    client.revokePasskey(currentToken, rows[selected].id, password)
+                    SwingUtilities.invokeLater {
+                        status.text = "Passkey revoked"
+                        JOptionPane.showMessageDialog(this, "The selected passkey was revoked.")
+                        manageSecurity()
+                    }
+                } catch (error: Throwable) {
+                    if (error is SessionExpiredException) {
+                        token = null
+                        conversation.clear()
+                        vault.clear()
+                        SwingUtilities.invokeLater { status.text = "Session expired; sign in again" }
+                    }
+                    SwingUtilities.invokeLater { showError(error) }
+                } finally {
+                    password.fill('\u0000')
+                }
+            }.start()
+        }
+    }
+
     private fun managePersonalMemory() {
         val currentToken = token
         val client = api
@@ -634,6 +739,7 @@ private class DesktopWindow : JFrame("AIBrain") {
     private data class AgentRole(val id: String, val name: String) { override fun toString() = name }
     private data class PlanRow(val plan: JsonObject, val label: String) { override fun toString() = label }
     private data class MemoryRow(val id: String, val label: String) { override fun toString() = label }
+    private data class PasskeyRow(val id: String, val active: Boolean, val label: String) { override fun toString() = label }
     private data class SessionRow(val ref: String, val current: Boolean, val label: String)
 
     private fun sendMessage() {
