@@ -19,12 +19,22 @@ class VoiceController(context: Context) : RecognitionListener, TextToSpeech.OnIn
         private set
     var onTranscript: (String) -> Unit = {}
     var onError: (String) -> Unit = {}
+    var onListeningChanged: (Boolean) -> Unit = {}
+    val speechRecognitionAvailable: Boolean
+        get() = recognition != null
 
     init {
         recognition?.setRecognitionListener(this)
     }
 
     fun startListening(locale: Locale = Locale.getDefault()) {
+        val service = recognition
+        if (service == null) {
+            listening = false
+            onListeningChanged(false)
+            onError("Speech recognition is unavailable on this device")
+            return
+        }
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, locale.toLanguageTag())
@@ -32,11 +42,13 @@ class VoiceController(context: Context) : RecognitionListener, TextToSpeech.OnIn
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
         }
         listening = true
-        recognition?.startListening(intent)
+        onListeningChanged(true)
+        service.startListening(intent)
     }
 
     fun stopListening() {
         listening = false
+        onListeningChanged(false)
         recognition?.stopListening()
     }
 
@@ -65,6 +77,7 @@ class VoiceController(context: Context) : RecognitionListener, TextToSpeech.OnIn
     override fun onBufferReceived(buffer: ByteArray?) = Unit
     override fun onEndOfSpeech() {
         listening = false
+        onListeningChanged(false)
     }
     override fun onPartialResults(partialResults: Bundle?) {
         partialResults
@@ -74,6 +87,7 @@ class VoiceController(context: Context) : RecognitionListener, TextToSpeech.OnIn
     }
     override fun onResults(results: Bundle?) {
         listening = false
+        onListeningChanged(false)
         results
             ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
             ?.firstOrNull()
@@ -81,6 +95,7 @@ class VoiceController(context: Context) : RecognitionListener, TextToSpeech.OnIn
     }
     override fun onError(error: Int) {
         listening = false
+        onListeningChanged(false)
         onError("Speech recognition unavailable")
     }
     override fun onEvent(eventType: Int, params: Bundle?) = Unit

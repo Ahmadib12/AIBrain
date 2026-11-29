@@ -4,6 +4,8 @@ import android.content.Context
 import com.aibrain.BuildConfig
 import com.aibrain.data.AIBrainApi
 import com.aibrain.data.AIBrainRepository
+import com.aibrain.data.NetworkStatus
+import com.aibrain.data.PasskeyAuthenticator
 import com.aibrain.data.SessionStore
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
@@ -38,11 +40,14 @@ class AppContainer(context: Context) {
         .build()
 
     val sessionStore = SessionStore(context)
+    private val networkStatus = NetworkStatus(context)
     val api: AIBrainApi = retrofit.create(AIBrainApi::class.java)
+    val passkeyAuthenticator = PasskeyAuthenticator(api, sessionStore)
     val repository = AIBrainRepository(
         api,
         sessionStore,
         httpClient,
         BuildConfig.API_BASE_URL,
+        networkStatus.online,
     )
 }

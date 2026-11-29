@@ -2,12 +2,29 @@ package com.aibrain.data
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 
 @Serializable
 data class LoginRequest(val email: String, val password: String)
 
 @Serializable
 data class AuthResponse(val access_token: String, val user: Map<String, JsonElement>)
+
+@Serializable
+data class PasskeyAuthenticationOptionsRequest(val email: String)
+
+@Serializable
+data class PasskeyAuthenticationOptionsResponse(
+    val challenge_record_id: String,
+    val options: JsonObject,
+)
+
+@Serializable
+data class PasskeyAuthenticationVerifyRequest(
+    val email: String,
+    val challenge_record_id: String,
+    val assertion: JsonObject,
+)
 
 @Serializable
 data class ChatMessage(val role: String, val content: String)
@@ -49,6 +66,15 @@ data class CoordinationPlanRequest(
 )
 
 @Serializable
+data class AgentRole(
+    val role_id: String,
+    val name: String,
+    val description: String,
+    val required_capabilities: List<String> = emptyList(),
+    val preferred_capabilities: List<String> = emptyList(),
+)
+
+@Serializable
 data class CoordinationSubtaskResult(
     val id: String,
     val role_id: String,
@@ -80,7 +106,82 @@ data class MemoryCandidate(
     val confidence: Double,
     val importance: Double,
     val status: String,
+    val provenance: Map<String, JsonElement> = emptyMap(),
 )
 
 @Serializable
-data class StreamChunkApi(val content: String = "", val done: Boolean = false)
+data class MemoryRecord(
+    val id: String,
+    val memory_type: String,
+    val key: String,
+    val value: JsonElement,
+    val source: String,
+    val confidence: Double,
+    val status: String,
+    val expires_at: String? = null,
+    val created_at: String? = null,
+    val updated_at: String? = null,
+)
+
+@Serializable
+data class DigitalTwinRecord(
+    val memory_id: String,
+    val key: String,
+    val value: JsonElement,
+    val source: String,
+    val confidence: Double,
+    val record_kind: String,
+    val fact_status: String,
+)
+
+@Serializable
+data class DigitalTwinSnapshot(
+    val schema_version: Int,
+    val generated_at: String,
+    val consent_policy_version: Int,
+    val preferences: List<DigitalTwinRecord> = emptyList(),
+    val goals: List<DigitalTwinRecord> = emptyList(),
+    val projects: List<DigitalTwinRecord> = emptyList(),
+    val excluded_record_count: Int = 0,
+    val inferred_record_count: Int = 0,
+)
+
+@Serializable
+data class MemoryHistoryEntry(
+    val id: String,
+    val memory_id: String? = null,
+    val stable_identity: String? = null,
+    val device_id: String? = null,
+    val operation: String,
+    val version: Int,
+    val details: Map<String, JsonElement> = emptyMap(),
+    val created_at: String,
+)
+
+@Serializable
+data class MemorySyncChange(
+    val id: String,
+    val device_id: String,
+    val stable_identity: String,
+    val base_version: Int,
+    val version: Int,
+    val operation: String,
+    val payload: Map<String, JsonElement> = emptyMap(),
+    val created_at: String,
+    val reconciled_at: String? = null,
+)
+
+@Serializable
+data class StreamErrorApi(
+    val code: String? = null,
+    val message: String? = null,
+)
+
+@Serializable
+data class StreamChunkApi(
+    val content: String = "",
+    val done: Boolean = false,
+    val error: StreamErrorApi? = null,
+    val provider_id: String? = null,
+    val model_id: String? = null,
+)

@@ -1,0 +1,344 @@
+package com.aibrain.data
+
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
+import okhttp3.MediaType.Companion.toMediaType
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import retrofit2.HttpException
+import retrofit2.Retrofit
+import retrofit2.converter.kotlinx.serialization.asConverterFactory
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.JsonObject
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+
+class AIBrainRepositoryTest {
+    private lateinit var server: MockWebServer
+    private lateinit var storage: InMemorySessionStorage
+    private lateinit var repository: AIBrainRepository
+
+    @Before
+    fun setUp() {
+        server = MockWebServer()
+        server.start()
+        storage = InMemorySessionStorage()
+        storage.saveToken("session-token")
+        val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+        val api = Retrofit.Builder()
+            .baseUrl(server.url("/"))
+            .client(OkHttpClient())
+            .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+            .build()
+            .create(AIBrainApi::class.java)
+        repository = AIBrainRepository(
+            api = api,
+            sessionStore = storage,
+            httpClient = OkHttpClient(),
+            baseUrl = server.url("/").toString(),
+        )
+    }
+
+    @After
+    fun tearDown() {
+        server.close()
+    }
+
+    @Test
+    fun streaming_emits_fragments_and_waits_for_done_event() = runBlocking {
+        server.enqueue(
+            MockResponse()
+                .setHeader("Content-Type", "text/event-stream")
+                .setBody(
+                    "data: {\"content\":\"Hello \",\"provider_id\":\"mock\",\"model_id\":\"m\"}\n\n" +
+                        "data: {\"content\":\"world\",\"provider_id\":\"mock\",\"model_id\":\"m\"}\n\n" +
+                        "data: {\"content\":\"\",\"provider_id\":\"mock\",\"model_id\":\"m\",\"done\":true}\n\n",
+                ),
+        )
+
+        val events = repository.chatStream("Hi", null, null).toList()
+        assertEquals(listOf("Hello ", "world", ""), events.map { it.content })
+        assertEquals("mock", events.last().providerId)
+        assertEquals("m", events.last().modelId)
+        val request = server.takeRequest()
+        assertEquals("/api/v1/providers/chat/stream", request.path)
+        assertEquals("Bearer session-token", request.getHeader("Authorization"))
+        assertEquals("POST", request.method)
+    }
+
+    @Test
+    fun stream_error_event_is_not_silently_discarded() = runBlocking {
+        server.enqueue(
+            MockResponse()
+                .setHeader("Content-Type", "text/event-stream")
+                .setBody("data: {\"error\":{\"code\":\"PROVIDER_UNAVAILABLE\"}}\n\n"),
+        )
+
+        val error = assertThrows(
+            AIBrainRepository.ProviderStreamException::class.java,
+        ) {
+            runBlocking { repository.chatStream("Hi", null, null).toList() }
+        }
+        assertEquals("PROVIDER_UNAVAILABLE", error.errorCode)
+    }
+
+    @Test
+    fun stream_without_completion_is_a_protocol_failure() = runBlocking {
+        server.enqueue(
+            MockResponse()
+                .setHeader("Content-Type", "text/event-stream")
+                .setBody("data: {\"content\":\"partial\",\"provider_id\":\"mock\",\"model_id\":\"m\"}\n\n"),
+        )
+
+        assertThrows(AIBrainRepository.StreamProtocolException::class.java) {
+            runBlocking { repository.chatStream("Hi", null, null).toList() }
+        }
+    }
+
+    @Test
+    fun stream_cancellation_aborts_the_in_flight_http_call() = runBlocking {
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+        val job = launch {
+            repository.chatStream("Hi", null, null).toList()
+        }
+
+        val request = withContext(Dispatchers.IO) {
+            server.takeRequest(5, TimeUnit.SECONDS)
+        }
+        assertTrue("Expected streaming request to reach server", request != null)
+        job.cancelAndJoin()
+        assertTrue(job.isCancelled)
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun recovery_requires_a_new_user_request_and_does_not_retry_automatically() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(503))
+        try {
+            repository.chatStream("Hi", null, null).toList()
+            throw AssertionError("Expected HTTP failure")
+        } catch (_: AIBrainRepository.StreamHttpException) {
+            // The caller can explicitly start a new request after checking the failure.
+        }
+        assertEquals(1, server.requestCount)
+
+        server.enqueue(
+            MockResponse()
+                .setHeader("Content-Type", "text/event-stream")
+                .setBody("data: {\"provider_id\":\"mock\",\"model_id\":\"m\",\"done\":true}\n\n"),
+        )
+        val recovered = repository.chatStream("Hi", null, null).toList()
+        assertEquals(1, recovered.size)
+        assertTrue(recovered.single().done)
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test
+    fun unauthorized_authenticated_request_clears_session() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(401).setBody("""{"detail":"expired"}"""))
+
+        assertThrows(HttpException::class.java) {
+            runBlocking { repository.plans() }
+        }
+        assertNull(storage.token())
+    }
+
+    @Test
+    fun unauthorized_stream_clears_session() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(401))
+
+        assertThrows(AIBrainRepository.UnauthorizedException::class.java) {
+            runBlocking { repository.chatStream("Hi", null, null).toList() }
+        }
+        assertNull(storage.token())
+    }
+
+    @Test
+    fun invalid_login_does_not_store_a_session_token() = runBlocking {
+        storage.clear()
+        server.enqueue(MockResponse().setResponseCode(401).setBody("""{"detail":"invalid"}"""))
+
+        assertThrows(HttpException::class.java) {
+            runBlocking { repository.login("owner@example.com", "wrong-password") }
+        }
+        assertNull(storage.token())
+    }
+
+    @Test
+    fun passkey_challenge_and_verification_match_backend_contract() = runBlocking {
+        server.enqueue(
+            MockResponse().setBody(
+                """{"challenge_record_id":"challenge-1","options":{"challenge":"base64-challenge","rpId":"example.com","allowCredentials":[],"userVerification":"required"}}""",
+            ),
+        )
+        server.enqueue(
+            MockResponse().setBody(
+                """{"access_token":"passkey-token","user":{"id":"user-1","email":"owner@example.com"}}""",
+            ),
+        )
+        val challenge = PasskeyAuthenticationOptionsRequest("owner@example.com")
+        val api = Retrofit.Builder()
+            .baseUrl(server.url("/"))
+            .addConverterFactory(
+                Json { ignoreUnknownKeys = true }.asConverterFactory(
+                    "application/json".toMediaType(),
+                ),
+            )
+            .build()
+            .create(AIBrainApi::class.java)
+        val options = api.passkeyAuthenticationOptions(challenge)
+        val assertion = JsonObject(
+            mapOf(
+                "id" to Json.parseToJsonElement("\"credential-id\""),
+                "type" to Json.parseToJsonElement("\"public-key\""),
+                "response" to Json.parseToJsonElement(
+                    """{"clientDataJSON":"encoded","authenticatorData":"encoded","signature":"encoded"}""",
+                ),
+            ),
+        )
+        val verified = api.verifyPasskeyAuthentication(
+            PasskeyAuthenticationVerifyRequest(
+                email = "owner@example.com",
+                challenge_record_id = options.challenge_record_id,
+                assertion = assertion,
+            ),
+        )
+
+        assertEquals("challenge-1", options.challenge_record_id)
+        assertEquals("passkey-token", verified.access_token)
+        assertEquals(
+            "/api/v1/auth/passkeys/authentication/options",
+            server.takeRequest().path,
+        )
+        val verification = server.takeRequest()
+        assertEquals("/api/v1/auth/passkeys/authentication/verify", verification.path)
+        assertTrue(verification.body.readUtf8().contains("\"challenge_record_id\":\"challenge-1\""))
+    }
+
+    @Test
+    fun logout_clears_local_session_when_network_fails() = runBlocking {
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START))
+
+        assertThrows(IOException::class.java) {
+            runBlocking { repository.logout() }
+        }
+        assertNull(storage.token())
+        assertEquals("", storage.draft())
+    }
+
+    @Test
+    fun plan_creation_and_memory_decision_use_backend_contract_paths() = runBlocking {
+        server.enqueue(
+            MockResponse().setResponseCode(201).setBody(
+                """{"id":"plan-1","status":"planned","subtasks":[{"id":"sub-1","role_id":"research","title":"Research","goal":"Investigate","ordinal":0,"status":"pending","result":null}]}""",
+            ),
+        )
+        server.enqueue(
+            MockResponse().setBody(
+                """{"id":"candidate-1","candidate_type":"preference","key":"tone","value":"concise","source":"conversation","confidence":0.9,"importance":0.8,"status":"approved","provenance":{}}""",
+            ),
+        )
+
+        val plan = repository.createPlan("Research the topic")
+        val candidate = repository.resolveCandidate("candidate-1", approved = true)
+
+        assertEquals("planned", plan.status)
+        assertEquals("approved", candidate.status)
+        assertEquals("/api/v1/multi-agent/plans", server.takeRequest().path)
+        assertEquals(
+            """{"request":"Research the topic","subtasks":null,"max_concurrency":4}""",
+            server.takeRequest().body.readUtf8(),
+        )
+        val resolution = server.takeRequest()
+        assertEquals(
+            "/api/v1/personal/memory/candidates/candidate-1/resolve",
+            resolution.path,
+        )
+        assertEquals("""{"approved":true}""", resolution.body.readUtf8())
+    }
+
+    @Test
+    fun memory_correction_deletion_and_consent_revocation_use_actual_routes() = runBlocking {
+        server.enqueue(
+            MockResponse().setBody(
+                """{"id":"memory-1","memory_type":"preference","key":"tone","value":"updated","source":"owner","confidence":0.8,"status":"active"}""",
+            ),
+        )
+        server.enqueue(MockResponse().setBody("""{"deleted":true}"""))
+        server.enqueue(MockResponse().setBody("""{"status":"revoked","purged":true}"""))
+        server.enqueue(MockResponse().setBody("""{"retention_days":180}"""))
+
+        val updated = repository.updateMemory(
+            "memory-1",
+            Json.parseToJsonElement("\"updated\""),
+            confidence = 0.8,
+        )
+        val deleted = repository.deleteMemory("memory-1")
+        val revoked = repository.revokeMemoryConsent(purgeExisting = true)
+        val retention = repository.updateMemoryRetention(180)
+
+        assertEquals("updated", updated.value.jsonPrimitive.content)
+        assertEquals("true", deleted["deleted"]?.jsonPrimitive?.content)
+        assertEquals("revoked", revoked["status"]?.jsonPrimitive?.content)
+        assertEquals("180", retention["retention_days"]?.jsonPrimitive?.content)
+        val updateRequest = server.takeRequest()
+        assertEquals("PATCH", updateRequest.method)
+        assertEquals("/api/v1/personal/memory/memory-1", updateRequest.path)
+        val deleteRequest = server.takeRequest()
+        assertEquals("DELETE", deleteRequest.method)
+        assertEquals("/api/v1/personal/memory/memory-1", deleteRequest.path)
+        val consentRequest = server.takeRequest()
+        assertEquals("DELETE", consentRequest.method)
+        assertEquals(
+            "/api/v1/personal/memory/consent?purge_existing=true",
+            consentRequest.path,
+        )
+        val retentionRequest = server.takeRequest()
+        assertEquals("PATCH", retentionRequest.method)
+        assertEquals(
+            "/api/v1/personal/memory/consent/retention",
+            retentionRequest.path,
+        )
+        assertEquals("""{"retention_days":180}""", retentionRequest.body.readUtf8())
+    }
+}
+
+private class InMemorySessionStorage : SessionStorage {
+    private var accessToken: String? = null
+    private var localDraft: String = ""
+
+    override fun saveToken(token: String) {
+        accessToken = token
+    }
+
+    override fun token(): String? = accessToken
+
+    override fun clear() {
+        accessToken = null
+        localDraft = ""
+    }
+
+    override fun saveDraft(draft: String) {
+        localDraft = draft
+    }
+
+    override fun draft(): String = localDraft
+
+    override fun clearDraft() {
+        localDraft = ""
+    }
+}

@@ -4,7 +4,16 @@ import android.content.Context
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 
-class SessionStore(context: Context) {
+interface SessionStorage {
+    fun saveToken(token: String)
+    fun token(): String?
+    fun clear()
+    fun saveDraft(draft: String)
+    fun draft(): String
+    fun clearDraft()
+}
+
+class SessionStore(context: Context) : SessionStorage {
     private val masterKey = MasterKey.Builder(context)
         .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
         .build()
@@ -17,23 +26,27 @@ class SessionStore(context: Context) {
         EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
     )
 
-    fun saveToken(token: String) {
-        preferences.edit().putString(KEY_TOKEN, token).apply()
+    override fun saveToken(token: String) {
+        check(preferences.edit().putString(KEY_TOKEN, token).commit()) {
+            "Could not persist the authenticated session"
+        }
     }
 
-    fun token(): String? = preferences.getString(KEY_TOKEN, null)
+    override fun token(): String? = preferences.getString(KEY_TOKEN, null)
 
-    fun clear() {
-        preferences.edit().remove(KEY_TOKEN).clear().apply()
+    override fun clear() {
+        check(preferences.edit().clear().commit()) {
+            "Could not clear local session data"
+        }
     }
 
-    fun saveDraft(draft: String) {
+    override fun saveDraft(draft: String) {
         preferences.edit().putString(KEY_DRAFT, draft).apply()
     }
 
-    fun draft(): String = preferences.getString(KEY_DRAFT, "") ?: ""
+    override fun draft(): String = preferences.getString(KEY_DRAFT, "") ?: ""
 
-    fun clearDraft() {
+    override fun clearDraft() {
         preferences.edit().remove(KEY_DRAFT).apply()
     }
 

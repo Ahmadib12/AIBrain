@@ -2,7 +2,8 @@ package com.aibrain.ui
 
 import android.Manifest
 import android.app.Activity
-import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -11,13 +12,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -25,25 +29,61 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import android.content.pm.PackageManager
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.aibrain.data.AIBrainRepository
+import com.aibrain.data.AgentRole
 import com.aibrain.data.CoordinationPlan
+import com.aibrain.data.DigitalTwinRecord
 import com.aibrain.data.MemoryCandidate
+import com.aibrain.data.MemoryHistoryEntry
+import com.aibrain.data.MemoryRecord
+import com.aibrain.data.MemorySyncChange
+import com.aibrain.data.PasskeyAuthenticator
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.Json
 
 @Composable
-fun AIBrainNavigation(repository: AIBrainRepository) {
+fun AIBrainNavigation(
+    repository: AIBrainRepository,
+    passkeyAuthenticator: PasskeyAuthenticator? = null,
+) {
     val nav = rememberNavController()
     val scope = rememberCoroutineScope()
-    var selected by remember { mutableStateOf("conversation") }
-    val loggedIn = repository.sessionStore.token() != null
+    val backStackEntry by nav.currentBackStackEntryAsState()
+    val currentRoute = backStackEntry?.destination?.route
+    var loggedIn by remember { mutableStateOf(repository.sessionStore.token() != null) }
+    var loginNotice by remember { mutableStateOf<String?>(null) }
+    val passkeySignIn: (suspend (String, Activity) -> Unit)? =
+        passkeyAuthenticator?.let { authenticator ->
+            { email, activity ->
+                authenticator.authenticate(activity, email)
+                loggedIn = true
+                nav.navigate("conversation") {
+                    popUpTo("login") { inclusive = true }
+                }
+            }
+        }
+
+    fun navigateToLogin() {
+        loggedIn = false
+        nav.navigate("login") {
+            popUpTo(0) { inclusive = true }
+            launchSingleTop = true
+        }
+    }
     Column(modifier = Modifier.fillMaxSize()) {
         NavHost(
             navController = nav,
@@ -52,8 +92,12 @@ fun AIBrainNavigation(repository: AIBrainRepository) {
         ) {
             composable("login") {
                 LoginScreen(
+                    notice = loginNotice,
+                    onPasskey = passkeySignIn,
                     onLogin = { email, password ->
                         repository.login(email, password)
+                        loginNotice = null
+                        loggedIn = true
                         nav.navigate("conversation") {
                             popUpTo("login") { inclusive = true }
                         }
@@ -63,41 +107,74 @@ fun AIBrainNavigation(repository: AIBrainRepository) {
             composable("conversation") {
                 ConversationScreen(
                     repository = repository,
+                    onUnauthorized = ::navigateToLogin,
                     onLogout = {
                         scope.launch {
-                            repository.logout()
-                            nav.navigate("login") { popUpTo(0) { inclusive = true } }
+                            var remoteFailure = false
+                            try {
+                                repository.logout()
+                            } catch (error: Exception) {
+                                if (error is CancellationException) throw error
+                                if (repository.sessionStore.token() == null) {
+                                    remoteFailure = true
+                                } else {
+                                    loginNotice = "Could not securely clear the local session"
+                                }
+                            } finally {
+                                if (repository.sessionStore.token() == null) {
+                                    loginNotice = if (remoteFailure) {
+                                        "Local data was cleared, but the server could not confirm logout"
+                                    } else {
+                                        null
+                                    }
+                                    navigateToLogin()
+                                }
+                            }
                         }
                     },
                 )
             }
-            composable("agents") { AgentsScreen(repository) }
-            composable("memory") { MemoryScreen(repository) }
+            composable("agents") {
+                AgentsScreen(repository, ::navigateToLogin)
+            }
+            composable("memory") {
+                MemoryScreen(repository, ::navigateToLogin)
+            }
         }
-        NavigationBar {
-            listOf("conversation", "agents", "memory").forEach { route ->
-                NavigationBarItem(
-                    selected = selected == route,
-                    onClick = {
-                        selected = route
-                        nav.navigate(route)
-                    },
-                    label = { Text(route.replaceFirstChar { it.uppercase() }) },
-                    icon = {},
-                )
+        if (loggedIn) {
+            NavigationBar {
+                listOf("conversation", "agents", "memory").forEach { route ->
+                    NavigationBarItem(
+                        selected = currentRoute == route,
+                        onClick = {
+                            if (currentRoute != route) nav.navigate(route) {
+                                launchSingleTop = true
+                            }
+                        },
+                        label = { Text(route.replaceFirstChar { it.uppercase() }) },
+                        icon = {},
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
-private fun LoginScreen(onLogin: suspend (String, String) -> Unit) {
+private fun LoginScreen(
+    notice: String?,
+    onPasskey: (suspend (String, Activity) -> Unit)?,
+    onLogin: suspend (String, String) -> Unit,
+) {
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
+    var submitting by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     Column(modifier = Modifier.fillMaxSize().padding(24.dp)) {
         Text("Sign in to AIBrain")
+        notice?.let { Text(it) }
         OutlinedTextField(
             value = email,
             onValueChange = { email = it },
@@ -108,22 +185,55 @@ private fun LoginScreen(onLogin: suspend (String, String) -> Unit) {
             value = password,
             onValueChange = { password = it },
             label = { Text("Password") },
+            visualTransformation = PasswordVisualTransformation(),
             modifier = Modifier.fillMaxWidth(),
         )
         Button(
+            enabled = !submitting && email.isNotBlank() && password.isNotEmpty(),
             onClick = {
+                submitting = true
                 scope.launch {
                     try {
                         onLogin(email, password)
                         error = null
-                    } catch (_: Exception) {
-                        error = "Sign-in failed"
+                    } catch (failure: Exception) {
+                        if (failure is CancellationException) throw failure
+                        error = "Sign-in failed. Check your credentials and connection."
+                    } finally {
+                        submitting = false
                     }
                 }
             },
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Text("Sign in")
+            Text(if (submitting) "Signing in..." else "Sign in")
+        }
+        onPasskey?.let { authenticate ->
+            Button(
+                enabled = !submitting && email.isNotBlank(),
+                onClick = {
+                    val activity = context as? Activity
+                    if (activity == null) {
+                        error = "Passkey sign-in is unavailable in this context"
+                    } else {
+                        submitting = true
+                        scope.launch {
+                            try {
+                                authenticate(email, activity)
+                                error = null
+                            } catch (failure: Exception) {
+                                if (failure is CancellationException) throw failure
+                                error = "Passkey sign-in failed or was cancelled"
+                            } finally {
+                                submitting = false
+                            }
+                        }
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(if (submitting) "Waiting for passkey..." else "Sign in with passkey")
+            }
         }
         error?.let { Text(it) }
     }
@@ -132,20 +242,34 @@ private fun LoginScreen(onLogin: suspend (String, String) -> Unit) {
 @Composable
 private fun ConversationScreen(
     repository: AIBrainRepository,
+    onUnauthorized: () -> Unit,
     onLogout: () -> Unit,
 ) {
     var message by remember { mutableStateOf(repository.sessionStore.draft()) }
     var responseText by remember { mutableStateOf("") }
+    var responseProvider by remember { mutableStateOf<String?>(null) }
+    var responseModel by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var sending by remember { mutableStateOf(false) }
     var streamJob by remember { mutableStateOf<Job?>(null) }
+    val online by repository.online.collectAsState()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val voice = remember(context) { VoiceController(context) }
     var listening by remember { mutableStateOf(false) }
+    val microphonePermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            voice.startListening()
+        } else {
+            error = "Microphone permission was denied"
+        }
+    }
 
     voice.onTranscript = { transcript -> message = transcript }
     voice.onError = { error = it }
+    voice.onListeningChanged = { listening = it }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -155,23 +279,23 @@ private fun ConversationScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+        Text(if (online) "Online" else "Offline")
+        Text("Conversation")
         Row(modifier = Modifier.fillMaxWidth()) {
             Button(onClick = onLogout) { Text("Logout") }
             Button(
+                enabled = !sending,
                 onClick = {
-                    val activity = context as? Activity
-                    if (activity != null &&
-                        ContextCompat.checkSelfPermission(activity, Manifest.permission.RECORD_AUDIO)
-                        != PackageManager.PERMISSION_GRANTED
-                    ) {
-                        ActivityCompat.requestPermissions(
-                            activity,
-                            arrayOf(Manifest.permission.RECORD_AUDIO),
-                            1001,
-                        )
+                    val permissionGranted = ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.RECORD_AUDIO,
+                    ) == PackageManager.PERMISSION_GRANTED
+                    if (listening) {
+                        voice.stopListening()
+                    } else if (permissionGranted) {
+                        voice.startListening()
                     } else {
-                        listening = !listening
-                        if (listening) voice.startListening() else voice.stopListening()
+                        microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
                     }
                 },
             ) {
@@ -184,9 +308,19 @@ private fun ConversationScreen(
                     Card(modifier = Modifier.fillMaxWidth().padding(8.dp)) {
                         Column(modifier = Modifier.padding(12.dp)) {
                             Text(responseText)
+                            if (responseProvider != null || responseModel != null) {
+                                Text(
+                                    listOfNotNull(responseProvider, responseModel)
+                                        .joinToString(" • "),
+                                )
+                            }
                             Row {
-                                Button(onClick = { voice.speak(responseText) }) { Text("Speak") }
-                                Button(onClick = { voice.stopSpeaking() }) { Text("Stop") }
+                                Button(onClick = { voice.speak(responseText) }) {
+                                    Text("Speak response")
+                                }
+                                Button(onClick = { voice.stopSpeaking() }) {
+                                    Text("Stop speaking")
+                                }
                             }
                         }
                     }
@@ -210,19 +344,33 @@ private fun ConversationScreen(
                     message = ""
                     repository.sessionStore.clearDraft()
                     responseText = ""
+                    responseProvider = null
+                    responseModel = null
+                    error = null
                     sending = true
                     streamJob = scope.launch {
                         try {
-                            var completed = false
                             repository.chatStream(submitted, null, null)
-                                .catch { error = "Stream interrupted" }
-                                .collect { chunk ->
-                                    completed = true
-                                    responseText += chunk
+                                .catch { failure ->
+                                    if (failure is CancellationException) throw failure
+                                    if (repository.handleUnauthorizedIfNeeded(failure)) {
+                                        onUnauthorized()
+                                    } else {
+                                        error = "The response stream failed. Your message was not retried."
+                                    }
                                 }
-                            if (!completed) error = "No response received"
-                        } catch (_: Exception) {
-                            error = "Could not send message"
+                                .collect { event ->
+                                    responseText += event.content
+                                    if (event.providerId != null) responseProvider = event.providerId
+                                    if (event.modelId != null) responseModel = event.modelId
+                                }
+                        } catch (failure: Exception) {
+                            if (failure is CancellationException) throw failure
+                            if (repository.handleUnauthorizedIfNeeded(failure)) {
+                                onUnauthorized()
+                            } else {
+                                error = "Could not send message. Your message was not retried."
+                            }
                         } finally {
                             sending = false
                         }
@@ -232,11 +380,11 @@ private fun ConversationScreen(
                 Text(if (sending) "Streaming..." else "Send")
             }
             if (sending) {
-                Button(onClick = {
-                    streamJob?.cancel()
-                    sending = false
-                }) {
-                    Text("Cancel")
+                Button(
+                    onClick = { streamJob?.cancel() },
+                    modifier = Modifier,
+                ) {
+                    Text("Cancel response")
                 }
             }
         }
@@ -245,13 +393,41 @@ private fun ConversationScreen(
 }
 
 @Composable
-private fun AgentsScreen(repository: AIBrainRepository) {
+private fun AgentsScreen(repository: AIBrainRepository, onUnauthorized: () -> Unit) {
     var request by remember { mutableStateOf("") }
     var plans by remember { mutableStateOf(listOf<CoordinationPlan>()) }
+    var roles by remember { mutableStateOf(listOf<AgentRole>()) }
     var error by remember { mutableStateOf<String?>(null) }
     var submitting by remember { mutableStateOf(false) }
+    var activePlanActions by remember { mutableStateOf(emptySet<String>()) }
+    var plansRequiringRefresh by remember { mutableStateOf(emptySet<String>()) }
+    var createRequiresRefresh by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+
+    fun updatePlanAction(planId: String, action: suspend () -> CoordinationPlan) {
+        if (planId in activePlanActions) return
+        activePlanActions = activePlanActions + planId
+        scope.launch {
+            try {
+                val updated = action()
+                plans = plans.map { if (it.id == planId) updated else it }
+                error = null
+            } catch (failure: Exception) {
+                if (failure is CancellationException) throw failure
+                plansRequiringRefresh = plansRequiringRefresh + planId
+                if (repository.handleUnauthorizedIfNeeded(failure)) {
+                    onUnauthorized()
+                } else {
+                    error = "Task action failed; refresh status before trying again"
+                }
+            } finally {
+                activePlanActions = activePlanActions - planId
+            }
+        }
+    }
+
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+        Text("Multi-agent tasks")
         OutlinedTextField(
             value = request,
             onValueChange = { request = it },
@@ -259,7 +435,7 @@ private fun AgentsScreen(repository: AIBrainRepository) {
             modifier = Modifier.fillMaxWidth(),
         )
         Button(
-            enabled = !submitting && request.isNotBlank(),
+            enabled = !submitting && !createRequiresRefresh && request.isNotBlank(),
             onClick = {
                 val submitted = request
                 request = ""
@@ -269,8 +445,14 @@ private fun AgentsScreen(repository: AIBrainRepository) {
                         val plan = repository.createPlan(submitted)
                         plans = plans + plan
                         error = null
-                    } catch (_: Exception) {
-                        error = "Could not create plan"
+                    } catch (failure: Exception) {
+                        if (failure is CancellationException) throw failure
+                        createRequiresRefresh = true
+                        if (repository.handleUnauthorizedIfNeeded(failure)) {
+                            onUnauthorized()
+                        } else {
+                            error = "Could not create task plan"
+                        }
                     } finally {
                         submitting = false
                     }
@@ -284,45 +466,56 @@ private fun AgentsScreen(repository: AIBrainRepository) {
                 scope.launch {
                     try {
                         plans = repository.plans()
+                        roles = repository.roles()
+                        plansRequiringRefresh = emptySet()
+                        createRequiresRefresh = false
                         error = null
-                    } catch (_: Exception) {
-                        error = "Could not refresh plans"
+                    } catch (failure: Exception) {
+                        if (failure is CancellationException) throw failure
+                        if (repository.handleUnauthorizedIfNeeded(failure)) {
+                            onUnauthorized()
+                        } else {
+                            error = "Could not refresh task progress"
+                        }
                     }
                 }
             },
         ) {
-            Text("Refresh")
+            Text("Refresh roles and tasks")
         }
         LazyColumn(modifier = Modifier.weight(1f)) {
-            items(plans) { plan ->
+            item { Text("Available agent roles") }
+            items(roles, key = { it.role_id }) { role ->
+                Text("${role.name}: ${role.description}")
+            }
+            item { Text("Task plans") }
+            items(plans, key = { it.id }) { plan ->
                 Card(modifier = Modifier.fillMaxWidth().padding(8.dp)) {
                     Column(modifier = Modifier.padding(12.dp)) {
                         Text("Plan ${plan.id}")
                         Text("Status: ${plan.status}")
                         plan.subtasks.forEach { subtask ->
-                            Text("${subtask.title}: ${subtask.status}")
+                            Text("${subtask.role_id} • ${subtask.title}: ${subtask.status}")
                         }
                         Row {
-                            Button(onClick = {
-                                scope.launch {
-                                    try {
-                                        val updated = repository.executePlan(plan.id)
-                                        plans = plans.map { if (it.id == plan.id) updated else it }
-                                    } catch (_: Exception) {
-                                        error = "Could not execute plan"
+                            Button(
+                                enabled = plan.id !in activePlanActions &&
+                                    plan.id !in plansRequiringRefresh,
+                                onClick = {
+                                    updatePlanAction(plan.id) {
+                                        repository.executePlan(plan.id)
                                     }
-                                }
-                            }) { Text("Execute") }
-                            Button(onClick = {
-                                scope.launch {
-                                    try {
-                                        val updated = repository.cancelPlan(plan.id)
-                                        plans = plans.map { if (it.id == plan.id) updated else it }
-                                    } catch (_: Exception) {
-                                        error = "Could not cancel plan"
+                                },
+                            ) { Text("Execute plan") }
+                            Button(
+                                enabled = plan.id !in activePlanActions &&
+                                    plan.id !in plansRequiringRefresh,
+                                onClick = {
+                                    updatePlanAction(plan.id) {
+                                        repository.cancelPlan(plan.id)
                                     }
-                                }
-                            }) { Text("Cancel") }
+                                },
+                            ) { Text("Cancel plan") }
                         }
                     }
                 }
@@ -333,64 +526,297 @@ private fun AgentsScreen(repository: AIBrainRepository) {
 }
 
 @Composable
-private fun MemoryScreen(repository: AIBrainRepository) {
+private fun MemoryScreen(repository: AIBrainRepository, onUnauthorized: () -> Unit) {
+    var memories by remember { mutableStateOf(listOf<MemoryRecord>()) }
     var candidates by remember { mutableStateOf(listOf<MemoryCandidate>()) }
+    var history by remember { mutableStateOf(listOf<MemoryHistoryEntry>()) }
+    var syncChanges by remember { mutableStateOf(listOf<MemorySyncChange>()) }
+    var twinRecords by remember { mutableStateOf(listOf<DigitalTwinRecord>()) }
+    var consentStatus by remember { mutableStateOf("Not loaded") }
+    var retentionDays by remember { mutableStateOf("") }
+    var showConsentDialog by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(false) }
+    var candidateActions by remember { mutableStateOf(emptySet<String>()) }
     val scope = rememberCoroutineScope()
-    Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-        Button(
-            enabled = !loading,
-            onClick = {
-                loading = true
-                scope.launch {
-                    try {
-                        candidates = repository.memoryCandidates()
-                        error = null
-                    } catch (_: Exception) {
-                        error = "Could not load memory candidates"
-                    } finally {
-                        loading = false
+
+    fun handleFailure(failure: Exception, message: String) {
+        if (failure is CancellationException) throw failure
+        scope.launch {
+            if (repository.handleUnauthorizedIfNeeded(failure)) {
+                onUnauthorized()
+            } else {
+                error = message
+            }
+        }
+    }
+
+    fun resolveCandidate(candidate: MemoryCandidate, approved: Boolean) {
+        if (candidate.id in candidateActions) return
+        candidateActions = candidateActions + candidate.id
+        scope.launch {
+            try {
+                repository.resolveCandidate(candidate.id, approved)
+                candidates = candidates.filterNot { it.id == candidate.id }
+                if (approved) {
+                    memories = repository.memories()
+                    val twin = repository.digitalTwin()
+                    twinRecords = twin.preferences + twin.goals + twin.projects
+                }
+                error = null
+            } catch (failure: Exception) {
+                handleFailure(failure, "Could not resolve memory proposal")
+            } finally {
+                candidateActions = candidateActions - candidate.id
+            }
+        }
+    }
+
+    fun revokeConsent(purgeExisting: Boolean) {
+        scope.launch {
+            try {
+                repository.revokeMemoryConsent(purgeExisting)
+                consentStatus = "revoked"
+                twinRecords = emptyList()
+                if (purgeExisting) {
+                    memories = emptyList()
+                    candidates = emptyList()
+                    history = emptyList()
+                    syncChanges = emptyList()
+                }
+                error = null
+            } catch (failure: Exception) {
+                handleFailure(failure, "Could not revoke memory consent")
+            } finally {
+                showConsentDialog = false
+            }
+        }
+    }
+
+    if (showConsentDialog) {
+        AlertDialog(
+            onDismissRequest = { showConsentDialog = false },
+            title = { Text("Revoke personal memory consent?") },
+            text = {
+                Text("Assistant retrieval stops immediately. You can also erase saved memories.")
+            },
+            confirmButton = {
+                TextButton(onClick = { revokeConsent(purgeExisting = false) }) {
+                    Text("Revoke, keep records")
+                }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = { showConsentDialog = false }) {
+                        Text("Keep consent")
+                    }
+                    TextButton(onClick = { revokeConsent(purgeExisting = true) }) {
+                        Text("Revoke and erase")
                     }
                 }
             },
-        ) {
-            Text(if (loading) "Loading..." else "Refresh candidates")
+        )
+    }
+
+    Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+        Text("Personal memory")
+        Text("Consent: $consentStatus")
+        if (consentStatus == "active") {
+            TextButton(onClick = { showConsentDialog = true }) {
+                Text("Revoke memory consent")
+            }
+            Row {
+                OutlinedTextField(
+                    value = retentionDays,
+                    onValueChange = { retentionDays = it.filter { character -> character.isDigit() }.take(4) },
+                    label = { Text("Retention days") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                )
+                Button(
+                    enabled = retentionDays.toIntOrNull()?.let { it in 1..3650 } == true,
+                    onClick = {
+                        scope.launch {
+                            try {
+                                val days = retentionDays.toInt()
+                                repository.updateMemoryRetention(days)
+                                error = null
+                            } catch (failure: Exception) {
+                                handleFailure(failure, "Could not update memory retention")
+                            }
+                        }
+                    },
+                ) { Text("Save retention") }
+            }
         }
-        LazyColumn(modifier = Modifier.weight(1f)) {
-            items(candidates) { candidate ->
+        Row {
+            Button(
+                enabled = !loading,
+                onClick = {
+                    loading = true
+                    scope.launch {
+                        try {
+                            val consent = repository.memoryConsent()
+                            consentStatus = consent["status"]?.toString()?.trim('"') ?: "Unknown"
+                            retentionDays = consent["retention_days"]?.toString()?.trim('"') ?: ""
+                            memories = repository.memories()
+                            val twin = repository.digitalTwin()
+                            twinRecords = twin.preferences + twin.goals + twin.projects
+                            error = null
+                        } catch (failure: Exception) {
+                            handleFailure(failure, "Could not load approved memory")
+                        } finally {
+                            loading = false
+                        }
+                    }
+                },
+            ) {
+                Text(if (loading) "Loading..." else "Refresh approved memories")
+            }
+            Button(
+                onClick = {
+                    scope.launch {
+                        try {
+                            candidates = repository.memoryCandidates()
+                            error = null
+                        } catch (failure: Exception) {
+                            handleFailure(failure, "Could not load memory proposals")
+                        }
+                    }
+                },
+            ) { Text("Refresh candidates") }
+        }
+        Row {
+            Button(
+                onClick = {
+                    scope.launch {
+                        try {
+                            history = repository.memoryHistory()
+                            syncChanges = repository.memorySyncChanges()
+                            error = null
+                        } catch (failure: Exception) {
+                            handleFailure(failure, "Could not load memory history or sync status")
+                        }
+                    }
+                },
+            ) { Text("Refresh history and sync") }
+        }
+        LazyColumn(modifier = Modifier.weight(1f).testTag("memory-list")) {
+            item { Text("Confirmed Digital Twin") }
+            items(twinRecords, key = { it.memory_id }) { record ->
                 Card(modifier = Modifier.fillMaxWidth().padding(8.dp)) {
                     Column(modifier = Modifier.padding(12.dp)) {
-                        Text("${candidate.key}: ${candidate.value}")
-                        Text("Source: ${candidate.source} Confidence: ${candidate.confidence}")
-                        Row {
-                            Button(onClick = {
-                                scope.launch {
-                                    try {
-                                        repository.resolveCandidate(candidate.id, true)
-                                        candidates = candidates.filter { it.id != candidate.id }
-                                        error = null
-                                    } catch (_: Exception) {
-                                        error = "Could not approve candidate"
-                                    }
-                                }
-                            }) { Text("Approve") }
-                            Button(onClick = {
-                                scope.launch {
-                                    try {
-                                        repository.resolveCandidate(candidate.id, false)
-                                        candidates = candidates.filter { it.id != candidate.id }
-                                        error = null
-                                    } catch (_: Exception) {
-                                        error = "Could not reject candidate"
-                                    }
-                                }
-                            }) { Text("Reject") }
+                        Text("${record.record_kind}: ${record.key}")
+                        Text(record.value.toString())
+                        Text("Confirmed • source: ${record.source} • confidence: ${record.confidence}")
+                    }
+                }
+            }
+            item { Text("Saved memory") }
+            items(memories, key = { it.id }) { record ->
+                MemoryRecordCard(
+                    record = record,
+                    enabled = record.id !in candidateActions,
+                    onSave = { valueText ->
+                        scope.launch {
+                            candidateActions = candidateActions + record.id
+                            try {
+                                val value = Json.parseToJsonElement(valueText)
+                                val updated = repository.updateMemory(
+                                    memoryId = record.id,
+                                    value = value,
+                                    confidence = record.confidence,
+                                )
+                                memories = memories.map { if (it.id == record.id) updated else it }
+                                error = null
+                            } catch (failure: Exception) {
+                                handleFailure(failure, "Could not update memory; enter a valid JSON value")
+                            } finally {
+                                candidateActions = candidateActions - record.id
+                            }
+                        }
+                    },
+                    onDelete = {
+                        scope.launch {
+                            candidateActions = candidateActions + record.id
+                            try {
+                                repository.deleteMemory(record.id)
+                                memories = memories.filterNot { it.id == record.id }
+                                twinRecords = twinRecords.filterNot { it.memory_id == record.id }
+                                error = null
+                            } catch (failure: Exception) {
+                                handleFailure(failure, "Could not delete memory")
+                            } finally {
+                                candidateActions = candidateActions - record.id
+                            }
+                        }
+                    },
+                )
+            }
+            item { Text("Proposed memories — not approved or confirmed") }
+            items(candidates, key = { it.id }) { candidate ->
+                Card(modifier = Modifier.fillMaxWidth().padding(8.dp)) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text("Proposed (unapproved): ${candidate.key}")
+                        Text(candidate.value.toString())
+                        Text("Source: ${candidate.source} • confidence: ${candidate.confidence}")
+                        Text("Provenance: ${candidate.provenance}")
+                        Text("Status: ${candidate.status}")
+                        if (candidate.status == "pending") {
+                            Row {
+                                Button(
+                                    enabled = candidate.id !in candidateActions,
+                                    onClick = { resolveCandidate(candidate, approved = true) },
+                                ) { Text("Approve memory") }
+                                Button(
+                                    enabled = candidate.id !in candidateActions,
+                                    onClick = { resolveCandidate(candidate, approved = false) },
+                                ) { Text("Reject memory") }
+                            }
                         }
                     }
                 }
             }
+            item { Text("Memory change history") }
+            items(history, key = { it.id }) { entry ->
+                Text("${entry.operation} v${entry.version} • ${entry.created_at}")
+            }
+            item { Text("Server sync changes") }
+            items(syncChanges, key = { it.id }) { change ->
+                Text(
+                    "${change.operation} v${change.version} " +
+                        if (change.reconciled_at == null) "• pending reconciliation" else "• reconciled",
+                )
+            }
         }
         error?.let { Text(it) }
+    }
+}
+
+@Composable
+private fun MemoryRecordCard(
+    record: MemoryRecord,
+    enabled: Boolean,
+    onSave: (String) -> Unit,
+    onDelete: () -> Unit,
+) {
+    var valueText by remember(record.id) { mutableStateOf(record.value.toString()) }
+    Card(modifier = Modifier.fillMaxWidth().padding(8.dp)) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Text("${record.memory_type}: ${record.key}")
+            Text("Source: ${record.source} • confidence: ${record.confidence}")
+            OutlinedTextField(
+                value = valueText,
+                onValueChange = { valueText = it },
+                label = { Text("Memory value (JSON)") },
+                enabled = enabled,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row {
+                Button(enabled = enabled, onClick = { onSave(valueText) }) {
+                    Text("Save correction")
+                }
+                Button(enabled = enabled, onClick = onDelete) { Text("Delete memory") }
+            }
+        }
     }
 }
