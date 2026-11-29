@@ -33,7 +33,7 @@ class SecureTokenVault(private val file: Path) {
         var temporary: Path? = null
         try {
             Files.createDirectories(file.parent)
-            restrictPermissions(file.parent)
+            restrictDirectoryPermissions(file.parent)
             temporary = Files.createTempFile(file.parent, ".session-", ".tmp")
             Files.write(temporary, bytes)
             restrictPermissions(temporary)
@@ -91,6 +91,18 @@ class SecureTokenVault(private val file: Path) {
             try { SecretKeySpec(bytes, "AES") } finally { bytes.fill(0) }
         } finally {
             spec.clearPassword()
+        }
+    }
+
+    private fun restrictDirectoryPermissions(path: Path) {
+        try {
+            Files.setPosixFilePermissions(path, setOf(
+                PosixFilePermission.OWNER_READ,
+                PosixFilePermission.OWNER_WRITE,
+                PosixFilePermission.OWNER_EXECUTE,
+            ))
+        } catch (_: UnsupportedOperationException) {
+            // Windows ACLs are inherited from the user's profile directory.
         }
     }
 
