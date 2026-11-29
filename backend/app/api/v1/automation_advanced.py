@@ -51,6 +51,22 @@ class TriggerEventRequest(BaseModel):
     signed_event: dict = Field(max_length=8)
 
 
+class DeviceEncryptionKeyRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    public_key_b64: str = Field(min_length=44, max_length=64)
+    signature_b64: str = Field(min_length=80, max_length=100)
+
+
+class KeyEnvelopeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    sender_device_id: str = Field(min_length=1, max_length=64)
+    recipient_device_id: str = Field(min_length=1, max_length=64)
+    collection: str = Field(min_length=2, max_length=64)
+    epoch: int = Field(ge=1)
+    envelope_b64: str = Field(min_length=32, max_length=12000)
+    envelope_sha256: str = Field(min_length=64, max_length=64)
+
+
 class EncryptedSyncRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     device_id: str = Field(min_length=1, max_length=64)
@@ -282,6 +298,66 @@ async def ingest_device_trigger_event(
         raise HTTPException(
             status_code=409, detail="Trigger event was already received"
         ) from None
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+
+
+
+@router.post("/sync/encryption-key")
+async def register_sync_encryption_key(request: DeviceEncryptionKeyRequest,
+                                       user: dict = Depends(get_current_user)) -> dict:
+    device_id = user.get("device_id")
+    if not device_id:
+        raise HTTPException(status_code=403, detail="A device-bound session is required")
+    try:
+        return _repo().register_device_encryption_key(
+            user["id"], device_id=device_id,
+            public_key_b64=request.public_key_b64,
+            signature_b64=request.signature_b64,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+
+
+@router.get("/sync/encryption-keys")
+async def list_sync_encryption_keys(user: dict = Depends(get_current_user)) -> dict:
+    return _repo().list_device_encryption_keys(user["id"])
+
+
+@router.put("/sync/key-envelope")
+async def store_sync_key_envelope(request: KeyEnvelopeRequest,
+                                  user: dict = Depends(get_current_user)) -> dict:
+    if user.get("device_id") != request.sender_device_id:
+        raise HTTPException(status_code=403, detail="A matching device-bound session is required")
+    try:
+        return _repo().put_key_envelope(
+            user["id"], sender_device_id=request.sender_device_id,
+            recipient_device_id=request.recipient_device_id,
+            collection=request.collection, epoch=request.epoch,
+            envelope_b64=request.envelope_b64,
+            envelope_sha256=request.envelope_sha256,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+
+
+@router.get("/sync/key-envelopes/{device_id}/{collection}")
+async def read_sync_key_envelopes(device_id: str, collection: str,
+                                 after_epoch: int = 0,
+                                 user: dict = Depends(get_current_user)) -> dict:
+    if user.get("device_id") != device_id:
+        raise HTTPException(status_code=403, detail="A matching device-bound session is required")
+    try:
+        return _repo().get_key_envelopes(
+            user["id"], device_id=device_id, collection=collection,
+            after_epoch=after_epoch,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from None
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
 
