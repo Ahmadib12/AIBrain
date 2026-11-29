@@ -22,6 +22,8 @@ private class DesktopWindow : JFrame("AIBrain") {
     private val vault = SecureTokenVault(Path.of(System.getProperty("user.home"), ".aibrain", "session.enc"))
     private var api: AIBrainApiClient? = null
     private var token: String? = null
+    // Short-lived conversation context; never persisted with the session token.
+    private val conversation = mutableListOf<Pair<String, String>>()
 
     init {
         defaultCloseOperation = DO_NOTHING_ON_CLOSE
@@ -170,22 +172,40 @@ private class DesktopWindow : JFrame("AIBrain") {
         val currentToken = token
         val client = api
         if (message.isEmpty()) return
+        if (message.length > 4_000) {
+            showError(IllegalArgumentException("Keep each message under 4,000 characters")); return
+        }
         if (currentToken == null || client == null) {
             showError(IllegalStateException("Sign in before sending a message")); return
         }
         composer.text = ""
+        val requestMessages = (conversation + ("user" to message)).takeLast(12)
         transcript.append("\nYou: $message\nAIBrain: ")
         val selectedProvider = provider.selectedItem?.toString()?.takeIf { it != "Automatic" }
         Thread {
+            val answer = StringBuilder()
             try {
-                val answer = client.chat(currentToken, message, selectedProvider)
-                SwingUtilities.invokeLater { transcript.append("$answer\n") }
+                client.streamChat(currentToken, requestMessages, selectedProvider) { chunk ->
+                    answer.append(chunk)
+                    SwingUtilities.invokeLater { transcript.append(chunk) }
+                }
+                if (answer.isEmpty()) throw IllegalStateException("The AI stream completed without a response")
+                conversation.clear()
+                conversation.addAll(requestMessages)
+                conversation.add("assistant" to answer.toString())
+                while (conversation.size > 12) conversation.removeAt(0)
+                SwingUtilities.invokeLater { transcript.append("\n") }
             } catch (error: Throwable) {
                 if (error is SessionExpiredException) {
-                    token = null; vault.clear()
+                    token = null
+                    vault.clear()
+                    conversation.clear()
                     SwingUtilities.invokeLater { status.text = "Session expired; sign in again" }
                 }
-                SwingUtilities.invokeLater { showError(error) }
+                SwingUtilities.invokeLater {
+                    transcript.append("\n[Response interrupted; this turn was not saved to conversation context.]\n")
+                    showError(error)
+                }
             }
         }.start()
     }
@@ -201,6 +221,7 @@ private class DesktopWindow : JFrame("AIBrain") {
             showError(error)
         } finally {
             token = null
+            conversation.clear()
             vault.clear()
             provider.removeAllItems()
             transcript.append("\nSigned out. Local encrypted session removed.\n")
