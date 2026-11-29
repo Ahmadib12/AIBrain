@@ -57,7 +57,10 @@ import com.aibrain.data.MemoryRecord
 import com.aibrain.data.MemorySyncChange
 import com.aibrain.data.PasskeyAuthenticator
 import com.aibrain.data.ProviderCatalogEntry
+import com.aibrain.data.VoiceProviderCapability
+import com.aibrain.data.VoiceTransport
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
@@ -340,37 +343,90 @@ private fun ConversationScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val voice = remember(context) { VoiceController(context) }
     var listening by remember { mutableStateOf(false) }
+    var voiceStatus by remember { mutableStateOf("Voice not started") }
+    var voiceProviders by remember { mutableStateOf(emptyList<VoiceProviderCapability>()) }
+    var selectedVoiceProviderId by remember { mutableStateOf<String?>(null) }
+    var voiceProviderMenuExpanded by remember { mutableStateOf(false) }
+    var showVoiceConsent by remember { mutableStateOf(false) }
+    var voiceTransport by remember { mutableStateOf<VoiceTransport?>(null) }
+
+    fun startVoiceTransport() {
+        val providerId = selectedVoiceProviderId
+        if (providerId == null) {
+            error = "Select an available speech provider before using voice"
+            return
+        }
+        val httpClient = repository.voiceHttpClient
+        if (httpClient == null || repository.voiceBaseUrl.isBlank()) {
+            error = "Authenticated voice transport is not configured"
+            return
+        }
+        val token = repository.sessionStore.token()
+        if (token.isNullOrBlank()) {
+            onUnauthorized()
+            return
+        }
+        val transport = VoiceTransport(
+            client = httpClient,
+            baseUrl = repository.voiceBaseUrl,
+            token = token,
+            speechProviderId = providerId,
+            onStatus = { status ->
+                voiceStatus = status
+                listening = status.startsWith("Listening")
+            },
+            onTranscript = { transcript ->
+                repository.appendConversationTurn("user", transcript)
+                message = ""
+            },
+            onResponse = { response ->
+                repository.appendConversationTurn("assistant", response)
+                lastResponseText = response
+            },
+            onError = { message ->
+                error = message
+                listening = false
+                voiceTransport = null
+            },
+            onComplete = {
+                listening = false
+                voiceTransport = null
+            },
+        )
+        voiceTransport = transport
+        scope.launch(Dispatchers.IO) { transport.start() }
+    }
+
     val microphonePermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
-        if (granted) {
-            voice.startListening()
-        } else {
-            error = "Microphone permission was denied"
-        }
+        if (granted) startVoiceTransport()
+        else error = "Microphone permission was denied"
     }
 
     LaunchedEffect(repository) {
         try {
             providerCatalog = repository.providerCatalog().providers
+            voiceProviders = repository.voiceProviders().filter {
+                it.speech_to_text && it.streaming_input
+            }
+            selectedVoiceProviderId = voiceProviders.singleOrNull()?.provider_id
         } catch (failure: Exception) {
             if (failure is CancellationException) throw failure
             if (repository.handleUnauthorizedIfNeeded(failure)) {
                 onUnauthorized()
             } else {
-                error = "Provider list unavailable; automatic routing remains available"
+                error = "Provider discovery unavailable"
             }
         }
     }
 
-    voice.onTranscript = { transcript -> message = transcript }
     voice.onError = { error = it }
-    voice.onListeningChanged = { listening = it }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) {
-                voice.stopListening()
+                voiceTransport?.cancel()
                 voice.stopSpeaking()
             }
         }
@@ -378,6 +434,7 @@ private fun ConversationScreen(
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
             streamJob?.cancel()
+            voiceTransport?.cancel()
             voice.release()
         }
     }
