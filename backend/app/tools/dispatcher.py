@@ -329,7 +329,24 @@ class ExternalToolDispatcher:
             outcome=outcome.status.value,
             evidence_reference=outcome.evidence_reference or outcome.operation_reference,
             lookup_authorization_id=authorization["id"],
+            result=outcome.result,
         )
         # Even a positive lookup is evidence for a separate reconciliation
         # decision; it does not silently rewrite the request's terminal state.
         return outcome
+    def confirm_lookup(
+        self,
+        user_id: str,
+        request_id: str,
+        *,
+        lookup_authorization_id: str,
+        owner_confirmed: bool,
+    ) -> dict:
+        """Reconcile an observed provider outcome only after owner confirmation."""
+        return self.repository.confirm_external_outcome_lookup(
+            user_id,
+            request_id,
+            lookup_authorization_id=lookup_authorization_id,
+            owner_confirmed=owner_confirmed,
+        )
+
