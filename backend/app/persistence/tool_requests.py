@@ -1598,6 +1598,7 @@ class ToolRequestRepository:
         outcome: str,
         evidence_reference: str | None,
         lookup_authorization_id: str | None = None,
+        result: dict | None = None,
     ) -> None:
         if outcome not in ("succeeded", "failed", "unknown"):
             raise ValueError("Lookup outcome is invalid")
@@ -1609,6 +1610,12 @@ class ToolRequestRepository:
             or len(evidence_reference) > 256
         ):
             raise ValueError("Provider evidence reference is invalid")
+        if outcome == "succeeded":
+            if not isinstance(result, dict):
+                raise ValueError("Successful provider lookup requires a result object")
+            validate_personal_payload(result)
+        elif result is not None:
+            raise ValueError("Only a successful provider lookup may include a result")
         now = _utc_now()
         with self._request_transaction(user_id, request_id) as connection:
             started = connection.execute(
@@ -1644,10 +1651,115 @@ class ToolRequestRepository:
                         "observed_outcome": outcome,
                         "evidence_reference": evidence_reference,
                         "lookup_authorization_id": lookup_authorization_id,
+                        "result": result,
                     }, sort_keys=True, separators=(",", ":")),
                     now,
                 ),
             )
+
+    def confirm_external_outcome_lookup(
+        self,
+        user_id: str,
+        request_id: str,
+        *,
+        lookup_authorization_id: str,
+        owner_confirmed: bool,
+    ) -> dict:
+        """Apply a provider lookup only after an explicit owner confirmation."""
+        if owner_confirmed is not True:
+            raise PermissionError("Explicit owner confirmation is required")
+        if not isinstance(lookup_authorization_id, str) or not lookup_authorization_id:
+            raise ValueError("Lookup authorization ID is required")
+        now = _utc_now()
+        with self._request_transaction(user_id, request_id) as connection:
+            request = connection.execute(
+                "SELECT status, consumed_at FROM tool_requests WHERE id=? AND user_id=?",
+                (request_id, user_id),
+            ).fetchone()
+            attempt = connection.execute(
+                """SELECT status FROM tool_execution_attempts
+                   WHERE request_id=? AND user_id=?""",
+                (request_id, user_id),
+            ).fetchone()
+            if (
+                request is None or request["status"] != "outcome_unknown"
+                or request["consumed_at"] is None
+                or attempt is None or attempt["status"] != "outcome_unknown"
+            ):
+                raise PermissionError("Only an unresolved external attempt can be reconciled")
+            lookup = connection.execute(
+                """SELECT e.action_digest,e.details_json
+                   FROM tool_dispatch_audit_events e
+                   JOIN tool_dispatch_lookup_authorizations a
+                     ON a.id=? AND a.user_id=e.user_id AND a.request_id=e.request_id
+                    AND a.action_digest=e.action_digest
+                   WHERE e.user_id=? AND e.request_id=?
+                     AND e.event_type='outcome_lookup'
+                   ORDER BY e.created_at DESC,e.id DESC LIMIT 1""",
+                (lookup_authorization_id, user_id, request_id),
+            ).fetchone()
+            if lookup is None:
+                raise PermissionError("A matching recorded provider lookup is required")
+            details = json.loads(lookup["details_json"])
+            if details.get("lookup_authorization_id") != lookup_authorization_id:
+                raise PermissionError("Provider lookup authorization does not match")
+            outcome = details.get("observed_outcome")
+            evidence = details.get("evidence_reference")
+            if outcome not in {"succeeded", "failed"} or not isinstance(evidence, str) or not evidence.strip():
+                raise PermissionError("Provider lookup does not contain a definitive evidenced outcome")
+            result = details.get("result")
+            if outcome == "succeeded":
+                if not isinstance(result, dict):
+                    raise PermissionError("Successful lookup result is unavailable for owner review")
+                validate_personal_payload(result)
+            elif result is not None:
+                raise PermissionError("Failed lookup cannot include a success result")
+            target = "completed" if outcome == "succeeded" else "failed"
+            updated = connection.execute(
+                """UPDATE tool_requests SET status=?,result_json=?,updated_at=?
+                   WHERE id=? AND user_id=? AND status='outcome_unknown'
+                     AND consumed_at IS NOT NULL""",
+                (
+                    target,
+                    json.dumps(result, ensure_ascii=False) if result is not None else None,
+                    now, request_id, user_id,
+                ),
+            )
+            if updated.rowcount != 1:
+                raise PermissionError("Tool request changed during owner reconciliation")
+            attempt_update = connection.execute(
+                """UPDATE tool_execution_attempts
+                   SET status=?,updated_at=?,finished_at=?,error_code=?
+                   WHERE request_id=? AND user_id=? AND status='outcome_unknown'""",
+                (
+                    target, now, now,
+                    None if target == "completed" else "owner_confirmed_provider_failure",
+                    request_id, user_id,
+                ),
+            )
+            if attempt_update.rowcount != 1:
+                raise PermissionError("Tool execution attempt changed during owner reconciliation")
+            connection.execute(
+                """INSERT INTO tool_dispatch_audit_events
+                   (id,user_id,request_id,event_type,action_digest,details_json,created_at)
+                   VALUES (?,?,?,'outcome_reconciled',?,?,?)""",
+                (
+                    str(uuid.uuid4()), user_id, request_id, lookup["action_digest"],
+                    json.dumps({
+                        "lookup_authorization_id": lookup_authorization_id,
+                        "observed_outcome": outcome,
+                        "owner_confirmed": True,
+                        "evidence_reference": evidence,
+                    }, sort_keys=True, separators=(",", ":")),
+                    now,
+                ),
+            )
+        return {
+            "request_id": request_id,
+            "status": target,
+            "owner_confirmed": True,
+            "evidence_reference": evidence,
+        }
 
     def get_dispatch_audit(self, user_id: str, request_id: str) -> list[dict]:
         rows = self.database.connect().execute(
