@@ -557,6 +557,7 @@ def test_owner_passkey_revocation_is_scoped_and_returns_safe_metadata(
     response = client.delete(
         f"/api/v1/auth/passkeys/{record_id}",
         headers=headers(token),
+        json={"password": "safe-password-123"},
     )
 
     assert response.status_code == 200
@@ -582,6 +583,7 @@ def test_owner_passkey_revocation_returns_not_found_for_unknown_record(
     response = client.delete(
         f"/api/v1/auth/passkeys/{uuid.uuid4()}",
         headers=headers(token),
+        json={"password": "safe-password-123"},
     )
 
     assert response.status_code == 404
