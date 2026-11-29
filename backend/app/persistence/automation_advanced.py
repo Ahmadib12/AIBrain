@@ -594,7 +594,8 @@ class AdvancedAutomationRepository:
         return self.get_agent_proposal(owner_id, proposal_id)
 
     def grant_trigger_consent(self, owner_id: str, *, source_type: str,
-                              source_id: str, scopes: list[str], consent_version: str) -> dict:
+                              source_id: str, scopes: list[str], consent_version: str,
+                              workflow_id: str | None = None) -> dict:
         if source_type not in _SOURCES or source_type == "internal":
             raise ValueError("External trigger source type is unsupported")
         if not isinstance(source_id, str) or not 1 <= len(source_id) <= 128:
@@ -605,14 +606,19 @@ class AdvancedAutomationRepository:
             raise ValueError("Trigger scopes are invalid or duplicated")
         if not isinstance(consent_version, str) or not 1 <= len(consent_version) <= 64:
             raise ValueError("Consent version is invalid")
+        if workflow_id is not None:
+            workflow = self.automations.get(owner_id, workflow_id)
+            if workflow["status"] != "active":
+                raise ValueError("A trigger can only be bound to an owner-activated workflow")
         consent_id, now = str(uuid.uuid4()), _now()
         with self.database.transaction(immediate=True):
             self.database.connect().execute(
                 """INSERT INTO automation_trigger_consents
-                   (id,user_id,source_type,source_id,scopes_json,consent_version,status,consented_at,revoked_at)
-                   VALUES (?,?,?,?,?,?,'active',?,NULL)""",
+                   (id,user_id,source_type,source_id,scopes_json,consent_version,status,
+                    consented_at,revoked_at,workflow_id)
+                   VALUES (?,?,?,?,?,?,'active',?,NULL,?)""",
                 (consent_id, owner_id, source_type, source_id, _json(sorted(scopes)),
-                 consent_version, now),
+                 consent_version, now, workflow_id),
             )
         return self.get_trigger_consent(owner_id, consent_id)
 
@@ -695,7 +701,43 @@ class AdvancedAutomationRepository:
                    VALUES (?,?,?,?,?,?,'accepted',?)""",
                 (event_id, owner_id, consent_id, scope, source_event_id, _json(provenance), now),
             )
-        return {"id": event_id, "status": "accepted", "dispatch_enabled": False}
+            proposal_run_id = None
+            workflow_id = consent["workflow_id"] if "workflow_id" in consent.keys() else None
+            if workflow_id is not None:
+                workflow = self.automations.get(owner_id, workflow_id)
+                if workflow["status"] == "active":
+                    pending = self.database.connect().execute(
+                        """SELECT COUNT(*) AS count FROM automation_runs
+                           WHERE user_id=? AND status='pending_review'""",
+                        (owner_id,),
+                    ).fetchone()["count"]
+                    if pending >= 100:
+                        raise ValueError("Automation review queue is full; retry the source event later")
+                    proposal_run_id = str(uuid.uuid4())
+                    self.database.connect().execute(
+                        """INSERT INTO automation_runs
+                           (id,user_id,workflow_id,scheduled_for,steps_snapshot_json,status,
+                            review_reason,created_at,reviewed_at)
+                           VALUES (?,?,?,?,?,'pending_review',?,?,NULL)""",
+                        (proposal_run_id, owner_id, workflow_id, now,
+                         _json(workflow["steps"]), f"Trigger event {event_id}", now),
+                    )
+                    self.database.connect().execute(
+                        """INSERT INTO automation_trigger_run_links
+                           (id,user_id,trigger_event_id,workflow_id,run_id,created_at)
+                           VALUES (?,?,?,?,?,?)""",
+                        (str(uuid.uuid4()), owner_id, event_id, workflow_id, proposal_run_id, now),
+                    )
+                    self.automations._event(
+                        owner_id, workflow_id, "trigger.run_proposed",
+                        {"trigger_event_id": event_id, "scope": scope}, proposal_run_id,
+                    )
+        return {
+            "id": event_id,
+            "status": "accepted",
+            "review_proposal_id": proposal_run_id,
+            "dispatch_enabled": False,
+        }
 
 
     def register_device_encryption_key(self, owner_id: str, *, device_id: str,
