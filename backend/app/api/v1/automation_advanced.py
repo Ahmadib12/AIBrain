@@ -23,6 +23,11 @@ class AgentProposalRequest(GraphWorkflowRequest):
     planner_label: str = Field(min_length=1, max_length=128)
 
 
+class CoordinatorProposalRequest(GraphWorkflowRequest):
+    model_config = ConfigDict(extra="forbid")
+    plan_id: str = Field(min_length=1, max_length=128)
+
+
 class AgentProposalReviewRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     decision: Literal["approve", "reject"]
@@ -190,6 +195,27 @@ async def create_agent_proposal(request: AgentProposalRequest,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
+
+
+@router.post("/agent-proposals/from-coordination/{plan_id}", status_code=201)
+async def create_coordinator_agent_proposal(
+    plan_id: str, request: CoordinatorProposalRequest,
+    user: dict = Depends(get_current_user),
+) -> dict:
+    """Create a proposal from an existing owner-scoped coordinator plan."""
+    try:
+        return _repo().create_coordinator_proposal(
+            user["id"], get_app_state().multi_agent_coordinator,
+            plan_id=plan_id, name=request.name, description=request.description,
+            trigger_type=request.trigger_type, trigger=request.trigger,
+            graph=request.graph,
+        )
+    except LookupError:
+        raise HTTPException(status_code=404, detail="Coordinator plan not found") from None
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
 
 
 @router.get("/agent-proposals/{proposal_id}")
