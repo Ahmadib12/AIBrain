@@ -86,6 +86,13 @@ The Redis module now also contains atomic session provisioning, participant-scop
 
 These operations remain low-level primitives: they are not yet implementing `LiveTranslationLifecycleStore`, are not composed into `AppState`, and do not replace the in-memory manager. Per-owner global capacity and owner-wide session enumeration/revocation are not yet shared across Redis workers. No multi-worker support is enabled.
 
+
+## 6.3 Async lifecycle adapter boundary
+
+An initial `RedisLiveTranslationLifecycleAdapter` now maps the Redis primitives to the AGLI lifecycle domain models for create, join, participant-scoped get, runtime resolution, close, and leave. It returns typed snapshots and runtime configuration and does not expose Redis hashes to API callers.
+
+It is intentionally asynchronous. The existing `LiveTranslationLifecycleStore` contract and current API/pipeline call sites are synchronous, so this adapter is not yet assignable to that contract and is not injected into `AppState`. Do not bridge it by blocking the event loop or by silently falling back to the in-memory manager. The next integration change must introduce an explicit async lifecycle boundary and migrate API/pipeline call sites. Owner-wide revocation is deliberately rejected until a shared owner index and revocation/cancellation fan-out exist. Redis-backed lifecycle is therefore not enabled for production or multi-worker use.
+
 ## 7. Remaining application integration requirements
 - Keep the existing process-local manager for development and explicitly single-worker deployments.
 - Complete dependency injection so the WebSocket route depends on the transport protocol independently of the lifecycle store; then implement the shared Redis coordinator and cross-worker event delivery.
