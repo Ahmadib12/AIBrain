@@ -52,20 +52,93 @@ Introduce user-owned, bounded personal workflows that can be scheduled, reviewed
 
 Migration 59 adds owner-scoped workflow definitions, immutable workflow events, scheduled run snapshots, status constraints, unique scheduled-run identity, and due/owner indexes. Account deletion cascades workflow data and its audit events in the same account-erasure boundary used by the application.
 
-## Remaining M26 implementation stages
+## M26B–M26E implementation status
 
-1. **M26A — Schedule and review foundation:** implemented in this branch; tests authored but not run.
-2. **M26B — Bounded workflow execution:** introduce a typed action graph and executor that delegates every action to existing authorization/tool execution. Add per-step leases, cancellation, deadlines, idempotency, compensation metadata, and explicit outcome reconciliation. Do not enable consequential actions by default.
-3. **M26C — Agent-assisted planning:** allow the existing multi-agent coordinator to propose workflow drafts only. Plans must be inspectable, dependency-validated, and owner-approved before being saved; agent roles never receive permissions by inference.
-4. **M26D — Personal triggers and integrations:** add opt-in event triggers (device, calendar, memory, integration) only after source-specific consent, revocation, provenance, rate limits, and event authenticity are enforced.
-5. **M26E — Cross-device continuity:** synchronize workflow definitions and review state using existing device identity, encrypted sync, conflict handling, and revocation rules.
+### M26B — Typed bounded workflow execution foundation
 
-## Acceptance gates (deferred)
+- Added immutable, digest-checked action graphs with at most 20 typed tool nodes.
+- Node identifiers, tool IDs, JSON argument size, dependencies, acyclic ordering,
+  deadlines, bounded timeouts, and compensation descriptors are validated.
+- A reviewed run can be prepared into immutable per-step intents with stable
+  per-run/per-node idempotency keys.
+- Each step begins in `awaiting_authorization`; workflow approval is not tool
+  authorization and does not grant permissions.
+- Prepared steps are inspectable through authenticated owner-scoped APIs.
+- **Dispatch remains disabled.** The existing external dispatcher is not wired
+  into the application gateway. No workflow code calls it or bypasses tool
+  contracts, conformance certification, passkey authorization, execution
+  attempts, or unknown-outcome reconciliation. A later integration must bind
+  every step to the existing authorized tool-request lifecycle and stop on
+  unknown outcomes before dependent steps can proceed.
+- Compensation is metadata only. No compensation action is automatically run.
 
-- Unit/API tests for ownership, schedule validation, activation confirmation, duplicate due scans, schedule drift, pause/archive, review races, and audit immutability.
-- Multi-process scheduler tests proving a due workflow produces at most one proposal.
-- Worker restart, clock skew, database contention, shutdown, and missed-scan recovery.
-- Security review of owner isolation, request limits, indirect prompt injection, approval separation, and account erasure.
-- Android/desktop UX and accessibility review for workflow creation, pending review, pause, and cancellation.
+### M26C — Agent-assisted planning foundation
 
-No tests, builds, CI, or device checks were run for this implementation. Verification remains deferred by project direction.
+- Agent/planner proposals are stored separately from workflows and remain
+  `pending_owner_review`.
+- Proposal graphs pass the same typed DAG validation as owner-authored graphs.
+- Explicit owner approval is required before a proposal can create a workflow.
+- The created workflow remains a draft and still requires explicit activation.
+- Agent identity, generated plan content, and prior approval do not grant tool
+  capabilities or passkey approval.
+- The proposal API accepts a plan from the existing planner boundary; it does
+  not claim autonomous coordinator-to-automation execution is connected.
+
+### M26D — Personal trigger consent foundation
+
+- Added owner-scoped, source-specific trigger consent records with explicit
+  scopes, consent version, and revocation.
+- Trigger event persistence is append-only and deduplicates source event IDs
+  within a consent grant.
+- Event ingestion requires a configured cryptographic source-verifier
+  callback. No verifier is configured in the application yet, so external
+  trigger ingestion fails closed. There is no public endpoint that lets a
+  caller assert that an event is authentic.
+- Existing calendar/device/integration adapters are not yet wired as trusted
+  event producers. Revoking consent prevents subsequent accepted events.
+
+### M26E — Cross-device encrypted continuity foundation
+
+- Added opaque ciphertext synchronization for device-bound sessions only.
+- The server verifies the active device, ciphertext base64, byte limit, and
+  SHA-256 digest; it does not decrypt or interpret the payload.
+- Optimistic version checks reject stale writes and return a conflict instead
+  of silently overwriting newer state.
+- Sync history is append-only. Revoked devices cannot read or write their
+  synchronized state.
+- Conflict merging remains an explicit client/owner decision; this API does
+  not merge competing encrypted payloads.
+
+## New authenticated API surface
+
+- `POST /api/v1/automation/graphs/workflows` — create a typed-graph workflow draft.
+- `GET /api/v1/automation/graphs/workflows/{workflow_id}` — inspect the graph and digest.
+- `POST /api/v1/automation/runs/{run_id}/prepare` — materialize step intents after owner review.
+- `GET /api/v1/automation/runs/{run_id}/steps` — inspect step authorization states.
+- `POST /api/v1/automation/agent-proposals` — submit a planner proposal.
+- `GET /api/v1/automation/agent-proposals/{proposal_id}` — inspect a proposal.
+- `POST /api/v1/automation/agent-proposals/{proposal_id}/review` — approve or reject a proposal.
+- `POST /api/v1/automation/trigger-consents` — grant source-specific consent.
+- `POST /api/v1/automation/trigger-consents/{consent_id}/revoke` — revoke consent.
+- `PUT /api/v1/automation/sync` and `GET /api/v1/automation/sync/{device_id}/{collection}` — device-bound opaque ciphertext sync.
+
+## Acceptance gates (deferred by project direction)
+
+- Unit/API tests for graph validation, dependency cycles, immutable step intents,
+  approval separation, proposal review races, trigger revocation, and sync conflicts.
+- M26B gateway integration proving each action uses the existing authorized
+  tool-request lifecycle, including passkey, conformance, idempotency, and
+  unknown-outcome reconciliation.
+- Trusted trigger verifier and authenticated source adapters for each enabled
+  event type; no trigger producer is enabled until then.
+- Cross-device key management, client encryption/decryption, conflict UX,
+  device-revocation propagation, and multi-device acceptance.
+- Multi-process scheduler, worker restart, clock skew, concurrency, shutdown,
+  and missed-scan recovery.
+- Android/desktop workflow UX and accessibility review.
+- Account erasure coverage for all M26 records.
+
+No tests, builds, CI, or device checks were run. Verification remains deferred
+by explicit project direction. M26B–M26E foundations are implemented, but
+M26 is not acceptance-complete and external workflow execution, authenticated
+trigger ingestion, and full cross-device conflict resolution remain gated.
