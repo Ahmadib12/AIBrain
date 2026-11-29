@@ -31,9 +31,18 @@ jobs:
           retention-days: 7
       - name: Emulator end-to-end tests
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          ANDROID_I_WANT_MY_TCG: "yes"
         with:
           api-level: 35
           target: google_apis
           arch: x86_64
+          emulator-boot-timeout: 1200
+          pre-emulator-launch-script: |
+            if [ -e /dev/kvm ]; then
+              echo "KVM available for emulator acceleration"
+            else
+              echo "KVM unavailable; using explicitly enabled TCG software emulation"
+            fi
           disable-animations: true
           script: cd android && ./gradlew connectedDebugAndroidTest
