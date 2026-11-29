@@ -4278,6 +4278,39 @@ created_at TEXT NOT NULL,
                 BEGIN SELECT RAISE(ABORT,'automation run steps may only be erased with account deletion'); END;
                 """
             ),
+
+            (
+                61,
+                """
+                CREATE TABLE automation_device_encryption_keys (
+                    device_id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL,
+                    public_key_b64 TEXT NOT NULL,
+                    public_key_sha256 TEXT NOT NULL CHECK(length(public_key_sha256)=64),
+                    key_version INTEGER NOT NULL CHECK(key_version>=1),
+                    registered_at TEXT NOT NULL,
+                    FOREIGN KEY(device_id,user_id) REFERENCES devices(id,user_id) ON DELETE CASCADE
+                );
+                CREATE TABLE automation_key_envelopes (
+                    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    collection TEXT NOT NULL,
+                    epoch INTEGER NOT NULL CHECK(epoch>=1),
+                    recipient_device_id TEXT NOT NULL,
+                    envelope_b64 TEXT NOT NULL,
+                    envelope_sha256 TEXT NOT NULL CHECK(length(envelope_sha256)=64),
+                    created_by_device_id TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    PRIMARY KEY(user_id,collection,epoch,recipient_device_id),
+                    FOREIGN KEY(recipient_device_id,user_id) REFERENCES devices(id,user_id) ON DELETE CASCADE,
+                    FOREIGN KEY(created_by_device_id,user_id) REFERENCES devices(id,user_id) ON DELETE CASCADE
+                );
+                CREATE INDEX idx_automation_key_envelopes_recipient
+                    ON automation_key_envelopes(user_id,recipient_device_id,collection,epoch);
+                CREATE TRIGGER prevent_automation_key_envelope_mutation
+                BEFORE UPDATE ON automation_key_envelopes
+                BEGIN SELECT RAISE(ABORT,'key envelopes are immutable'); END;
+                """
+            ),
         )
 
         with self._lock:
