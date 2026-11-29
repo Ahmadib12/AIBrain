@@ -421,7 +421,9 @@ private fun ConversationScreen(
         try {
             providerCatalog = repository.providerCatalog().providers
             voiceProviders = repository.voiceProviders().filter {
-                it.speech_to_text && it.streaming_input
+                it.speech_to_text &&
+                    it.streaming_input &&
+                    "pcm_s16le_16000_mono" in it.supported_audio_formats
             }
             selectedVoiceProviderId = voiceProviders.singleOrNull()?.provider_id
         } catch (failure: Exception) {
