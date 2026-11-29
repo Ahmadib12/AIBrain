@@ -195,8 +195,13 @@ class AutomationRepository:
     def enqueue_due(self, *, now: datetime | None = None, limit: int = 50) -> int:
         """Create review proposals for due schedules; never executes their steps."""
         instant = now or _now()
-        if instant.tzinfo is None or not 1 <= limit <= 100:
-            raise ValueError("A timezone-aware clock and bounded limit are required")
+        if (
+            instant.tzinfo is None
+            or isinstance(limit, bool)
+            or not isinstance(limit, int)
+            or not 1 <= limit <= 100
+        ):
+            raise ValueError("A timezone-aware clock and bounded integer limit are required")
         created = 0
         with self.database.transaction(immediate=True):
             claim_sql = """SELECT * FROM automation_workflows
