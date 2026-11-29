@@ -187,6 +187,10 @@ local event = cjson.decode(ARGV[5])
 event['event_id'] = ARGV[4]
 event['event_sequence'] = sequence
 local subscribers = redis.call('PUBLISH', ARGV[6], cjson.encode(event))
+if subscribers < 1 then
+  redis.call('HINCRBY', KEYS[1], recipient .. ':server_sequence', -1)
+  return {'offline'}
+end
 return {'ok', tostring(sequence), tostring(subscribers)}
 """
 _ALLOCATE_SERVER = """
@@ -657,11 +661,11 @@ class RedisAGLILeaseStore:
         except RedisError:
             raise LiveTranslationError("AGLI shared event relay is unavailable") from None
         status = self._text(result[0])
+        if status == "offline":
+            raise LiveTranslationError("Peer transport is not attached to a worker")
         if status != "ok":
             self._raise_status(status)
         sequence = int(result[1])
-        if int(result[2]) < 1:
-            raise LiveTranslationError("Peer transport is not attached to a worker")
         ack_key = self._event_ack_key(lease.session_id, recipient_key, event_id)
         deadline = asyncio.get_running_loop().time() + ack_timeout
         while asyncio.get_running_loop().time() < deadline:
