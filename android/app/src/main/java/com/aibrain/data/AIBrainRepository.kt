@@ -482,17 +482,33 @@ class AIBrainRepository(
         require(platform == "android" && appVersion.isNotBlank() && appVersion.length <= 50)
         val accountToken = sessionStore.token() ?: throw UnauthorizedException()
         val identity = signingKeyStore.getOrCreateIdentity()
-        val created = api.enrollDevice(
-            authorization(accountToken),
-            AutomationDeviceRegistrationRequest(
-                platform = platform,
-                app_version = appVersion,
-                display_name = displayName,
-                public_key_fingerprint = identity.fingerprint,
-            ),
-        )
-        val deviceId = created["device_id"]?.toString()?.trim('"')
-            ?: throw IllegalStateException("Device enrollment response is incomplete")
+        val existingId = signingKeyStore.deviceId()
+        val deviceId = if (existingId != null) {
+            val existing = api.ownedDevices(authorization(accountToken))
+                .firstOrNull { it["device_id"]?.toString()?.trim('"') == existingId }
+                ?: throw IllegalStateException("Stored device identity is not present in this account")
+            when (existing["status"]?.toString()?.trim('"')) {
+                "active" -> {
+                    val token = issueAndroidDeviceSession(accountToken, existingId, signingKeyStore)
+                    sessionStore.saveToken(token)
+                    return existingId
+                }
+                "pending" -> existingId
+                else -> throw IllegalStateException("This device identity was revoked; use a fresh installation identity")
+            }
+        } else {
+            val created = api.enrollDevice(
+                authorization(accountToken),
+                AutomationDeviceRegistrationRequest(
+                    platform = platform, app_version = appVersion,
+                    display_name = displayName, public_key_fingerprint = identity.fingerprint,
+                ),
+            )
+            val newId = created["device_id"]?.toString()?.trim('"')
+                ?: throw IllegalStateException("Device enrollment response is incomplete")
+            signingKeyStore.saveDeviceId(newId)
+            newId
+        }
         api.registerDevicePublicKey(
             authorization(accountToken), deviceId,
             AutomationDevicePublicKeyRequest(identity.publicKeyBase64),
@@ -500,12 +516,11 @@ class AIBrainRepository(
         val challenge = api.deviceEnrollmentChallenge(authorization(accountToken), deviceId)
         val challengeId = challenge["challenge_id"]?.toString()?.trim('"')
             ?: throw IllegalStateException("Device challenge is incomplete")
-        val proof = deviceProof(challenge, signingKeyStore)
         api.verifyDeviceEnrollment(
-            authorization(accountToken), deviceId, challengeId, proof,
+            authorization(accountToken), deviceId, challengeId,
+            deviceProof(challenge, signingKeyStore),
         )
         val deviceToken = issueAndroidDeviceSession(accountToken, deviceId, signingKeyStore)
-        signingKeyStore.saveDeviceId(deviceId)
         sessionStore.saveToken(deviceToken)
         return deviceId
     }
