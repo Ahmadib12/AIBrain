@@ -147,3 +147,22 @@ def test_logout_revokes_owner_sessions_and_notifies_participants():
     assert guest.outbound.get_nowait() == {"type": "session.closed"}
     with pytest.raises(LiveTranslationError, match="not active"):
         manager.get("owner", snapshot.session_id)
+
+
+
+def test_live_session_enforces_per_participant_utterance_quota():
+    manager = LiveTranslationSessionManager()
+    snapshot, invitation = manager.create("owner", create_request())
+    manager.join(
+        "guest",
+        snapshot.session_id,
+        LiveTranslationJoin(
+            invitation_token=invitation,
+            explicit_audio_consent=True,
+        ),
+    )
+    manager.attach("owner", snapshot.session_id)
+    for _ in range(120):
+        manager.begin_utterance("owner", snapshot.session_id)
+    with pytest.raises(LiveTranslationError, match="utterance quota"):
+        manager.begin_utterance("owner", snapshot.session_id)
