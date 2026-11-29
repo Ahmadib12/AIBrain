@@ -72,13 +72,26 @@ class CallAudioBridge(Protocol):
         ...
 
 
+class CallBridgeAuthorizationVerifier(Protocol):
+    """Server-side verifier for OS, managed-device, or carrier authorization."""
+
+    def verify(self, profile: CallBridgeCapabilityProfile) -> bool:
+        ...
+
+
 class CallAudioBridgeRegistry:
     """Composition-owned registry; clients cannot register or select bridge code."""
 
-    def __init__(self, *, max_bridges: int = 16) -> None:
+    def __init__(
+        self,
+        *,
+        max_bridges: int = 16,
+        authorization_verifier: CallBridgeAuthorizationVerifier | None = None,
+    ) -> None:
         if not 1 <= max_bridges <= 64:
             raise ValueError("Call bridge capacity is outside supported bounds")
         self._max_bridges = max_bridges
+        self._authorization_verifier = authorization_verifier
         self._profiles: dict[str, CallBridgeCapabilityProfile] = {}
         self._bridges: dict[str, CallAudioBridge] = {}
 
@@ -106,6 +119,10 @@ class CallAudioBridgeRegistry:
             )
         ):
             raise ValueError("Platform dialer audio requires an approved OS role or managed-device policy")
+        if profile.transport != CallAudioTransport.IN_APP_VOIP:
+            verifier = self._authorization_verifier
+            if verifier is None or not verifier.verify(profile):
+                raise ValueError("Platform or carrier call-audio authorization was not independently verified")
         if not all(callable(getattr(bridge, method, None)) for method in ("open", "send", "close")):
             raise TypeError("Call audio bridge does not implement the required contract")
         self._profiles[profile.bridge_id] = profile
