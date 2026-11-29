@@ -60,6 +60,7 @@ async def lifespan(app: FastAPI):
             batch_size=settings.security_notification_batch_size,
         )
     try:
+        await state.startup(settings)
         await recovery_worker.start()
         await memory_retention_worker.start()
         await integration_expiry_worker.start()
@@ -90,7 +91,10 @@ async def lifespan(app: FastAPI):
                             try:
                                 await recovery_worker.stop()
                             finally:
-                                reset_app_state()
+                                try:
+                                    await state.shutdown()
+                                finally:
+                                    reset_app_state()
 
 
 app = FastAPI(
