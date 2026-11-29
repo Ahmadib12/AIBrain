@@ -363,7 +363,7 @@ class DesktopLiveTranslationTransport(
         }
 
         override fun onError(webSocket: WebSocket, error: Throwable) {
-            fail(error)
+            if (socket === webSocket && !stopped.get()) fail(error)
         }
     }
 }
