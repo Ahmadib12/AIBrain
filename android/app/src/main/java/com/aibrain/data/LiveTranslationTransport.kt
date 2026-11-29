@@ -1,0 +1,255 @@
+package com.aibrain.data
+
+import android.media.AudioFormat
+import android.media.AudioManager
+import android.media.AudioRecord
+import android.media.AudioTrack
+import android.media.MediaRecorder
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okio.ByteString
+import org.json.JSONObject
+import java.net.URI
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+
+/** Two-party AGLI transport. Capture is started only by an explicit push-to-talk action. */
+class LiveTranslationTransport(
+    client: OkHttpClient,
+    baseUrl: String,
+    private val token: String,
+    private val sessionId: String,
+    private val onStatus: (String) -> Unit,
+    private val onTranslation: (String) -> Unit,
+    private val onError: (String) -> Unit,
+) {
+    private val http = client
+    private val baseUri = URI(baseUrl.trimEnd('/') + "/")
+    private val stopped = AtomicBoolean(false)
+    private val capturing = AtomicBoolean(false)
+    @Volatile private var socket: WebSocket? = null
+    @Volatile private var recorder: AudioRecord? = null
+    @Volatile private var captureThread: Thread? = null
+    @Volatile private var playback: AudioTrack? = null
+    @Volatile private var ready = false
+
+    init {
+        require(token.isNotBlank()) { "An authenticated session is required" }
+        require(sessionId.matches(Regex("[0-9a-fA-F-]{36}"))) { "Invalid live session ID" }
+        require(baseUri.scheme == "https" ||
+            (baseUri.scheme == "http" && baseUri.host in setOf("localhost", "127.0.0.1", "::1"))) {
+            "Live translation requires HTTPS outside loopback"
+        }
+        require(baseUri.path.isNullOrEmpty() || baseUri.path == "/") {
+            "API base URL must be an origin only"
+        }
+        require(baseUri.userInfo == null && baseUri.query == null && baseUri.fragment == null) {
+            "API base URL must not contain credentials, query, or fragment"
+        }
+    }
+
+    fun connect() {
+        check(!stopped.get()) { "Live translation transport has ended" }
+        val scheme = if (baseUri.scheme == "https") "wss" else "ws"
+        val url = "$scheme://${baseUri.rawAuthority}/api/v1/agli/live-sessions/$sessionId/stream"
+        val request = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer $token")
+            .build()
+        socket = http.newWebSocket(request, object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                if (stopped.get()) {
+                    webSocket.close(1000, "Cancelled before connection")
+                    return
+                }
+                webSocket.send(
+                    JSONObject()
+                        .put("type", "start")
+                        .put("audio_format", "pcm_s16le_16000_mono")
+                        .toString(),
+                )
+            }
+
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                val event = runCatching { JSONObject(text) }.getOrNull() ?: return
+                when (event.optString("type")) {
+                    "ready" -> {
+                        ready = true
+                        onStatus("Connected — waiting for the other participant")
+                    }
+                    "utterance.translated" -> {
+                        onTranslation(event.optString("translated_text"))
+                        onStatus("Translated audio is being delivered")
+                    }
+                    "utterance.end" -> onStatus("Ready for the next utterance")
+                    "session.closed" -> {
+                        onStatus("The session owner ended the translation")
+                        disconnect()
+                    }
+                    "error" -> onError("The server could not translate this utterance")
+                }
+            }
+
+            override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                playAudio(bytes.toByteArray())
+            }
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                fail(t)
+            }
+
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                ready = false
+                stopCapture()
+                stopPlayback()
+                socket = null
+                if (!stopped.get()) onStatus("Live translation connection closed")
+            }
+        })
+        onStatus("Connecting to the other participant…")
+    }
+
+    fun startUtterance() {
+        check(ready) { "Wait until the other participant is connected" }
+        check(!stopped.get()) { "Live translation has ended" }
+        if (!capturing.compareAndSet(false, true)) return
+        val minBuffer = AudioRecord.getMinBufferSize(
+            16_000,
+            AudioFormat.CHANNEL_IN_MONO,
+            AudioFormat.ENCODING_PCM_16BIT,
+        )
+        if (minBuffer <= 0) {
+            capturing.set(false)
+            fail(IllegalStateException("Microphone capture is unavailable"))
+            return
+        }
+        try {
+            val audioRecord = AudioRecord(
+                MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                16_000,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT,
+                maxOf(minBuffer, 8_192),
+            )
+            check(audioRecord.state == AudioRecord.STATE_INITIALIZED) {
+                "Microphone could not be initialized"
+            }
+            recorder = audioRecord
+            audioRecord.startRecording()
+            captureThread = Thread({
+                val buffer = ByteArray(4_096)
+                try {
+                    while (capturing.get() && !stopped.get()) {
+                        val count = audioRecord.read(buffer, 0, buffer.size)
+                        if (count < 0) throw IllegalStateException("Microphone read failed")
+                        if (count > 0 && capturing.get() && !stopped.get()) {
+                            val frame = ByteString.of(*buffer.copyOf(count))
+                            if (socket?.send(frame) != true) {
+                                throw IllegalStateException("Live translation transport is unavailable")
+                            }
+                        }
+                    }
+                } catch (failure: Throwable) {
+                    if (capturing.get() && !stopped.get()) fail(failure)
+                } finally {
+                    runCatching { audioRecord.stop() }
+                    audioRecord.release()
+                }
+            }, "aibrain-agli-capture").apply {
+                isDaemon = true
+                start()
+            }
+            onStatus("Listening — press Stop speaking when finished")
+        } catch (failure: Throwable) {
+            capturing.set(false)
+            stopCapture()
+            fail(failure)
+        }
+    }
+
+    fun stopUtterance() {
+        if (!capturing.compareAndSet(true, false)) return
+        stopCapture()
+        if (socket?.send("""{"type":"utterance.end"}""") != true) {
+            fail(IllegalStateException("Could not finish the audio utterance"))
+            return
+        }
+        onStatus("Translating your utterance…")
+    }
+
+    fun disconnect() {
+        if (!stopped.compareAndSet(false, true)) return
+        ready = false
+        capturing.set(false)
+        stopCapture()
+        stopPlayback()
+        socket?.close(1000, "Participant disconnected")
+        socket = null
+        onStatus("Disconnected from live translation")
+    }
+
+    private fun stopCapture() {
+        val active = recorder
+        recorder = null
+        runCatching { active?.stop() }
+        active?.release()
+        val thread = captureThread
+        captureThread = null
+        thread?.interrupt()
+        if (thread != null && thread !== Thread.currentThread()) {
+            runCatching { thread.join(1_000) }
+        }
+    }
+
+    private fun playAudio(bytes: ByteArray) {
+        if (stopped.get() || bytes.isEmpty()) return
+        try {
+            var output = playback
+            if (output == null) {
+                val minBuffer = AudioTrack.getMinBufferSize(
+                    24_000,
+                    AudioFormat.CHANNEL_OUT_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                )
+                if (minBuffer <= 0) {
+                    onError("Speaker playback is unavailable")
+                    return
+                }
+                output = AudioTrack(
+                    AudioManager.STREAM_MUSIC,
+                    24_000,
+                    AudioFormat.CHANNEL_OUT_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                    maxOf(minBuffer, 8_192),
+                    AudioTrack.MODE_STREAM,
+                )
+                output.play()
+                playback = output
+            }
+            output.write(bytes, 0, bytes.size)
+        } catch (failure: Throwable) {
+            fail(failure)
+        }
+    }
+
+    private fun stopPlayback() {
+        val output = playback
+        playback = null
+        runCatching { output?.stop() }
+        output?.release()
+    }
+
+    private fun fail(failure: Throwable) {
+        if (!stopped.compareAndSet(false, true)) return
+        ready = false
+        capturing.set(false)
+        stopCapture()
+        stopPlayback()
+        socket?.close(1000, "Transport stopped")
+        socket = null
+        onError(failure.message?.take(240) ?: "Live translation failed")
+    }
+}
