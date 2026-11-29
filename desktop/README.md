@@ -29,6 +29,7 @@ The default API URL is intentionally invalid.
 - Desktop sign-in and account registration against the shared auth API.
 - Authenticated chat with backend SSE streaming and enabled-provider selection.
 - Bounded in-memory multi-turn context (last 12 user/assistant messages); conversation text is not persisted to the session vault and is cleared on logout.
+- Account profile and active-session listing, with confirmation before revoking another owned session (the current session must be ended through logout).
 - Explicit logout and server-side session revocation attempt.
 - Optional local session persistence encrypted with AES-256-GCM; key material
   is derived from a separate user-supplied vault passphrase with PBKDF2-HMAC-SHA256.
