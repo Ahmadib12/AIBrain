@@ -809,23 +809,30 @@ private class DesktopWindow : JFrame("AIBrain") {
     }
 
     private fun logout() {
+        // Invalidate the local session immediately; network revocation must not block the UI.
         sessionEpoch++
         sending = false
         val currentToken = token
-/        val client = api
-        try {
-            if (currentToken != null && client != null) client.logout(currentToken)
-            status.text = "Signed out; server revocation confirmed"
-        } catch (error: Throwable) {
-            status.text = "Local sign-out; server revocation could not be confirmed"
-            showError(error)
-        } finally {
-            token = null
-            conversation.clear()
-            vault.clear()
-            provider.removeAllItems()
-            transcript.append("\nSigned out. Local encrypted session removed.\n")
+        val client = api
+        token = null
+        conversation.clear()
+        provider.removeAllItems()
+        runCatching { vault.clear() }.onFailure {
+            status.text = "Signed out locally; encrypted vault cleanup failed"
         }
+        transcript.append("\nSigned out locally. Encrypted session removed.\n")
+        if (currentToken == null || client == null) {
+            status.text = "Signed out"
+            return
+        }
+        status.text = "Signed out locally; confirming server revocation…"
+        Thread {
+            val revoked = runCatching { client.logout(currentToken) }.isSuccess
+            SwingUtilities.invokeLater {
+                status.text = if (revoked) "Signed out; server revocation confirmed"
+                    else "Signed out locally; server revocation could not be confirmed"
+            }
+        }.start()
     }
 
     private fun busy(value: Boolean) { status.text = if (value) "Connecting…" else "Ready" }
