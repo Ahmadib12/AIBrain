@@ -189,6 +189,12 @@ class DesktopVoiceTransport(
 
         override fun onOpen(webSocket: WebSocket) {
             socket = webSocket
+            if (stopped.get()) {
+                webSocket.sendClose(WebSocket.NORMAL_CLOSURE, "Cancelled before connection")
+                sessionId?.let(::closeRemoteSession)
+                sessionId = null
+                return
+            }
             webSocket.sendText(
                 buildJsonObject {
                     put("type", "start")
