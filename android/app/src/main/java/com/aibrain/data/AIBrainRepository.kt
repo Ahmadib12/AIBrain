@@ -501,6 +501,21 @@ class AIBrainRepository(
         return authenticated { token -> api.automationEncryptionKeys(authorization(token)) }
     }
 
+    suspend fun activeAutomationEncryptionPublicKeys(): Map<String, String> {
+        val response = automationEncryptionKeys()
+        val items = response["items"] as? kotlinx.serialization.json.JsonArray
+            ?: throw IllegalStateException("Encryption-key registry response is incomplete")
+        return items.associate { element ->
+            val item = element as? kotlinx.serialization.json.JsonObject
+                ?: throw IllegalStateException("Encryption-key registry entry is invalid")
+            val deviceId = item["device_id"]?.toString()?.trim('"')
+                ?: throw IllegalStateException("Encryption-key registry device ID is missing")
+            val publicKey = item["public_key_b64"]?.toString()?.trim('"')
+                ?: throw IllegalStateException("Encryption-key registry public key is missing")
+            deviceId to publicKey
+        }
+    }
+
     suspend fun encryptAndStoreAutomationKeyEnvelope(
         ownerId: String,
         senderDeviceId: String,
