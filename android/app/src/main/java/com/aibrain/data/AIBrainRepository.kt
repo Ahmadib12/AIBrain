@@ -46,6 +46,9 @@ class AIBrainRepository(
     onlineState: StateFlow<Boolean> = MutableStateFlow(true),
 ) {
     private val mutex = Mutex()
+    val voiceHttpClient: OkHttpClient? get() = httpClient
+    val voiceBaseUrl: String get() = baseUrl
+
 
     val online: StateFlow<Boolean> = onlineState
     private val localConversationHistory = MutableStateFlow(conversationHistory())
