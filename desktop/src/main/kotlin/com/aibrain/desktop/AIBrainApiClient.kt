@@ -38,19 +38,64 @@ class AIBrainApiClient(baseUrl: String) {
         } ?: emptyList()
     }
 
-    fun chat(token: String, message: String, provider: String?): String {
-        val body = buildJsonObject {
+    fun chat(token: String, messages: List<Pair<String, String>>, provider: String?): String {
+        require(messages.isNotEmpty() && messages.size <= 100) { "Conversation must contain 1–100 messages" }
+        val body = chatBody(messages, provider)
+        val response = request("POST", "/api/v1/providers/chat", body, token)
+        return response["content"]?.jsonPrimitive?.content
+            ?: error("Chat response did not contain content")
+    }
+
+    /** Reads backend SSE chunks; only content is surfaced to the UI. */
+    fun streamChat(
+        token: String,
+        messages: List<Pair<String, String>>,
+        provider: String?,
+        onChunk: (String) -> Unit,
+    ) {
+        require(messages.isNotEmpty() && messages.size <= 100) { "Conversation must contain 1–100 messages" }
+        val request = HttpRequest.newBuilder(base.resolve("/api/v1/providers/chat/stream"))
+            .timeout(Duration.ofMinutes(3))
+            .header("Accept", "text/event-stream")
+            .header("Content-Type", "application/json")
+            .header("Authorization", "Bearer $token")
+            .POST(HttpRequest.BodyPublishers.ofString(json.encodeToString(chatBody(messages, provider))))
+            .build()
+        val response = http.send(request, HttpResponse.BodyHandlers.ofLines())
+        if (response.statusCode() !in 200..299) {
+            val body = response.body().use { it.limit(20).toList().joinToString("\\n") }
+            if (response.statusCode() == 401) throw SessionExpiredException()
+            throw ApiException("Streaming request failed (HTTP ${response.statusCode()})")
+        }
+        response.body().use { lines ->
+            lines.filter { it.startsWith("data:") }.forEach { line ->
+                val payload = line.removePrefix("data:").trim()
+                if (payload.isEmpty()) return@forEach
+                val event = runCatching { json.parseToJsonElement(payload).jsonObject }
+                    .getOrElse { throw ApiException("The server sent an invalid streaming event") }
+                val error = event["error"]?.jsonObject
+                if (error != null) {
+                    val code = error["code"]?.jsonPrimitive?.content ?: "STREAM_FAILED"
+                    throw ApiException("AI response stream ended: $code")
+                }
+                event["content"]?.jsonPrimitive?.contentOrNull?.let(onChunk)
+            }
+        }
+    }
+
+    private fun chatBody(messages: List<Pair<String, String>>, provider: String?): JsonObject =
+        buildJsonObject {
             put("messages", buildJsonArray {
-                add(buildJsonObject { put("role", "user"); put("content", message) })
+                messages.forEach { (role, content) ->
+                    require(role == "user" || role == "assistant") { "Unsupported conversation role" }
+                    require(content.isNotBlank() && content.length <= 4_000) { "Message must contain 1–4000 characters" }
+                    add(buildJsonObject { put("role", role); put("content", content) })
+                }
             })
             put("task_type", "general")
             put("allow_fallback", false)
             if (!provider.isNullOrBlank()) put("provider", provider)
         }
-        val response = request("POST", "/api/v1/providers/chat", body, token)
-        return response["content"]?.jsonPrimitive?.content
-            ?: error("Chat response did not contain content")
-    }
 
     fun logout(token: String) {
         request("POST", "/api/v1/auth/logout", token = token)
@@ -90,10 +135,11 @@ class AIBrainApiClient(baseUrl: String) {
             require(uri.scheme == "https" || (uri.scheme == "http" && (uri.host == "localhost" || uri.host == "127.0.0.1"))) {
                 "API URL must use HTTPS (HTTP is allowed only for localhost development)"
             }
-            require(uri.host != null && uri.userInfo == null && uri.query == null && uri.fragment == null) {
-                "API URL must be a plain origin or path without credentials, query, or fragment"
+            require(uri.host != null && uri.userInfo == null && uri.query == null && uri.fragment == null &&
+                (uri.rawPath.isNullOrEmpty() || uri.rawPath == "/")) {
+                "API URL must be an origin only, without credentials, path, query, or fragment"
             }
-            return URI(uri.toString().trimEnd('/') + "/")
+            return URI("${uri.scheme}://${uri.rawAuthority}/")
         }
     }
 }
