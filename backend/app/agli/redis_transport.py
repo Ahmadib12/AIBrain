@@ -1168,7 +1168,7 @@ class RedisAGLICancellationHub:
                 await pubsub.aclose()
 
 class RedisLiveTranslationLifecycleAdapter(AsyncLiveTranslationLifecycleStore):
-    """Async Redis lifecycle adapter; not yet selected by AppState composition."""
+    """Async Redis lifecycle adapter selected by explicit AppState Redis configuration."""
 
     def __init__(self, store: RedisAGLILeaseStore) -> None:
         self._store = store
