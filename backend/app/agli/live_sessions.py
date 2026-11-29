@@ -129,6 +129,7 @@ class _Participant:
     outbound: asyncio.Queue = field(default_factory=lambda: asyncio.Queue(maxsize=16))
     connected: bool = False
     utterances: int = 0
+    last_client_sequence: int = 0
 
 
 @dataclass
@@ -315,6 +316,20 @@ class LiveTranslationSessionManager:
                     participant.connected = False
                     raise LiveTranslationError("Participant notification queue is full") from None
             return participant, peer
+
+    def accept_client_sequence(self, user_id: str, session_id: UUID, sequence: int) -> int:
+        """Accept exactly the next frame sequence; reject replay, gaps, and stale reconnects."""
+        if not isinstance(sequence, int) or isinstance(sequence, bool) or sequence < 1:
+            raise LiveTranslationError("Invalid client frame sequence")
+        with self._lock:
+            session = self._active(session_id)
+            participant = session.participants.get(user_id)
+            if participant is None or not participant.connected:
+                raise LiveTranslationError("Participant is not connected")
+            if sequence != participant.last_client_sequence + 1:
+                raise LiveTranslationError("Client frame sequence is stale or out of order")
+            participant.last_client_sequence = sequence
+            return sequence + 1
 
     def begin_utterance(self, user_id: str, session_id: UUID) -> None:
         """Apply a hard per-participant utterance quota for each live session."""
