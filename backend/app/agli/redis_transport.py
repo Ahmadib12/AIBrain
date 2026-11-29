@@ -223,8 +223,8 @@ class RedisAGLILeaseStore:
             lease.fencing_token,
             sequence,
         )
-        if result[0] != "ok":
-            self._raise_status(result[0])
+        if self._text(result[0]) != "ok":
+            self._raise_status(self._text(result[0]))
         return int(result[1])
 
     async def allocate_server_sequence(
