@@ -273,8 +273,31 @@ async def test_async_lifecycle_adapter_maps_create_join_and_runtime(redis_store)
 
 
 @pytest.mark.asyncio
-async def test_async_lifecycle_adapter_rejects_unimplemented_owner_revocation(redis_store):
+async def test_redis_owner_quota_and_owner_wide_revocation(redis_store):
     _, store, _, _, _ = redis_store
     adapter = RedisLiveTranslationLifecycleAdapter(store)
-    with pytest.raises(LiveTranslationError, match="owner-wide revocation"):
-        await adapter.revoke_owner("owner")
+    request = LiveTranslationCreate(
+        source_language="en",
+        target_language="fr",
+        translation_engine_id="agli-local",
+        source_speech_provider_id="local",
+        target_speech_provider_id="local",
+        source_synthesis_provider_id="local",
+        target_synthesis_provider_id="local",
+        explicit_audio_consent=True,
+        data_classification=DataClassification.CONFIDENTIAL,
+        processing_preference=ProcessingPreference.LOCAL_ONLY,
+    )
+    created = [await adapter.create("quota-owner", request) for _ in range(3)]
+    with pytest.raises(LiveTranslationError, match="active live-session quota"):
+        await adapter.create("quota-owner", request)
+
+    revoked = await adapter.revoke_owner("quota-owner")
+    assert revoked == 3
+    for snapshot, _ in created:
+        with pytest.raises(LiveTranslationError, match="not active"):
+            await adapter.get("quota-owner", snapshot.session_id)
+
+    # A completed revocation releases capacity for a future authenticated session.
+    replacement, _ = await adapter.create("quota-owner", request)
+    assert replacement.status.value == "active"
