@@ -443,12 +443,14 @@ are independently capped at 2 MiB each and 10 MiB total.
 
 ## Desktop client — M22
 
-The initial cross-platform desktop client lives in `desktop/`. It provides
-account registration/sign-in, authenticated chat, enabled-provider selection,
-logout, and an opt-in AES-GCM encrypted local session vault. It uses the same
-versioned backend APIs as Android and does not own provider credentials,
-authorization policy, or memory policy.
+The cross-platform desktop client lives in `desktop/`. It provides account
+registration/sign-in, streamed multi-turn chat, provider selection, account and
+session management, passkey inventory/revocation, multi-agent plan review and
+execution, consent-first personal-memory controls, and an opt-in AES-GCM
+encrypted local session vault. It uses the same versioned backend APIs as
+Android and keeps provider credentials and authorization policy server-owned.
 
-See [Desktop README](desktop/README.md). M22 is in progress: streaming parity,
-OS-native credential-store integration, passkey UX, multi-agent and memory
-screens, packaging/signing, and desktop runtime acceptance remain outstanding.
+See [Desktop README](desktop/README.md). M22 remains in progress: WebAuthn
+enrollment/authentication ceremonies, native OS credential storage, advanced
+multi-agent and memory workflows, packaging/signing, accessibility, and
+desktop runtime acceptance remain outstanding.
