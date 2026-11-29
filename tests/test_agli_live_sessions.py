@@ -1,3 +1,4 @@
+import asyncio
 import pytest
 
 from backend.app.agli.contracts import DataClassification, ProcessingPreference
@@ -274,3 +275,32 @@ def test_server_event_sequence_is_monotonic_and_terminal_event_remains_sequencea
     # Session closure revokes consent and disconnects transports, but the queued
     # terminal notification still needs a sequence number for ordered delivery.
     assert manager.next_server_sequence("owner", snapshot.session_id) == 3
+
+
+
+def test_disconnect_discards_queued_peer_events_without_resetting_sequence():
+    manager = LiveTranslationSessionManager()
+    snapshot, invitation = manager.create("owner", create_request())
+    manager.join(
+        "guest",
+        snapshot.session_id,
+        LiveTranslationJoin(
+            invitation_token=invitation,
+            explicit_audio_consent=True,
+        ),
+    )
+    manager.attach("owner", snapshot.session_id)
+    guest, _ = manager.attach("guest", snapshot.session_id)
+    # Consume the connection notification before adding an undelivered event.
+    manager._sessions[snapshot.session_id].participants["owner"].outbound.get_nowait()
+    asyncio.run(
+        manager.publish_to_peer(
+            "owner", snapshot.session_id, {"type": "utterance.translated", "translated_text": "stale"}
+        )
+    )
+    assert guest.outbound.qsize() == 1
+    manager.detach("guest", snapshot.session_id)
+    assert guest.outbound.empty()
+    assert manager.next_server_sequence("guest", snapshot.session_id) == 1
+    manager.attach("guest", snapshot.session_id)
+    assert guest.last_server_sequence == 1
