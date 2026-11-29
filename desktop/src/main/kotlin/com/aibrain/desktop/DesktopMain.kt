@@ -283,7 +283,7 @@ private class DesktopWindow : JFrame("AIBrain") {
         }
         val action = JOptionPane.showOptionDialog(
             this,
-            "Create a new two-person translation session or join one using an invitation?",
+            "Create or join a two-person microphone-based translation session. Direct SIM/PSTN call audio requires a separately approved platform or carrier bridge and may not be available.",
             "AGLI live translation",
             JOptionPane.DEFAULT_OPTION,
             JOptionPane.QUESTION_MESSAGE,
