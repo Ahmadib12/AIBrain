@@ -2,6 +2,7 @@ package com.aibrain.data
 
 import retrofit2.http.Body
 import retrofit2.http.GET
+import retrofit2.http.HTTP
 import retrofit2.http.Header
 import retrofit2.http.POST
 import retrofit2.http.PATCH
@@ -47,10 +48,11 @@ interface AIBrainApi {
         @Header("Authorization") authorization: String,
     ): List<Map<String, JsonElement>>
 
-    @DELETE("/api/v1/auth/passkeys/{credentialRecordId}")
+    @HTTP(method = "DELETE", path = "/api/v1/auth/passkeys/{credentialRecordId}", hasBody = true)
     suspend fun revokePasskey(
         @Header("Authorization") authorization: String,
         @Path("credentialRecordId") credentialRecordId: String,
+        @Body request: PasskeyRevokeRequest,
     ): Map<String, JsonElement>
 
     @POST("/api/v1/auth/logout")
