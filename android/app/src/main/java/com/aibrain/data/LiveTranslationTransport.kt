@@ -105,7 +105,25 @@ class LiveTranslationTransport(
                         ready = true
                         onStatus("Connected — ready for live translation")
                     }
-                    "waiting" -> onStatus("Waiting for the other participant to connect…")
+                    "waiting" -> {
+                        ready = false
+                        capturing.set(false)
+                        stopCapture()
+                        stopPlayback()
+                        onStatus("Waiting for the other participant to connect…")
+                    }
+                    "peer.disconnected" -> {
+                        ready = false
+                        capturing.set(false)
+                        stopCapture()
+                        stopPlayback()
+                        onStatus("Other participant disconnected — waiting for them to reconnect")
+                    }
+                    "peer.connected" -> {
+                        ready = true
+                        onStatus("Connected — the other participant reconnected; ready for translation")
+                    }
+                    "session.ping" -> Unit
                     "utterance.translated" -> {
                         onTranslation(event.optString("translated_text"))
                         onStatus("Translated audio is being delivered")
