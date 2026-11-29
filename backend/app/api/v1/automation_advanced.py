@@ -15,7 +15,7 @@ class GraphWorkflowRequest(BaseModel):
     description: str = Field(default="", max_length=1000)
     trigger_type: Literal["interval", "once"]
     trigger: dict = Field(max_length=10)
-    graph: dict = Field(max_length=2)
+    graph: dict
 
 
 class AgentProposalRequest(GraphWorkflowRequest):
