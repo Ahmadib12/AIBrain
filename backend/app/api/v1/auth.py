@@ -75,6 +75,12 @@ class PasskeyRegistrationOptionsRequest(BaseModel):
     password: str = Field(min_length=1, max_length=128)
 
 
+class PasskeyRevokeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    password: str = Field(min_length=1, max_length=128)
+
+
 class PasskeyRegistrationVerifyRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -562,9 +568,31 @@ async def list_passkeys(
 @router.delete("/passkeys/{credential_record_id}", response_model=dict)
 async def revoke_passkey(
     credential_record_id: UUID,
+    request: PasskeyRevokeRequest,
     user: dict = Depends(get_current_user),
 ) -> dict:
-    """Revoke one passkey belonging to the authenticated owner."""
+    """Revoke one passkey belonging to the authenticated owner after password reauthentication."""
+    key = user["email"].strip().lower()
+    if not _reauth_rate_limiter.check_and_record(key):
+        raise HTTPException(
+            status_code=429,
+            detail={
+                "code": "REAUTHENTICATION_RATE_LIMITED",
+                "message": "Too many passkey revocation attempts",
+            },
+        )
+    if not get_app_state().identity.verify_password(
+        user_id=user["id"],
+        password=request.password,
+    ):
+        raise HTTPException(
+            status_code=401,
+            detail={
+                "code": "REAUTHENTICATION_REQUIRED",
+                "message": "Password confirmation failed",
+            },
+        )
+    _reauth_rate_limiter.reset(key)
     try:
         credential = get_app_state().webauthn.revoke_credential(
             user["id"],
