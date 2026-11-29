@@ -68,8 +68,10 @@ records, candidates, history, and sync APIs.
   revoked by their owner; revocation requires another sign-in method to remain.
 - Passkey sign-in and enrollment use Android Credential Manager and the
   backend's challenge/verification flow. Enrollment requires password
-  reauthentication; tokens are stored only after server verification. Neither
-  flow has yet been exercised with a registered passkey on a physical device.
+  reauthentication; tokens are stored only after server verification. Account
+  settings list and revoke owner passkeys without exposing credential IDs or
+  public keys. These flows have not yet been exercised with a registered
+  passkey on a physical device.
 - Conversation history is stored locally in encrypted preferences, bounded to
   the most recent 40 turns with a 4,000-character per-turn storage limit.
   Up to 12 prior turns are included as context in chat requests. History is not
