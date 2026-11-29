@@ -390,3 +390,58 @@ erasure review, and dedicated acceptance verification remain open.
   durable key custody/recovery, key-version replacement recovery, UX, desktop
   parity, and end-to-end acceptance checks remain open.
 - No tests or builds were run because verification is deferred.
+
+### M26E — Recovery, resumable rotation, device revocation and desktop parity
+
+- Migration 63 adds immutable opaque recovery-backup snapshots and serialized
+  collection rotation intents. One prepared rotation per owner/collection is
+  enforced by a partial unique index. The intent records the initiating device,
+  source/target epochs, and a snapshot of active registered device IDs and key
+  versions. It is owner-scoped and resumable; the new encrypted collection
+  write commits the matching intent in the same database transaction.
+- Existing collections cannot advance an epoch without a prepared intent.
+  Initial collection creation at epoch 1 remains possible without a rotation
+  intent. Rotation remains exactly one epoch at a time.
+- Migration 64 introduces versioned immutable recipient envelopes keyed by
+  device key version and copies existing envelope rows forward. This permits
+  a device whose X25519 identity has been legitimately rotated/recovered to
+  receive a new envelope for the same collection epoch without mutating or
+  deleting historical envelopes.
+- Device revocation continues to use the existing device registry's atomic
+  revocation/session invalidation. Revoked devices are excluded from active
+  key lists and rotation readiness and cannot fetch envelopes or encrypted
+  collection state. Previously copied keys/plaintext cannot be remotely erased.
+- Recovery backups are client-encrypted with Argon2id v1 (64 MiB, 3 iterations,
+  parallelism 1), AES-256-GCM, random 16-byte salt and 12-byte nonce. The server
+  validates bounds and SHA-256 but stores only opaque ciphertext. Backup
+  creation requires an active device-bound session; retrieval is owner-scoped
+  so a newly recovered device can restore using the user-held recovery phrase.
+  The recovery phrase is never sent to the server. The archive contains
+  collection IDs, epochs and 256-bit collection keys.
+- Android repository now supports creating/storing and restoring encrypted
+  recovery archives, creating/resuming rotation intents, provisioning only
+  missing current-key-version envelopes, all-device readiness checks, guarded
+  re-encryption, legacy epoch-zero migration from independently recovered
+  plaintext, and owner-review-only conflict snapshot loading. Device listing
+  and revocation are exposed for device-management UI.
+- Desktop now has matching X25519 envelope and epoch-bound sync payload
+  primitives, Argon2id recovery archive encryption/decryption, a local
+  passphrase-protected X25519 identity vault, device/key-envelope/recovery/
+  rotation/sync API methods, all-device envelope provisioning, guarded
+  rotation and explicit epoch-zero migration, and conflict snapshot loading.
+  Desktop key registration accepts the existing enrolled Ed25519 private key
+  as a signer; it does not invent a replacement enrollment identity.
+- Conflict responses remain owner_resolution_required. Android and desktop
+  helpers fetch/decrypt the remote snapshot for explicit owner review; neither
+  automatically merges or overwrites local data.
+- Recovery of a lost device requires a new enrolled signing device, a new
+  X25519 identity, retrieval/decryption of the owner recovery archive, and
+  provisioning a fresh envelope for the recovered device's current key version.
+  Old device keys and copied plaintext are not revoked cryptographically;
+  server-side access is denied by device status.
+- This remains an integration foundation rather than a finished polished
+  settings screen. App navigation, recovery phrase confirmation/print-safe
+  export, desktop enrollment/signing-key lifecycle, background sync scheduling,
+  key custody UX, and cross-platform acceptance evidence remain outstanding.
+- Tests, Android/desktop builds and end-to-end checks remain deliberately
+  deferred per project direction. No production-readiness claim is made.
