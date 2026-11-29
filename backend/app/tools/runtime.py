@@ -88,7 +88,10 @@ class ToolExecutionGateway:
             "created_at": request["created_at"],
         }
 
-    def execute(self, proposal: dict, *, user_id: str | None = None) -> dict:
+    def execute(
+        self, proposal: dict, *, user_id: str | None = None,
+        execution_fence: dict | None = None,
+    ) -> dict:
         if not isinstance(proposal, dict):
             raise ValueError("Tool proposal must be an object")
         if not isinstance(user_id, str) or not user_id:
@@ -126,6 +129,7 @@ class ToolExecutionGateway:
             user_id,
             request_id,
             expected_contract_fingerprint=current_fingerprint,
+            execution_fence=execution_fence,
         )
 
         try:
@@ -142,13 +146,16 @@ class ToolExecutionGateway:
             else:
                 raise LookupError("Tool implementation not available")
         except Exception:
-            self._tool_requests.fail_execution(user_id, request_id)
+            self._tool_requests.fail_execution(
+                user_id, request_id, execution_fence=execution_fence
+            )
             raise
 
         self._tool_requests.complete_execution(
             user_id,
             request_id,
             result=result,
+            execution_fence=execution_fence,
         )
         return result
 
