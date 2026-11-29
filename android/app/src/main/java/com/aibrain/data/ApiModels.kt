@@ -347,3 +347,20 @@ data class AutomationTriggerEventRequest(
     val provenance: JsonObject,
     val signed_event: JsonObject,
 )
+
+
+@Serializable
+data class AutomationEncryptionKeyRequest(
+    val public_key_b64: String,
+    val signature_b64: String,
+)
+
+@Serializable
+data class AutomationKeyEnvelopeRequest(
+    val sender_device_id: String,
+    val recipient_device_id: String,
+    val collection: String,
+    val epoch: Long,
+    val envelope_b64: String,
+    val envelope_sha256: String,
+)
