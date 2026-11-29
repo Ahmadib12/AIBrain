@@ -311,6 +311,36 @@ interface AIBrainApi {
         @Path("epoch") epoch: Long,
     ): JsonObject
 
+    @POST("/api/v1/automation/sync/key-rotation/{collection}")
+    suspend fun createAutomationKeyRotationIntent(
+        @Header("Authorization") authorization: String,
+        @Path("collection") collection: String,
+        @Body request: AutomationKeyRotationIntentRequest,
+    ): JsonObject
+
+    @GET("/api/v1/automation/sync/key-rotation/{collection}")
+    suspend fun automationKeyRotationIntent(
+        @Header("Authorization") authorization: String,
+        @Path("collection") collection: String,
+    ): JsonObject
+
+    @PUT("/api/v1/automation/sync/recovery-backup")
+    suspend fun storeAutomationKeyRecoveryBackup(
+        @Header("Authorization") authorization: String,
+        @Body request: AutomationKeyRecoveryBackupRequest,
+    ): JsonObject
+
+    @GET("/api/v1/automation/sync/recovery-backups")
+    suspend fun automationKeyRecoveryBackups(
+        @Header("Authorization") authorization: String,
+    ): JsonObject
+
+    @GET("/api/v1/automation/sync/recovery-backups/{backupVersion}")
+    suspend fun automationKeyRecoveryBackup(
+        @Header("Authorization") authorization: String,
+        @Path("backupVersion") backupVersion: Long,
+    ): JsonObject
+
     @PUT("/api/v1/automation/sync")
     suspend fun syncAutomationState(
         @Header("Authorization") authorization: String,
