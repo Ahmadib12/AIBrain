@@ -473,6 +473,51 @@ class AIBrainRepository(
         }
     }
 
+    suspend fun registerAutomationEncryptionKey(
+        request: AutomationEncryptionKeyRequest,
+    ): kotlinx.serialization.json.JsonObject {
+        require(request.public_key_b64.isNotBlank() && request.signature_b64.isNotBlank()) {
+            "Encryption public key and device attestation are required"
+        }
+        return authenticated { token ->
+            api.registerAutomationEncryptionKey(authorization(token), request)
+        }
+    }
+
+    suspend fun automationEncryptionKeys(): kotlinx.serialization.json.JsonObject {
+        return authenticated { token -> api.automationEncryptionKeys(authorization(token)) }
+    }
+
+    suspend fun storeAutomationKeyEnvelope(
+        request: AutomationKeyEnvelopeRequest,
+    ): kotlinx.serialization.json.JsonObject {
+        require(
+            request.sender_device_id.isNotBlank() &&
+                request.recipient_device_id.isNotBlank() &&
+                request.collection.matches(Regex("[a-z][a-z0-9_-]{1,63}")) &&
+                request.epoch > 0 &&
+                request.envelope_b64.isNotBlank() &&
+                request.envelope_sha256.matches(Regex("[a-f0-9]{64}"))
+        ) { "Key envelope metadata is invalid" }
+        return authenticated { token ->
+            api.storeAutomationKeyEnvelope(authorization(token), request)
+        }
+    }
+
+    suspend fun automationKeyEnvelopes(
+        deviceId: String,
+        collection: String,
+        afterEpoch: Long = 0,
+    ): kotlinx.serialization.json.JsonObject {
+        require(deviceId.isNotBlank() && collection.matches(Regex("[a-z][a-z0-9_-]{1,63}")))
+        require(afterEpoch >= 0)
+        return authenticated { token ->
+            api.automationKeyEnvelopes(
+                authorization(token), deviceId, collection, afterEpoch,
+            )
+        }
+    }
+
     suspend fun syncAutomationState(
         request: AutomationEncryptedSyncRequest,
     ): kotlinx.serialization.json.JsonObject {
