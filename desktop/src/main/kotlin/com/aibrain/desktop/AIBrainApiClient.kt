@@ -122,7 +122,7 @@ class AIBrainApiClient(baseUrl: String) {
             .GET()
         val response = http.send(builder.build(), HttpResponse.BodyHandlers.ofString())
         if (response.statusCode() == 401) throw SessionExpiredException()
-        if (response.statusCode() !in 200..299) throw ApiException("Request failed (HTTP \${response.statusCode()})")
+        if (response.statusCode() !in 200..299) throw ApiException("Request failed (HTTP ${response.statusCode()})")
         return json.parseToJsonElement(response.body()).jsonArray
     }
 
