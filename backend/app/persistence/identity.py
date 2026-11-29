@@ -401,6 +401,33 @@ class IdentityRepository:
                 "DELETE FROM tool_requests WHERE user_id = ?",
                 (user_id,),
             )
+            # Erase worker audit history before worker identities. The
+            # account has already been tombstoned, satisfying the immutable
+            # event deletion guard; credentials cascade with their worker.
+            connection.execute(
+                "DELETE FROM agent_worker_heartbeat_events WHERE owner_id = ?",
+                (user_id,),
+            )
+            connection.execute(
+                "DELETE FROM agent_worker_events WHERE owner_id = ?",
+                (user_id,),
+            )
+            connection.execute(
+                "DELETE FROM agent_worker_reconciliation_events WHERE owner_id = ?",
+                (user_id,),
+            )
+            connection.execute(
+                "DELETE FROM agent_workers WHERE owner_id = ?",
+                (user_id,),
+            )
+            connection.execute(
+                "DELETE FROM agent_supervisor_lease_events WHERE owner_id = ?",
+                (user_id,),
+            )
+            connection.execute(
+                "DELETE FROM agent_supervisor_leases WHERE owner_id = ?",
+                (user_id,),
+            )
             connection.execute(
                 "DELETE FROM agents WHERE user_id = ?",
                 (user_id,),
