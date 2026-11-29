@@ -642,6 +642,33 @@ class AIBrainRepository(
         }
     }
 
+    private suspend fun backupMergedAutomationCollectionKey(
+        ownerId: String,
+        deviceId: String,
+        collection: String,
+        epoch: Long,
+        collectionKey: ByteArray,
+        recoveryPassphrase: CharArray,
+    ): kotlinx.serialization.json.JsonObject {
+        val listing = automationKeyRecoveryBackups()
+        val items = listing["items"] as? kotlinx.serialization.json.JsonArray
+            ?: throw IllegalStateException("Recovery backup listing is incomplete")
+        val latestVersion = items.firstOrNull()?.let { item ->
+            (item as? kotlinx.serialization.json.JsonObject)?.get("backup_version")
+                ?.toString()?.toLongOrNull()
+        }
+        val previousRecords = if (latestVersion != null) {
+            restoreAutomationKeyRecoveryBackup(ownerId, latestVersion, recoveryPassphrase.copyOf())
+        } else emptyList()
+        val keyBase64 = android.util.Base64.encodeToString(collectionKey, android.util.Base64.NO_WRAP)
+        val merged = (previousRecords.filterNot { it.collection == collection } +
+            AutomationKeyRecoveryCrypto.CollectionKeyRecord(collection, epoch, keyBase64))
+            .sortedBy { it.collection }
+        return createAndStoreAutomationKeyRecoveryBackup(
+            ownerId, deviceId, recoveryPassphrase, merged,
+        )
+    }
+
     suspend fun createAndStoreAutomationKeyRecoveryBackup(
         ownerId: String,
         deviceId: String,
@@ -713,13 +740,9 @@ class AIBrainRepository(
     ): kotlinx.serialization.json.JsonObject {
         require(legacyBaseVersion >= 1 && newCollectionKey.size == 32)
         require(recoveryPassphrase.size >= 16)
-        val keyBase64 = android.util.Base64.encodeToString(newCollectionKey, android.util.Base64.NO_WRAP)
         try {
-            createAndStoreAutomationKeyRecoveryBackup(
-                ownerId, deviceId, recoveryPassphrase,
-                listOf(AutomationKeyRecoveryCrypto.CollectionKeyRecord(
-                    collection = collection, epoch = 1, key_b64 = keyBase64,
-                )),
+            backupMergedAutomationCollectionKey(
+                ownerId, deviceId, collection, 1, newCollectionKey, recoveryPassphrase,
             )
         } finally { recoveryPassphrase.fill(0.toChar()) }
         createAutomationKeyRotationIntent(collection, deviceId, fromEpoch = 0)
@@ -762,17 +785,10 @@ class AIBrainRepository(
         )
         try {
             val nextEpoch = currentEpoch + 1
-            val keyBase64 = android.util.Base64.encodeToString(newCollectionKey, android.util.Base64.NO_WRAP)
             try {
-                createAndStoreAutomationKeyRecoveryBackup(
-                    ownerId = ownerId,
-                    deviceId = deviceId,
-                    recoveryPassphrase = recoveryPassphrase,
-                    collectionKeys = listOf(
-                        AutomationKeyRecoveryCrypto.CollectionKeyRecord(
-                            collection = collection, epoch = nextEpoch, key_b64 = keyBase64,
-                        ),
-                    ),
+                backupMergedAutomationCollectionKey(
+                    ownerId, deviceId, collection, nextEpoch,
+                    newCollectionKey, recoveryPassphrase,
                 )
             } finally {
                 recoveryPassphrase.fill(0.toChar())
