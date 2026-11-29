@@ -4247,7 +4247,7 @@ created_at TEXT NOT NULL,
                     ciphertext_sha256 TEXT NOT NULL CHECK (length(ciphertext_sha256)=64),
                     updated_at TEXT NOT NULL,
                     PRIMARY KEY(user_id,collection),
-                    FOREIGN KEY(device_id,user_id) REFERENCES devices(id,user_id) ON DELETE RESTRICT
+                    FOREIGN KEY(device_id,user_id) REFERENCES devices(id,user_id) ON DELETE CASCADE
                 );
                 CREATE TABLE automation_sync_events (
                     id TEXT PRIMARY KEY,
