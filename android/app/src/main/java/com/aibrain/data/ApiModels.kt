@@ -8,6 +8,13 @@ import kotlinx.serialization.json.JsonObject
 data class LoginRequest(val email: String, val password: String)
 
 @Serializable
+data class RegisterRequest(
+    val email: String,
+    val password: String,
+    val display_name: String? = null,
+)
+
+@Serializable
 data class AuthResponse(val access_token: String, val user: Map<String, JsonElement>)
 
 @Serializable
