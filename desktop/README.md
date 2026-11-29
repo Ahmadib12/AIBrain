@@ -7,8 +7,7 @@ server-owned.
 
 ## Build and run
 
-Requires JDK 17 or newer and Gradle (or the repository Gradle wrapper when
-available).
+Requires JDK 17 or newer and Gradle 8.10.2 or newer.
 
 ```bash
 cd desktop
@@ -25,10 +24,10 @@ AIBRAIN_API_BASE_URL=https://your-aibrain-api.example gradle run
 HTTPS is mandatory. Plain HTTP is accepted only for localhost development.
 The default API URL is intentionally invalid.
 
-## Included in M22 foundation
+## Implemented desktop foundation
 
 - Desktop sign-in and account registration against the shared auth API.
-- Authenticated chat and provider catalog selection.
+- Authenticated chat and enabled-provider selection.
 - Explicit logout and server-side session revocation attempt.
 - Optional local session persistence encrypted with AES-256-GCM; key material
   is derived from a separate user-supplied vault passphrase with PBKDF2-HMAC-SHA256.
@@ -44,9 +43,8 @@ session. Protect the OS user account and home directory; the vault is not a
 substitute for full-disk encryption. On Windows, file ACLs are inherited from
 the user profile directory. Do not use an untrusted shared workstation.
 
-The first desktop slice provides synchronous request/response chat. SSE
-streaming, native OS keychain/credential-manager integration, passkey UX,
-multi-agent and memory-management screens, file attachments, offline queues,
-auto-updates, signed installers, and hardware/device acceptance remain
-follow-on M22 work or release gates. The desktop client does not claim these
-capabilities are implemented.
+This first M22 slice is not feature parity with Android yet. SSE streaming,
+native OS keychain/credential-manager integration, passkey UX, multi-agent and
+memory-management screens, file attachments, offline queues, auto-updates,
+signed installers, and hardware/device acceptance remain open M22 work or
+release gates. The desktop client does not claim these capabilities are done.
