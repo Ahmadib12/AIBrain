@@ -265,3 +265,89 @@ def test_agent_proposal_rejection_creates_no_workflow(client, auth_headers):
     assert rejected.json()["proposal"]["status"] == "rejected"
     assert rejected.json()["proposal"]["workflow_id"] is None
     assert rejected.json()["workflow"] is None
+
+
+
+def test_workflow_execution_lease_fencing_rejects_stale_worker(client, auth_headers):
+    from backend.app.app_state import get_app_state
+
+    state = get_app_state()
+    owner_id = state.identity.resolve_token(
+        auth_headers["Authorization"].removeprefix("Bearer ")
+    )["id"]
+    created = state.automation_advanced.create_graph_workflow(
+        owner_id,
+        name="Lease fencing fixture",
+        description="A workflow used to exercise lease ownership",
+        trigger_type="interval",
+        trigger={"interval_seconds": 3600},
+        graph={
+            "version": 1,
+            "nodes": [{
+                "id": "lease-step",
+                "tool_id": "echo",
+                "arguments": {"message": "lease fixture"},
+                "depends_on": [],
+            }],
+        },
+    )
+    workflow_id = created["workflow"]["id"]
+    activated = state.automations.activate(owner_id, workflow_id, confirmed=True)
+    due = datetime.fromisoformat(activated["next_run_at"]) + timedelta(seconds=1)
+    assert state.automations.enqueue_due(now=due) == 1
+    run = state.automations.list_runs(owner_id)[0]
+    state.automations.review_run(owner_id, run["id"], decision="accept")
+    state.automation_advanced.prepare_run(owner_id, run["id"])
+
+    # Fixture the authoritative gateway projection as approved/ready. This test
+    # exercises lease fencing only; it does not dispatch or execute a tool.
+    with state.database.transaction(immediate=True):
+        state.database.connect().execute(
+            """UPDATE automation_run_steps
+               SET status='ready',tool_request_id='approved-fixture-request'
+               WHERE user_id=? AND run_id=? AND node_id='lease-step'""",
+            (owner_id, run["id"]),
+        )
+
+    start = datetime.now(timezone.utc)
+    first = state.automation_advanced.acquire_step_execution_lease(
+        owner_id, run["id"], "lease-step", "worker-a",
+        lease_seconds=30, now=start,
+    )
+    assert first["acquired"] is True
+    assert first["fencing_token"] == 1
+
+    busy = state.automation_advanced.acquire_step_execution_lease(
+        owner_id, run["id"], "lease-step", "worker-b",
+        lease_seconds=30, now=start + timedelta(seconds=1),
+    )
+    assert busy["acquired"] is False
+
+    reclaimed = state.automation_advanced.acquire_step_execution_lease(
+        owner_id, run["id"], "lease-step", "worker-b",
+        lease_seconds=30, now=start + timedelta(seconds=31),
+    )
+    assert reclaimed["acquired"] is True
+    assert reclaimed["fencing_token"] == 2
+
+    with pytest.raises(PermissionError):
+        state.automation_advanced.renew_step_execution_lease(
+            owner_id, run["id"], "lease-step", "worker-a", 1,
+            now=start + timedelta(seconds=32),
+        )
+    with pytest.raises(PermissionError):
+        state.automation_advanced.release_step_execution_lease(
+            owner_id, run["id"], "lease-step", "worker-a", 1,
+            now=start + timedelta(seconds=32),
+        )
+
+    renewed = state.automation_advanced.renew_step_execution_lease(
+        owner_id, run["id"], "lease-step", "worker-b", 2,
+        now=start + timedelta(seconds=32),
+    )
+    assert renewed["renewed"] is True
+    released = state.automation_advanced.release_step_execution_lease(
+        owner_id, run["id"], "lease-step", "worker-b", 2,
+        now=start + timedelta(seconds=33),
+    )
+    assert released["released"] is True
