@@ -113,6 +113,12 @@ async def create_step_authorization_request(
                 "tool_status": request["status"], "reused": True,
                 "dispatch_started": False,
             }
+        if step["status"] != "awaiting_authorization":
+            raise PermissionError("Step is not eligible for a new authorization request")
+        status_by_node = {item["node_id"]: item["status"] for item in steps["items"]}
+        if any(status_by_node.get(dependency) != "completed"
+               for dependency in (step["dependencies"] or [])):
+            raise PermissionError("All dependent steps must be definitively completed first")
         contract = tool_registry.get(step["tool_id"])
         if contract is None:
             raise LookupError("Tool is not registered in the application gateway")
