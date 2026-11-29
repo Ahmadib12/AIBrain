@@ -95,6 +95,12 @@ class AutomationRepository:
             ).fetchone()
             if owner is None:
                 raise LookupError("Owner account not found")
+            count = self.database.connect().execute(
+                "SELECT COUNT(*) AS count FROM automation_workflows WHERE user_id=?",
+                (user_id,),
+            ).fetchone()["count"]
+            if count >= 50:
+                raise ValueError("Workflow limit reached for this account")
             self.database.connect().execute(
                 """INSERT INTO automation_workflows
                    (id,user_id,name,description,trigger_type,trigger_json,steps_json,
@@ -133,6 +139,13 @@ class AutomationRepository:
             workflow = self.get(user_id, workflow_id)
             if workflow["status"] not in {"draft", "paused"}:
                 raise ValueError("Only draft or paused workflows can be activated")
+            active_count = self.database.connect().execute(
+                """SELECT COUNT(*) AS count FROM automation_workflows
+                   WHERE user_id=? AND status='active'""",
+                (user_id,),
+            ).fetchone()["count"]
+            if active_count >= 20:
+                raise ValueError("Active workflow limit reached for this account")
             if workflow["trigger_type"] == "interval":
                 next_run = _stamp(now + timedelta(seconds=workflow["trigger"]["interval_seconds"]))
             else:
@@ -194,6 +207,15 @@ class AutomationRepository:
             ).fetchall()
             for row in rows:
                 workflow = self._workflow(row)
+                pending_count = self.database.connect().execute(
+                    """SELECT COUNT(*) AS count FROM automation_runs
+                       WHERE user_id=? AND status='pending_review'""",
+                    (workflow["user_id"],),
+                ).fetchone()["count"]
+                if pending_count >= 100:
+                    # Leave the due cursor untouched. Once the owner reviews
+                    # proposals, the next scheduler scan can safely enqueue it.
+                    continue
                 scheduled_for = workflow["next_run_at"]
                 run_id = str(uuid.uuid4())
                 cursor = self.database.connect().execute(
