@@ -1153,6 +1153,85 @@ class AIBrainRepository(
         }
     }
 
+    suspend fun createDeviceAutomationTriggerConsent(
+        signingKeyStore: AutomationDeviceSigningKeyStore,
+        workflowId: String,
+        scope: String,
+        consentVersion: String = "1",
+    ): kotlinx.serialization.json.JsonObject {
+        require(workflowId.isNotBlank() && scope.matches(Regex("[a-z][a-z0-9_.:-]{1,95}")))
+        val deviceId = signingKeyStore.deviceId()
+            ?: throw IllegalStateException("Enroll this device before creating a device trigger consent")
+        return createAutomationTriggerConsent(
+            AutomationTriggerConsentRequest(
+                source_type = "device",
+                source_id = deviceId,
+                scopes = listOf(scope),
+                consent_version = consentVersion,
+                workflow_id = workflowId,
+            ),
+        )
+    }
+
+    suspend fun submitSignedAutomationDeviceTriggerEvent(
+        signingKeyStore: AutomationDeviceSigningKeyStore,
+        consentId: String,
+        scope: String,
+        provenance: kotlinx.serialization.json.JsonObject,
+    ): kotlinx.serialization.json.JsonObject {
+        require(consentId.isNotBlank() && scope.matches(Regex("[a-z][a-z0-9_.:-]{1,95}")))
+        val deviceId = signingKeyStore.deviceId()
+            ?: throw IllegalStateException("This device is not enrolled")
+        val owner = accountProfile()["user"]?.jsonObject?.get("id")?.jsonPrimitive?.contentOrNull
+            ?: throw IllegalStateException("Account owner identity is unavailable")
+        val eventId = UUID.randomUUID().toString()
+        val issuedAt = java.time.Instant.now().toString()
+        val payload = kotlinx.serialization.json.buildJsonObject {
+            put("version", kotlinx.serialization.json.JsonPrimitive(1))
+            put("owner_id", kotlinx.serialization.json.JsonPrimitive(owner))
+            put("consent_id", kotlinx.serialization.json.JsonPrimitive(consentId))
+            put("device_id", kotlinx.serialization.json.JsonPrimitive(deviceId))
+            put("scope", kotlinx.serialization.json.JsonPrimitive(scope))
+            put("source_event_id", kotlinx.serialization.json.JsonPrimitive(eventId))
+            put("issued_at", kotlinx.serialization.json.JsonPrimitive(issuedAt))
+            put("provenance", provenance)
+        }
+        fun canonical(element: kotlinx.serialization.json.JsonElement): String =
+            when (element) {
+                is kotlinx.serialization.json.JsonObject -> element.keys.sorted().joinToString(
+                    prefix = "{", postfix = "}",
+                ) { key ->
+                    "${Json.encodeToString(kotlinx.serialization.json.JsonPrimitive.serializer(),
+                        kotlinx.serialization.json.JsonPrimitive(key))}:${canonical(element.getValue(key))}"
+                }
+                is kotlinx.serialization.json.JsonArray -> element.joinToString(
+                    prefix = "[", postfix = "]",
+                ) { canonical(it) }
+                is kotlinx.serialization.json.JsonPrimitive ->
+                    if (element.isString) Json.encodeToString(
+                        kotlinx.serialization.json.JsonPrimitive.serializer(), element,
+                    ) else element.content
+                else -> "null"
+            }
+        val signature = signingKeyStore.sign(canonical(payload).toByteArray(Charsets.UTF_8))
+        val signatureB64 = android.util.Base64.encodeToString(signature, android.util.Base64.NO_WRAP)
+        signature.fill(0)
+        return submitAutomationTriggerEvent(
+            AutomationTriggerEventRequest(
+                consent_id = consentId,
+                scope = scope,
+                source_event_id = eventId,
+                provenance = provenance,
+                signed_event = kotlinx.serialization.json.buildJsonObject {
+                    put("device_id", kotlinx.serialization.json.JsonPrimitive(deviceId))
+                    put("issued_at", kotlinx.serialization.json.JsonPrimitive(issuedAt))
+                    put("nonce", kotlinx.serialization.json.JsonPrimitive(eventId))
+                    put("signature_b64", kotlinx.serialization.json.JsonPrimitive(signatureB64))
+                },
+            ),
+        )
+    }
+
     suspend fun accountProfile(): Map<String, kotlinx.serialization.json.JsonElement> {
         return authenticated { token -> api.me(authorization(token)) }
     }
