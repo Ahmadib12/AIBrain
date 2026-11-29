@@ -890,6 +890,7 @@ private fun AccountScreen(
                                 passkeyAuthenticator.register(activity, passkeyPassword, null)
                                 passkeyPassword = ""
                                 passkeyNotice = "Passkey registered successfully"
+                                passkeys = repository.passkeys()
                             } catch (failure: Exception) {
                                 if (failure is CancellationException) throw failure
                                 if (repository.handleUnauthorizedIfNeeded(failure)) {
@@ -934,6 +935,25 @@ private fun AccountScreen(
             Text("Clear local conversation history")
         }
         LazyColumn(modifier = Modifier.weight(1f)) {
+            item { Text("Passkeys") }
+            items(passkeys, key = { displayValue(it, "id") }) { passkey ->
+                val recordId = displayValue(passkey, "id")
+                val revoked = displayValue(passkey, "revoked_at") == "null"
+                Card(modifier = Modifier.fillMaxWidth().padding(8.dp)) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text(displayValue(passkey, "name"))
+                        Text("Device type: ${displayValue(passkey, "device_type")}")
+                        Text("Created: ${displayValue(passkey, "created_at")}")
+                        Text("Last used: ${displayValue(passkey, "last_used_at")}")
+                        Text(if (revoked) "Revoked" else "Active")
+                        if (!revoked && recordId != "Not available") {
+                            TextButton(onClick = { pendingPasskeyRevoke = recordId }) {
+                                Text("Revoke passkey")
+                            }
+                        }
+                    }
+                }
+            }
             item { Text("Active sessions") }
             items(sessions) { session ->
                 val current = displayValue(session, "is_current").equals("true", ignoreCase = true)
