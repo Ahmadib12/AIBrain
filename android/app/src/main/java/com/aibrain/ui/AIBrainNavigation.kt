@@ -856,6 +856,9 @@ private fun AccountScreen(
     var devices by remember { mutableStateOf(listOf<kotlinx.serialization.json.JsonObject>()) }
     var deviceSetupBusy by remember { mutableStateOf(false) }
     var deviceNotice by remember { mutableStateOf<String?>(null) }
+    var recoveryPassphrase by remember { mutableStateOf("") }
+    var recoveryBusy by remember { mutableStateOf(false) }
+    var recoveryNotice by remember { mutableStateOf<String?>(null) }
     var pendingDeviceRevoke by remember { mutableStateOf<String?>(null) }
     var pendingPasskeyRevoke by remember { mutableStateOf<String?>(null) }
     var registeringPasskey by remember { mutableStateOf(false) }
@@ -941,6 +944,58 @@ private fun AccountScreen(
                 else error = "Secure device setup failed. Check the connection and retry."
             } finally {
                 deviceSetupBusy = false
+            }
+        }
+    }
+
+    fun restoreEncryptedCollections() {
+        if (recoveryBusy) return
+        val deviceId = deviceSigningKeyStore.deviceId()
+        if (deviceId == null) {
+            recoveryNotice = "Set up this device before restoring encrypted collections."
+            return
+        }
+        if (recoveryPassphrase.length < 16) {
+            recoveryNotice = "Enter your recovery passphrase (at least 16 characters)."
+            return
+        }
+        val phrase = recoveryPassphrase.toCharArray()
+        recoveryPassphrase = ""
+        recoveryBusy = true
+        scope.launch {
+            try {
+                val account = repository.accountProfile()
+                val ownerId = account["user"]?.jsonObject?.get("id")?.toString()?.trim('"')
+                    ?: error("Account identity is unavailable")
+                val backups = repository.automationKeyRecoveryBackups()
+                val items = backups["items"] as? kotlinx.serialization.json.JsonArray
+                    ?: error("Recovery backup list is unavailable")
+                val latest = items.firstOrNull() as? kotlinx.serialization.json.JsonObject
+                    ?: error("No encrypted recovery backup exists for this account")
+                val version = latest["backup_version"]?.toString()?.toLongOrNull()
+                    ?: error("Recovery backup version is invalid")
+                val records = repository.restoreAutomationKeyRecoveryBackup(ownerId, version, phrase)
+                val activeKeys = repository.activeAutomationEncryptionPublicKeys()
+                records.forEach { record ->
+                    val collectionKey = android.util.Base64.decode(
+                        record.key_b64, android.util.Base64.NO_WRAP,
+                    )
+                    try {
+                        repository.provisionAutomationCollectionEpoch(
+                            ownerId, deviceId, record.collection, record.epoch,
+                            collectionKey, activeKeys,
+                        )
+                    } finally { collectionKey.fill(0) }
+                }
+                recoveryNotice = "Recovery complete. This device has current key envelopes for the backed-up collections."
+                error = null
+            } catch (failure: Exception) {
+                if (failure is CancellationException) throw failure
+                if (repository.handleUnauthorizedIfNeeded(failure)) onUnauthorized()
+                else recoveryNotice = "Recovery failed. Check the passphrase and device registration."
+            } finally {
+                phrase.fill(0.toChar())
+                recoveryBusy = false
             }
         }
     }
@@ -1153,6 +1208,23 @@ private fun AccountScreen(
                     Text(if (deviceSetupBusy) "Setting up secure device..." else "Set up this device")
                 }
                 deviceNotice?.let { Text(it) }
+            }
+            item {
+                Text("Recover encrypted collections")
+                OutlinedTextField(
+                    value = recoveryPassphrase,
+                    onValueChange = { recoveryPassphrase = it.take(256) },
+                    label = { Text("Recovery passphrase") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Button(
+                    enabled = !recoveryBusy && recoveryPassphrase.length >= 16,
+                    onClick = ::restoreEncryptedCollections,
+                ) {
+                    Text(if (recoveryBusy) "Restoring..." else "Restore from encrypted backup")
+                }
+                recoveryNotice?.let { Text(it) }
             }
             item { Text("Enrolled devices") }
             items(devices, key = { it["device_id"]?.toString() ?: it.hashCode().toString() }) { device ->
