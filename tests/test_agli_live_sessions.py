@@ -304,3 +304,77 @@ def test_disconnect_discards_queued_peer_events_without_resetting_sequence():
     assert manager.next_server_sequence("guest", snapshot.session_id) == 1
     manager.attach("guest", snapshot.session_id)
     assert guest.last_server_sequence == 1
+
+
+
+def test_leave_cancels_all_registered_provider_pipeline_tasks():
+    async def scenario():
+        manager = LiveTranslationSessionManager()
+        snapshot, invitation = manager.create("owner", create_request())
+        manager.join(
+            "guest",
+            snapshot.session_id,
+            LiveTranslationJoin(
+                invitation_token=invitation,
+                explicit_audio_consent=True,
+            ),
+        )
+        started = asyncio.Queue()
+
+        async def provider_work(user_id):
+            task = manager.register_pipeline_task(user_id, snapshot.session_id)
+            await started.put(user_id)
+            try:
+                await asyncio.Event().wait()
+            finally:
+                manager.unregister_pipeline_task(user_id, snapshot.session_id, task)
+
+        owner_task = asyncio.create_task(provider_work("owner"))
+        guest_task = asyncio.create_task(provider_work("guest"))
+        await started.get()
+        await started.get()
+
+        manager.leave("guest", snapshot.session_id)
+        results = await asyncio.gather(owner_task, guest_task, return_exceptions=True)
+        assert all(isinstance(result, asyncio.CancelledError) for result in results)
+
+    asyncio.run(scenario())
+
+
+def test_transport_detach_cancels_only_that_participants_pipeline():
+    async def scenario():
+        manager = LiveTranslationSessionManager()
+        snapshot, invitation = manager.create("owner", create_request())
+        manager.join(
+            "guest",
+            snapshot.session_id,
+            LiveTranslationJoin(
+                invitation_token=invitation,
+                explicit_audio_consent=True,
+            ),
+        )
+        owner, _ = manager.attach("owner", snapshot.session_id)
+        manager.attach("guest", snapshot.session_id)
+        owner.outbound.get_nowait()
+        started = asyncio.Queue()
+
+        async def provider_work(user_id):
+            task = manager.register_pipeline_task(user_id, snapshot.session_id)
+            await started.put(user_id)
+            try:
+                await asyncio.Event().wait()
+            finally:
+                manager.unregister_pipeline_task(user_id, snapshot.session_id, task)
+
+        owner_task = asyncio.create_task(provider_work("owner"))
+        guest_task = asyncio.create_task(provider_work("guest"))
+        await started.get()
+        await started.get()
+
+        manager.detach("owner", snapshot.session_id)
+        assert isinstance((await asyncio.gather(owner_task, return_exceptions=True))[0], asyncio.CancelledError)
+        assert not guest_task.done()
+        guest_task.cancel()
+        await asyncio.gather(guest_task, return_exceptions=True)
+
+    asyncio.run(scenario())
