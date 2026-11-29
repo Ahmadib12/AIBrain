@@ -80,7 +80,30 @@ def test_openai_voice_adapter_registers_only_when_server_key_is_configured() -> 
             if item.provider_id == "openai"
         )
         assert capability.speech_to_text is True
-        assert capability.text_to_speech is False
+        assert capability.text_to_speech is True
+        assert capability.streaming_output is True
         assert capability.local_processing is False
     finally:
         state_with_key.close()
+
+
+@pytest.mark.asyncio
+async def test_openai_speech_adapter_streams_pcm_tts_without_persisting_audio() -> None:
+    observed: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        observed["url"] = str(request.url)
+        observed["authorization"] = request.headers.get("authorization")
+        observed["body"] = request.read()
+        return httpx.Response(200, content=b"pcm-frame-onepcm-frame-two")
+
+    provider = OpenAISpeechToTextProvider(
+        api_key="server-only-test-secret",
+        transport=httpx.MockTransport(handler),
+    )
+    chunks = [chunk async for chunk in provider.synthesize("Hello there", language_code="en")]
+    assert b"".join(chunks) == b"pcm-frame-onepcm-frame-two"
+    assert observed["url"] == "https://api.openai.com/v1/audio/speech"
+    assert observed["authorization"] == "Bearer server-only-test-secret"
+    assert b"gpt-4o-mini-tts" in observed["body"]
+    assert b"pcm" in observed["body"]
