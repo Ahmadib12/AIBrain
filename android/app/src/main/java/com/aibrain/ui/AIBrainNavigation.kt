@@ -234,7 +234,7 @@ private fun LoginScreen(
             )
         }
         Button(
-            enabled = !submitting && email.isNotBlank() && password.length >= 8,
+            enabled = !submitting && email.isNotBlank() && if (creatingAccount) password.length >= 8 else password.isNotEmpty(),
             onClick = {
                 submitting = true
                 scope.launch {
