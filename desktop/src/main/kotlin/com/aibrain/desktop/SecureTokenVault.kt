@@ -42,7 +42,7 @@ class SecureTokenVault(private val file: Path) {
             restrictPermissions(file)
         } finally {
             Files.deleteIfExists(temporary)
-            key.encoded.fill(0)
+            encrypted.fill(0)
         }
     }
 
@@ -66,7 +66,6 @@ class SecureTokenVault(private val file: Path) {
         } catch (error: AEADBadTagException) {
             throw IllegalArgumentException("Incorrect vault passphrase or modified session file", error)
         } finally {
-            key.encoded.fill(0)
             encrypted.fill(0)
         }
     }
@@ -79,7 +78,7 @@ class SecureTokenVault(private val file: Path) {
         val spec = PBEKeySpec(passphrase, salt, ITERATIONS, KEY_BITS)
         return try {
             val bytes = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
-            SecretKeySpec(bytes, "AES")
+            try { SecretKeySpec(bytes, "AES") } finally { bytes.fill(0) }
         } finally {
             spec.clearPassword()
         }
