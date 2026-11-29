@@ -13,6 +13,12 @@ from backend.app.agli.live_sessions import (
     InMemoryAsyncLiveTranslationLifecycleAdapter,
     InMemoryAsyncLiveTranslationTransportAdapter,
 )
+from backend.app.agli.redis_transport import (
+    RedisAGLILeaseStore,
+    RedisAGLICancellationHub,
+    RedisLiveTranslationLifecycleAdapter,
+    RedisAsyncLiveTranslationTransportAdapter,
+)
 from backend.app.agli.call_bridge import CallAudioBridgeRegistry
 from backend.app.auth.webauthn_service import WebAuthnService
 from backend.app.persistence.database import Database
@@ -95,6 +101,8 @@ class AppState:
         self.agli_live_transport_async = InMemoryAsyncLiveTranslationTransportAdapter(
             self.agli_live_transport
         )
+        self.agli_cancellation = None
+        self._agli_live_redis = None
         self.agli_call_bridges = CallAudioBridgeRegistry()
         self.provider_router = build_provider_router(settings)
         # Register one explicit AGLI translation engine per configured, non-mock
@@ -214,6 +222,53 @@ class AppState:
             tool_requests=self.tool_requests,
             settings=settings,
         )
+
+    async def startup(self, settings: Settings | None = None) -> None:
+        """Initialize configured Redis AGLI coordination and verify availability."""
+        if getattr(self, "_agli_live_started", False):
+            return
+        self._agli_live_started = True
+        if settings is None:
+            settings = get_settings()
+        if settings.agli_live_backend != "redis":
+            return
+        from redis.asyncio import Redis
+
+        client = Redis.from_url(
+            settings.agli_live_redis_url.get_secret_value(),
+            decode_responses=True,
+            socket_connect_timeout=settings.agli_live_redis_timeout_seconds,
+            socket_timeout=settings.agli_live_redis_timeout_seconds,
+            health_check_interval=30,
+        )
+        try:
+            await client.ping()
+            store = RedisAGLILeaseStore(
+                client,
+                key_prefix=settings.agli_live_redis_key_prefix,
+                participant_hmac_key=settings.agli_live_redis_hmac_key.get_secret_value().encode("utf-8"),
+                max_owner_sessions=settings.agli_live_max_owner_sessions,
+                max_global_sessions=settings.agli_live_max_global_sessions,
+            )
+            lifecycle = RedisLiveTranslationLifecycleAdapter(store)
+            transport = RedisAsyncLiveTranslationTransportAdapter(store, lifecycle)
+            cancellation = RedisAGLICancellationHub(store)
+        except Exception:
+            await client.aclose()
+            self._agli_live_started = False
+            raise
+        self._agli_live_redis = client
+        self.agli_live_lifecycle = lifecycle
+        self.agli_live_transport_async = transport
+        self.agli_cancellation = cancellation
+
+    async def shutdown(self) -> None:
+        """Close shared AGLI Redis resources after WebSocket handlers stop."""
+        client = self._agli_live_redis
+        self._agli_live_redis = None
+        self.agli_cancellation = None
+        if client is not None:
+            await client.aclose()
 
     def close(self) -> None:
         redis_client = self._security_recovery_abuse_redis
