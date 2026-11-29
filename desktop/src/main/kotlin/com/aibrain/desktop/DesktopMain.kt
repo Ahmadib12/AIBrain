@@ -1052,8 +1052,17 @@ private class DesktopWindow : JFrame("AIBrain") {
                                     JOptionPane.YES_NO_OPTION,
                                 )
                                 if (requestApproval == JOptionPane.YES_OPTION) {
-                                    val eligible = steps.firstOrNull {
-                                        it["status"]?.jsonPrimitive?.contentOrNull in setOf("awaiting_authorization", "ready")
+                                    val eligible = steps.firstOrNull { step ->
+                                        val dependencies = step["dependencies"]?.jsonArray.orEmpty()
+                                        val completed = dependencies.all { dependency ->
+                                            val dependencyId = dependency.jsonPrimitive.contentOrNull
+                                            steps.any { candidate ->
+                                                candidate["node_id"]?.jsonPrimitive?.contentOrNull == dependencyId &&
+                                                    candidate["status"]?.jsonPrimitive?.contentOrNull == "completed"
+                                            }
+                                        }
+                                        completed && step["status"]?.jsonPrimitive?.contentOrNull in
+                                            setOf("awaiting_authorization", "ready")
                                     }
                                     val nodeId = eligible?.get("node_id")?.jsonPrimitive?.contentOrNull
                                     if (nodeId != null) {
