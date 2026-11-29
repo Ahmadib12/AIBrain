@@ -323,17 +323,25 @@ class AdvancedAutomationRepository:
                 current = states[node_id]
                 if current in {"completed", "failed", "running", "outcome_unknown", "cancelled"}:
                     continue
+                # A blocked step with an already-bound request is a real
+                # terminal authorization/ledger failure. An unbound blocked
+                # step may have been blocked by an earlier implementation
+                # while a dependency was merely pending; re-evaluate it.
+                if current == "blocked" and row["tool_request_id"] is not None:
+                    continue
                 if row["deadline_at"] is not None:
                     try:
-                        if datetime.fromisoformat(row["deadline_at"]) <= datetime.now(timezone.utc):
-                            target = "blocked"
-                        else:
-                            target = None
+                        deadline_expired = (
+                            datetime.fromisoformat(row["deadline_at"])
+                            <= datetime.now(timezone.utc)
+                        )
                     except ValueError:
-                        target = "blocked"
+                        deadline_expired = True
                 else:
-                    target = None
-                if target is None:
+                    deadline_expired = False
+                if deadline_expired:
+                    target = "blocked"
+                else:
                     deps = json.loads(row["dependencies_json"])
                     dep_states = [states.get(dep, "blocked") for dep in deps]
                     if any(value in {"failed", "cancelled", "blocked"} for value in dep_states):
@@ -341,7 +349,11 @@ class AdvancedAutomationRepository:
                     elif all(value == "completed" for value in dep_states):
                         target = "ready" if row["tool_request_id"] is None else current
                     else:
-                        target = "blocked"
+                        # Waiting is not failure. Keep an unbound step in its
+                        # non-dispatchable authorization state until all
+                        # dependencies are definitively completed. The API
+                        # independently enforces the same dependency gate.
+                        target = "awaiting_authorization" if current == "blocked" else None
                 if target is not None and target != current:
                     self.database.connect().execute(
                         """UPDATE automation_run_steps SET status=?,updated_at=?
