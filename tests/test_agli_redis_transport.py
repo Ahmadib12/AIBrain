@@ -685,3 +685,52 @@ async def test_redis_websocket_close_closes_subscription_when_lease_release_fail
     with pytest.raises(LiveTranslationError, match="cleanup was incomplete"):
         await connection.close()
     assert subscription.closed is True
+
+
+
+@pytest.mark.asyncio
+async def test_participant_transport_recovery_state_persists_detach_and_reconnect(redis_store):
+    redis, store, session_id, participant, field = redis_store
+    lease = await store.acquire(session_id, participant, "first-recovery-lease")
+    state_key = store._state_key(session_id)
+    assert await redis.hget(state_key, f"{field}:transport_state") == "connected"
+    assert await redis.hget(state_key, f"{field}:transport_recovery_generation") == "0"
+
+    assert await store.release(lease) is True
+    assert await redis.hget(state_key, f"{field}:transport_state") == "disconnected"
+    assert await redis.hget(state_key, f"{field}:transport_disconnect_reason") == "transport_detached"
+    assert await redis.hget(state_key, f"{field}:transport_disconnected_at_ms")
+
+    replacement = await store.acquire(session_id, participant, "second-recovery-lease")
+    assert await redis.hget(state_key, f"{field}:transport_state") == "connected"
+    assert await redis.hget(state_key, f"{field}:transport_recovery_generation") == "1"
+    assert await redis.hget(state_key, f"{field}:transport_last_recovery_reason") == "transport_detached"
+    assert await redis.hget(state_key, f"{field}:transport_last_recovery_at_ms")
+    await store.release(replacement)
+
+
+@pytest.mark.asyncio
+async def test_participant_transport_recovery_persists_worker_lease_expiry(redis_store):
+    redis, store, session_id, participant, field = redis_store
+    state_key = store._state_key(session_id)
+    await redis.hset(
+        state_key,
+        mapping={
+            f"{field}:transport_state": "connected",
+            f"{field}:lease_token": "crashed-worker-token",
+            f"{field}:lease_until_ms": "1",
+            f"{field}:transport_recovery_generation": "0",
+        },
+    )
+
+    # An authenticated lifecycle read observes the expired lease, fences the
+    # crashed worker token and persists the interruption before reconnect.
+    state = await store.read_session(session_id, participant)
+    assert state[f"{field}:transport_state"] == "disconnected"
+    assert state[f"{field}:transport_disconnect_reason"] == "lease_expired"
+    assert f"{field}:lease_token" not in state
+
+    replacement = await store.acquire(session_id, participant, "replacement-worker-token")
+    assert await redis.hget(state_key, f"{field}:transport_recovery_generation") == "1"
+    assert await redis.hget(state_key, f"{field}:transport_last_recovery_reason") == "lease_expired"
+    await store.release(replacement)
