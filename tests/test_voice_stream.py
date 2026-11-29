@@ -33,7 +33,7 @@ def test_voice_stream_runs_authenticated_bounded_turn(
         f"/api/v1/voice/sessions/{session_id}/stream",
         headers=auth_headers,
     ) as websocket:
-        websocket.send_json({"type": "start", "speech_provider_id": "fake"})
+        websocket.send_json({"type": "start", "speech_provider_id": "fake", "audio_format": "pcm_s16le_16000_mono"})
         assert websocket.receive_json()["type"] == "ready"
         websocket.send_bytes(b"bounded-test-audio")
         websocket.send_json({"type": "end"})
@@ -73,3 +73,31 @@ def test_voice_stream_rejects_missing_bearer_token(
             raise AssertionError("Unauthenticated WebSocket unexpectedly connected")
     except WebSocketDisconnect as error:
         assert error.code == 4401
+
+
+
+def test_voice_stream_rejects_unnegotiated_audio_format(
+    client: TestClient,
+    auth_headers: dict[str, str],
+) -> None:
+    from starlette.websockets import WebSocketDisconnect
+
+    created = client.post(
+        "/api/v1/voice/sessions",
+        headers=auth_headers,
+        json={"explicit_audio_consent": True},
+    )
+    session_id = created.json()["session_id"]
+    try:
+        with client.websocket_connect(
+            f"/api/v1/voice/sessions/{session_id}/stream",
+            headers=auth_headers,
+        ) as websocket:
+            websocket.send_json({
+                "type": "start",
+                "speech_provider_id": "fake",
+                "audio_format": "unknown-codec",
+            })
+            assert websocket.receive_json()["type"] == "error"
+    except WebSocketDisconnect:
+        pass
