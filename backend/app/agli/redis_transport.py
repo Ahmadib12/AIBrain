@@ -76,6 +76,10 @@ local now_parts = redis.call('TIME')
 local now_ms = (tonumber(now_parts[1]) * 1000) + math.floor(tonumber(now_parts[2]) / 1000)
 if tonumber(redis.call('HGET', KEYS[1], 'expires_at_ms') or '0') <= now_ms and status == 'active' then
   redis.call('HSET', KEYS[1], 'status', 'expired', 'closed_at_ms', tostring(now_ms))
+  local fields = redis.call('HKEYS', KEYS[1])
+  for _, field in ipairs(fields) do
+    if string.sub(field, 1, 9) == 'identity:' then redis.call('HDEL', KEYS[1], field) end
+  end
   status = 'expired'
 end
 if status ~= 'active' then return {status} end
@@ -91,6 +95,10 @@ local now_parts = redis.call('TIME')
 local now_ms = (tonumber(now_parts[1]) * 1000) + math.floor(tonumber(now_parts[2]) / 1000)
 if tonumber(redis.call('HGET', KEYS[1], 'expires_at_ms') or '0') <= now_ms then
   redis.call('HSET', KEYS[1], 'status', 'expired', 'closed_at_ms', tostring(now_ms))
+  local fields = redis.call('HKEYS', KEYS[1])
+  for _, field in ipairs(fields) do
+    if string.sub(field, 1, 9) == 'identity:' then redis.call('HDEL', KEYS[1], field) end
+  end
   return {'expired'}
 end
 local actor = ARGV[1]
@@ -98,6 +106,10 @@ if redis.call('HGET', KEYS[1], actor .. ':participant') ~= '1' then return {'for
 if ARGV[2] == 'owner' and redis.call('HGET', KEYS[1], 'owner_key') ~= actor then return {'forbidden'} end
 if ARGV[2] == 'owner' and ARGV[3] ~= 'owner_close' and ARGV[3] ~= 'owner_revoke' then return {'forbidden'} end
 redis.call('HSET', KEYS[1], 'status', 'closed', 'closed_at_ms', tostring(now_ms), 'close_reason', ARGV[3], 'invitation_digest', '')
+local fields = redis.call('HKEYS', KEYS[1])
+for _, field in ipairs(fields) do
+  if string.sub(field, 1, 9) == 'identity:' then redis.call('HDEL', KEYS[1], field) end
+end
 local generation = redis.call('HINCRBY', KEYS[1], 'cancellation_generation', 1)
 redis.call('PUBLISH', ARGV[4], tostring(generation))
 return {'ok', tostring(generation)}
