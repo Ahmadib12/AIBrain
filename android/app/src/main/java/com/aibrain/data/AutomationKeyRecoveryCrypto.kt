@@ -147,7 +147,10 @@ object AutomationKeyRecoveryCrypto {
 
     private fun encodeChars(chars: CharArray): ByteArray {
         val encoded = StandardCharsets.UTF_8.encode(CharBuffer.wrap(chars))
-        return ByteArray(encoded.remaining()).also(encoded::get)
+        return ByteArray(encoded.remaining()).also {
+            encoded.get(it)
+            if (encoded.hasArray()) encoded.array().fill(0)
+        }
     }
 
     private fun aad(ownerId: String) =
