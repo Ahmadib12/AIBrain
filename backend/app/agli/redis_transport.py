@@ -1,10 +1,10 @@
-"""Redis-backed atomic AGLI lifecycle and transport coordination primitives.
+"""Redis-backed AGLI lifecycle, owner quota, and transport coordination primitives.
 
-This module is not yet the application lifecycle/transport adapter. It stores
-only session metadata, consent state, invitation digests, leases, and sequence
-cursors. It never stores audio, transcripts, synthesized media, raw invitation
-tokens, or provider credentials. Cross-worker media delivery requires a
-separate ephemeral media relay.
+The async lifecycle adapter is implemented but not selected by AppState. Redis
+stores session metadata, consent state, invitation digests, owner session
+indexes, leases, and sequence cursors. It never stores audio, transcripts,
+synthesized media, raw invitation tokens, or provider credentials. Cross-worker
+media delivery requires a separate ephemeral media relay.
 """
 from __future__ import annotations
 
