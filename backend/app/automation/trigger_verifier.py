@@ -79,7 +79,7 @@ class DeviceTriggerEventVerifier:
                 "device_id": device_id,
                 "scope": scope,
                 "source_event_id": source_event_id,
-                "issued_at": issued.astimezone(timezone.utc).isoformat(),
+                "issued_at": issued.astimezone(timezone.utc).isoformat(timespec="microseconds"),
                 "provenance": provenance,
             }
             canonical = json.dumps(
