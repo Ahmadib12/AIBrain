@@ -152,18 +152,43 @@ class LiveTranslationTransport(
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                fail(t)
+                if (!stopped.get()) {
+                    ready = false
+                    capturing.set(false)
+                    stopCapture()
+                    stopPlayback()
+                    socket = null
+                    onError("Network or server connection was lost. Reconnect to continue; interrupted audio will not be replayed.")
+                }
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 ready = false
+                capturing.set(false)
                 stopCapture()
                 stopPlayback()
                 socket = null
-                if (!stopped.get()) onStatus("Live translation connection closed")
+                if (!stopped.get()) onError(recoveryMessage(code, reason))
             }
         })
         onStatus("Connecting to the other participant…")
+    }
+
+    private fun recoveryMessage(code: Int, reason: String): String = when (code) {
+        4410 -> "Shared coordination is temporarily unavailable. Reconnect when the service is restored."
+        4411 -> "Your transport lease expired. Reconnect to obtain a fresh secure connection."
+        4412 -> "This live session ended, expired, or its consent was withdrawn. Start a new session if appropriate."
+        4413 -> "The other participant or delivery path is unavailable. Reconnect before continuing."
+        4414 -> "The live connection must be re-established. Interrupted audio will not be replayed."
+        4401 -> "Your sign-in expired. Sign in again."
+        4403 -> "The secure connection or origin was rejected."
+        4404 -> "This live session is unavailable or no longer exists."
+        4400 -> "The utterance was rejected. You can try a new utterance if the session remains active."
+        else -> if (reason.startsWith("AGLI_RECOVERY:")) {
+            "The live connection needs recovery. Reconnect before continuing."
+        } else {
+            "Live translation connection closed (code $code). Reconnect before continuing."
+        }
     }
 
     fun startUtterance() {
