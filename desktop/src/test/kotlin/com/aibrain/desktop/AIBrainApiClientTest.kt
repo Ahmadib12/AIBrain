@@ -108,7 +108,7 @@ data: {"content":"world","provider_id":"mock","model_id":"mock-v1","done":true,"
         }
         server.start()
         try {
-            val client = AIBrainApiClient("http://127.0.0.1:\${server.address.port}")
+            val client = AIBrainApiClient("http://127.0.0.1:${server.address.port}")
             assertEquals("test@example.com", client.accountProfile("account-token")["email"]?.jsonPrimitive?.content)
             assertEquals(sessionRef, client.activeSessions("account-token").single()["session_ref"]?.jsonPrimitive?.content)
             client.revokeSession("account-token", sessionRef)
