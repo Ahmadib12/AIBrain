@@ -56,16 +56,28 @@ def test_provider_chat_requires_authenticated_session(client):
         assert response.json()["error"]["code"] == "UNAUTHORIZED"
 
 
-def test_provider_chat_rejects_invalid_or_expired_session(client):
+def test_provider_chat_rejects_invalid_and_revoked_sessions(
+    client,
+    auth_headers,
+):
     payload = {"messages": [{"role": "user", "content": "Hello"}]}
-    for token in ("not-a-valid-session", "expired-session-token"):
-        response = client.post(
-            "/api/v1/providers/chat",
-            json=payload,
-            headers={"Authorization": f"Bearer {token}"},
-        )
-        assert response.status_code == 401
-        assert response.json()["error"]["code"] == "UNAUTHORIZED"
+    invalid = client.post(
+        "/api/v1/providers/chat",
+        json=payload,
+        headers={"Authorization": "Bearer not-a-valid-session"},
+    )
+    assert invalid.status_code == 401
+    assert invalid.json()["error"]["code"] == "UNAUTHORIZED"
+
+    logout = client.post("/api/v1/auth/logout", headers=auth_headers)
+    assert logout.status_code == 200
+    revoked = client.post(
+        "/api/v1/providers/chat",
+        json=payload,
+        headers=auth_headers,
+    )
+    assert revoked.status_code == 401
+    assert revoked.json()["error"]["code"] == "UNAUTHORIZED"
 
 
 def test_provider_chat_accepts_authenticated_session(client, auth_headers):
