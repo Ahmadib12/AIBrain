@@ -607,6 +607,145 @@ class AdvancedAutomationRepository:
             )
         return {"id": event_id, "status": "accepted", "dispatch_enabled": False}
 
+
+    def register_device_encryption_key(self, owner_id: str, *, device_id: str,
+                                       public_key_b64: str, signature_b64: str) -> dict:
+        """Register an X25519 public key attested by the device's enrolled Ed25519 key."""
+        import base64, binascii
+        from cryptography.exceptions import InvalidSignature
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+        if not isinstance(public_key_b64, str) or not isinstance(signature_b64, str):
+            raise ValueError("Encryption key attestation is invalid")
+        try:
+            public_key = base64.b64decode(public_key_b64, validate=True)
+            signature = base64.b64decode(signature_b64, validate=True)
+            if len(public_key) != 32 or len(signature) != 64:
+                raise ValueError
+        except (ValueError, binascii.Error):
+            raise ValueError("Encryption public key or signature encoding is invalid") from None
+        digest = hashlib.sha256(public_key).hexdigest()
+        with self.database.transaction(immediate=True):
+            row = self.database.connect().execute(
+                """SELECT public_key_b64,status FROM devices WHERE id=? AND user_id=?""",
+                (device_id, owner_id),
+            ).fetchone()
+            if row is None or row["status"] != "active" or not row["public_key_b64"]:
+                raise PermissionError("An active enrolled device is required")
+            payload = _json({
+                "version": 1, "purpose": "aibrain.automation.sync.encryption-key",
+                "owner_id": owner_id, "device_id": device_id,
+                "x25519_public_key_b64": public_key_b64,
+            }).encode()
+            try:
+                signing_key = base64.b64decode(row["public_key_b64"], validate=True)
+                Ed25519PublicKey.from_public_bytes(signing_key).verify(signature, payload)
+            except (InvalidSignature, ValueError, TypeError, binascii.Error):
+                raise PermissionError("Device encryption-key attestation failed") from None
+            current = self.database.connect().execute(
+                "SELECT key_version,public_key_sha256 FROM automation_device_encryption_keys WHERE device_id=? AND user_id=?",
+                (device_id, owner_id),
+            ).fetchone()
+            if current and current["public_key_sha256"] == digest:
+                return {"device_id": device_id, "key_version": current["key_version"],
+                        "public_key_sha256": digest, "reused": True}
+            version = current["key_version"] + 1 if current else 1
+            self.database.connect().execute(
+                """INSERT INTO automation_device_encryption_keys
+                   (device_id,user_id,public_key_b64,public_key_sha256,key_version,registered_at)
+                   VALUES (?,?,?,?,?,?)
+                   ON CONFLICT(device_id) DO UPDATE SET
+                     public_key_b64=excluded.public_key_b64,
+                     public_key_sha256=excluded.public_key_sha256,
+                     key_version=excluded.key_version,registered_at=excluded.registered_at""",
+                (device_id, owner_id, public_key_b64, digest, version, _now()),
+            )
+            return {"device_id": device_id, "key_version": version,
+                    "public_key_sha256": digest, "reused": False}
+
+    def list_device_encryption_keys(self, owner_id: str) -> dict:
+        rows = self.database.connect().execute(
+            """SELECT k.device_id,k.public_key_b64,k.public_key_sha256,k.key_version,k.registered_at
+               FROM automation_device_encryption_keys k
+               JOIN devices d ON d.id=k.device_id AND d.user_id=k.user_id
+               WHERE k.user_id=? AND d.status='active' ORDER BY k.device_id""",
+            (owner_id,),
+        ).fetchall()
+        return {"items": [dict(row) for row in rows],
+                "note": "Public keys only; private keys never leave their devices."}
+
+    def put_key_envelope(self, owner_id: str, *, sender_device_id: str,
+                         recipient_device_id: str, collection: str, epoch: int,
+                         envelope_b64: str, envelope_sha256: str) -> dict:
+        import base64, binascii
+        if not re.fullmatch(r"[a-z][a-z0-9_-]{1,63}", collection):
+            raise ValueError("Collection name is invalid")
+        if isinstance(epoch, bool) or not isinstance(epoch, int) or epoch < 1:
+            raise ValueError("Key epoch must be positive")
+        if not isinstance(envelope_b64, str) or not 32 <= len(envelope_b64) <= 12000:
+            raise ValueError("Encrypted key envelope size is invalid")
+        if not isinstance(envelope_sha256, str) or not re.fullmatch(r"[a-f0-9]{64}", envelope_sha256):
+            raise ValueError("Envelope digest is invalid")
+        try:
+            raw = base64.b64decode(envelope_b64, validate=True)
+        except (ValueError, binascii.Error):
+            raise ValueError("Envelope must be base64 ciphertext") from None
+        if hashlib.sha256(raw).hexdigest() != envelope_sha256 or len(raw) > 8192:
+            raise ValueError("Envelope digest or size check failed")
+        with self.database.transaction(immediate=True):
+            for device_id in (sender_device_id, recipient_device_id):
+                active = self.database.connect().execute(
+                    "SELECT 1 FROM devices WHERE id=? AND user_id=? AND status='active'",
+                    (device_id, owner_id),
+                ).fetchone()
+                key = self.database.connect().execute(
+                    "SELECT 1 FROM automation_device_encryption_keys WHERE device_id=? AND user_id=?",
+                    (device_id, owner_id),
+                ).fetchone()
+                if active is None or key is None:
+                    raise PermissionError("Both devices must be active and have registered encryption keys")
+            existing = self.database.connect().execute(
+                """SELECT envelope_sha256 FROM automation_key_envelopes
+                   WHERE user_id=? AND collection=? AND epoch=? AND recipient_device_id=?""",
+                (owner_id, collection, epoch, recipient_device_id),
+            ).fetchone()
+            if existing:
+                if existing["envelope_sha256"] == envelope_sha256:
+                    return {"status": "already_stored", "epoch": epoch,
+                            "recipient_device_id": recipient_device_id}
+                raise PermissionError("Key envelopes are immutable; use a new epoch for rotation")
+            self.database.connect().execute(
+                """INSERT INTO automation_key_envelopes
+                   (user_id,collection,epoch,recipient_device_id,envelope_b64,
+                    envelope_sha256,created_by_device_id,created_at)
+                   VALUES (?,?,?,?,?,?,?,?)""",
+                (owner_id, collection, epoch, recipient_device_id, envelope_b64,
+                 envelope_sha256, sender_device_id, _now()),
+            )
+        return {"status": "stored", "epoch": epoch,
+                "recipient_device_id": recipient_device_id,
+                "server_can_decrypt": False}
+
+    def get_key_envelopes(self, owner_id: str, *, device_id: str,
+                          collection: str, after_epoch: int = 0) -> dict:
+        if not re.fullmatch(r"[a-z][a-z0-9_-]{1,63}", collection):
+            raise ValueError("Collection name is invalid")
+        if isinstance(after_epoch, bool) or not isinstance(after_epoch, int) or after_epoch < 0:
+            raise ValueError("Epoch cursor is invalid")
+        active = self.database.connect().execute(
+            "SELECT status FROM devices WHERE id=? AND user_id=?", (device_id, owner_id)
+        ).fetchone()
+        if active is None or active["status"] != "active":
+            raise PermissionError("An active owner device is required")
+        rows = self.database.connect().execute(
+            """SELECT epoch,envelope_b64,envelope_sha256,created_by_device_id,created_at
+               FROM automation_key_envelopes
+               WHERE user_id=? AND collection=? AND recipient_device_id=? AND epoch>?
+               ORDER BY epoch""",
+            (owner_id, collection, device_id, after_epoch),
+        ).fetchall()
+        return {"items": [dict(row) for row in rows],
+                "server_can_decrypt": False}
+
     def sync_encrypted_state(self, owner_id: str, *, device_id: str,
                              collection: str, base_version: int,
                              ciphertext_b64: str, ciphertext_sha256: str) -> dict:
