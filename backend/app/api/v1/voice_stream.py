@@ -135,6 +135,11 @@ async def stream_voice_turn(websocket: WebSocket, session_id: UUID) -> None:
             start["audio_format"],
         ):
             raise VoiceTurnError("Selected speech provider does not support this audio format")
+        if output_provider is not None and not state.voice_providers.supports_output_audio_format(
+            output_provider,
+            "pcm_s16le_24000_mono",
+        ):
+            raise VoiceTurnError("Selected speech provider does not support this output format")
         await websocket.send_json({"type": "ready", "session_id": str(session_id)})
         coordinator = VoiceTurnCoordinator(
             sessions=state.voice_sessions,
@@ -153,6 +158,7 @@ async def stream_voice_turn(websocket: WebSocket, session_id: UUID) -> None:
             "type": "turn.completed",
             "transcript": result.transcript.model_dump(mode="json"),
             "response": result.response.model_dump(mode="json"),
+            "audio_format": "pcm_s16le_24000_mono" if output_provider is not None else None,
         })
         if result.audio_chunks is not None:
             async for chunk in result.audio_chunks:
