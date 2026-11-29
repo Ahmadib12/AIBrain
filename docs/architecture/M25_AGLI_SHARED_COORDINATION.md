@@ -1,6 +1,6 @@
 # M25 — Shared AGLI Session Coordination Contract
 
-Status: Required implementation foundation; partial Redis lease/cursor primitives exist, but no deployable shared transport adapter is enabled.
+Status: Redis-backed lifecycle and transport adapters are implemented; production readiness remains gated on real multi-process failure/load verification.
 Scope: Cross-process session lifecycle, transport routing, ordering, and cancellation.
 Related: [M25 AGLI Live Communication Translation](M25_AGLI_LIVE_TRANSLATION.md)
 
@@ -48,11 +48,21 @@ A worker-local `asyncio.Queue` cannot deliver to a participant connected to anot
 - Never put audio, transcripts, or synthesized media in Redis Streams, lists, hashes, or other persistent Redis structures. A content-bearing relay must be explicitly ephemeral and bounded.
 - Added `RedisAGLIWebSocketPeerConnection` as a lease-managed WebSocket binding over the relay: it acquires the participant lease, opens a fenced subscription, renews the lease in a background task, exposes client/server sequence operations, publishes to the resolved peer ID, and provides explicit acknowledgement after successful socket send. Closing cancels renewal, unsubscribes, and releases the lease.
 - The initial `RedisAGLILeaseStore.publish_peer_event` primitive uses Redis Pub/Sub for transient JSON/audio payload delivery. A Lua script verifies active session state, both participants' consent, the sender's current fencing token, the recipient's live lease, and allocates the recipient's monotonic server sequence before publishing. Payload size is capped at 256 KiB. The publisher requires a live subscriber and waits for an acknowledgement marker with a five-second TTL; the marker contains no content. The receiver revalidates its fencing token, session status, and expiry before returning the event and must acknowledge only after successful WebSocket delivery.
-- Pub/Sub is not durable: there is no offline queue or replay after broker/worker failure. A missing subscriber or missing acknowledgement fails closed. An acknowledgement timeout after sequence allocation now atomically closes the shared session, increments the cancellation generation, removes the invitation, and releases active-session indexes. This deliberately prefers ending the call over continuing with missing or out-of-order translated audio. This is an acknowledged best-effort ephemeral relay primitive, not yet a complete transport coordinator; production readiness still requires bounded worker-local queues, route integration, reconnect behavior, and multi-process failure/load evidence.
+- Pub/Sub is not durable: there is no offline queue or replay after broker/worker failure. A missing subscriber or missing acknowledgement fails closed. An acknowledgement timeout after sequence allocation now atomically closes the shared session, increments the cancellation generation, removes the invitation, and releases active-session indexes. This deliberately prefers ending the call over continuing with missing or out-of-order translated audio. This is an acknowledged best-effort ephemeral relay primitive. The Redis async transport coordinator, WebSocket route integration, lease renewal, cancellation watcher, and reconnect behavior are now implemented; production readiness still requires real multi-process failure/load evidence.
 - A transport consumes only events addressed to its current fencing token. Reconnect discards stale undelivered media/control events, retains monotonic sequence cursors, and resumes from a server-issued cursor.
 - Pub/Sub may be used as a wake-up hint, never as the source of truth. Consumers must recover missed wake-ups by reading the stream.
 - Cancellation and revocation use a shared terminal/cancellation record plus a wake-up signal. Every worker hosting a provider task for that session must observe the record and cancel its local tasks. Provider tasks remain local; their authorization to continue is governed by shared active status and consent.
 - A worker must re-check shared session status and participant consent before each provider stage and before publishing every output chunk. Redis unavailability means no new audio is accepted and no output is emitted.
+
+### Temporary Redis/network interruption and lease recovery
+
+- A transport lease is renewed on a worker-local monotonic schedule. The initial lease deadline is derived from the acquisition request start, not the host wall clock, and reserves a safety margin for clock and network uncertainty.
+- A transient renewal error triggers bounded exponential retries (50 ms to 500 ms) only while the original lease is conservatively believed to remain valid. A failed renewal never extends that deadline.
+- A successful renewal establishes a new conservative deadline using the renewal request start time and the configured lease TTL, less the safety margin.
+- If Redis recovers before the deadline and the same fencing token is still authoritative, the transport may continue with its existing sequence cursors. No buffered audio, transcript, or provider output is replayed.
+- If the deadline is reached, the connection fails closed, its provider pipeline is cancelled, and the client must reconnect with a new fencing token and server-issued sequence cursors. If another worker has acquired the lease, the old fencing token cannot renew or publish.
+- Ordinary Redis operations still fail closed while Redis is unavailable. This retry window applies only to lease renewal; it does not permit accepting audio or emitting output without successful shared coordination.
+- This is bounded recovery, not guaranteed availability. A Redis outage longer than the lease safety window terminates the transport rather than risking split-brain audio delivery.
 
 ### Provider-stage cancellation and stream ownership
 
