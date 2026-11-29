@@ -1526,14 +1526,28 @@ private class DesktopWindow : JFrame("AIBrain") {
                 showError(IllegalArgumentException("Enter a valid collection ID and positive epoch")); return
             }
             val phraseField = JPasswordField()
-            if (JOptionPane.showConfirmDialog(this, phraseField,
-                    "Recovery passphrase (at least 16 characters)", JOptionPane.OK_CANCEL_OPTION,
+            val confirmField = JPasswordField()
+            val phrasePanel = JPanel().apply {
+                layout = BoxLayout(this, BoxLayout.Y_AXIS)
+                add(JLabel("Recovery passphrase (at least 16 characters)"))
+                add(phraseField)
+                add(JLabel("Confirm recovery passphrase"))
+                add(confirmField)
+            }
+            if (JOptionPane.showConfirmDialog(this, phrasePanel,
+                    "Create encrypted recovery backup", JOptionPane.OK_CANCEL_OPTION,
                     JOptionPane.PLAIN_MESSAGE) != JOptionPane.OK_OPTION) return
             val phrase = phraseField.password
-            if (phrase.size < 16) {
+            val confirmation = confirmField.password
+            if (phrase.size < 16 || !phrase.contentEquals(confirmation)) {
                 phrase.fill(0.toChar())
-                showError(IllegalArgumentException("Recovery passphrase must contain at least 16 characters")); return
+                confirmation.fill(0.toChar())
+                showError(IllegalArgumentException(
+                    if (phrase.size < 16) "Recovery passphrase must contain at least 16 characters"
+                    else "Recovery passphrases do not match",
+                )); return
             }
+            confirmation.fill(0.toChar())
             val requestEpoch = sessionEpoch
             status.text = "Creating encrypted recovery backup…"
             Thread {
