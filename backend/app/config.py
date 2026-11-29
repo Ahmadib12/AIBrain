@@ -59,6 +59,13 @@ class Settings(BaseSettings):
     security_recovery_abuse_hmac_key: SecretStr | None = Field(default=None, repr=False)
     security_recovery_abuse_redis_key_prefix: str = "aibrain:recovery-abuse:v1"
     security_recovery_abuse_redis_timeout_seconds: float = Field(default=2.0, gt=0, le=10)
+    agli_live_backend: str = "memory"
+    agli_live_redis_url: SecretStr | None = Field(default=None, repr=False)
+    agli_live_redis_hmac_key: SecretStr | None = Field(default=None, repr=False)
+    agli_live_redis_key_prefix: str = "aibrain:agli:v1"
+    agli_live_redis_timeout_seconds: float = Field(default=2.0, gt=0, le=10)
+    agli_live_max_owner_sessions: int = Field(default=3, ge=1, le=20)
+    agli_live_max_global_sessions: int = Field(default=100, ge=1, le=10_000)
 
     tool_execution_recovery_interval_seconds: int = Field(default=60, gt=0)
     tool_execution_stale_after_seconds: int = Field(default=300, gt=0)
@@ -109,6 +116,29 @@ class Settings(BaseSettings):
             or "}" in self.security_recovery_abuse_redis_key_prefix
         ):
             raise ValueError("Recovery abuse Redis key prefix is invalid")
+        return self
+
+    @model_validator(mode="after")
+    def validate_agli_live_backend(self):
+        if self.agli_live_backend not in {"memory", "redis"}:
+            raise ValueError("AGLI live backend must be memory or redis")
+        if self.agli_live_backend == "redis":
+            if self.agli_live_redis_url is None or self.agli_live_redis_hmac_key is None:
+                raise ValueError("Redis AGLI requires a Redis URL and participant HMAC key")
+            parsed = urlsplit(self.agli_live_redis_url.get_secret_value())
+            if parsed.scheme not in {"redis", "rediss"} or not parsed.hostname:
+                raise ValueError("AGLI Redis URL must use redis:// or rediss://")
+            if self.environment.lower() in {"production", "prod"} and parsed.scheme != "rediss":
+                raise ValueError("Production AGLI Redis connections must use TLS")
+            if len(self.agli_live_redis_hmac_key.get_secret_value().encode("utf-8")) < 32:
+                raise ValueError("AGLI Redis participant HMAC key must contain at least 32 bytes")
+        prefix = self.agli_live_redis_key_prefix
+        if (
+            not prefix or len(prefix) > 100
+            or any(not (ch.isalnum() or ch in ":_-") for ch in prefix)
+            or "{" in prefix or "}" in prefix
+        ):
+            raise ValueError("AGLI Redis key prefix is invalid")
         return self
 
     @model_validator(mode="after")
