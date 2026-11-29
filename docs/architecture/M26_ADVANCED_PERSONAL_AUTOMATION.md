@@ -468,3 +468,24 @@ erasure review, and dedicated acceptance verification remain open.
   orchestration layer; callers must restore the same pending collection key
   from the encrypted recovery archive before resuming a partially provisioned
   rotation.
+
+
+#### Android device enrollment integration
+
+- Android now has an Ed25519 signing identity whose seed is encrypted under an
+  Android Keystore AES-GCM wrapping key. It fails closed on partial/corrupt
+  records or missing Keystore material; it does not silently replace an
+  enrolled signing identity.
+- Android repository implements pending device enrollment, public-key
+  registration, signed enrollment challenge verification, device-bound session
+  issuance, and later session renewal. The device ID is retained locally so an
+  interrupted pending enrollment can resume instead of creating a duplicate.
+- The Account security screen now exposes secure-device setup, lists enrolled
+  devices, and supports explicit device revocation with a warning that copied
+  local keys/plaintext cannot be erased remotely.
+- After device enrollment, the Account flow registers the X25519 encryption
+  identity using the same Ed25519 signing key and switches the active session
+  to the device-bound token required by M26E endpoints.
+- The Ed25519 seed is software-held in process memory while signing and
+  encrypted at rest under Android Keystore; this is not a claim that every
+  device provides hardware-backed Ed25519 signing.
