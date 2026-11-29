@@ -173,6 +173,7 @@ class LiveTranslationSessionManager:
         self._max_sessions_per_owner = max_sessions_per_owner
         self._clock = clock
         self._sessions: dict[UUID, _LiveSession] = {}
+        self._pipeline_tasks: dict[tuple[UUID, str], set[asyncio.Task]] = {}
         self._lock = RLock()
 
     def create(self, owner_id: str, request: LiveTranslationCreate) -> tuple[LiveTranslationSnapshot, str]:
@@ -349,6 +350,43 @@ class LiveTranslationSessionManager:
             participant.last_client_sequence = sequence
             return sequence + 1
 
+    def register_pipeline_task(self, user_id: str, session_id: UUID) -> asyncio.Task:
+        """Register the current utterance task so lifecycle changes can cancel providers."""
+        task = asyncio.current_task()
+        if task is None:
+            raise LiveTranslationError("An asynchronous pipeline task is required")
+        with self._lock:
+            session = self._active(session_id)
+            participant = session.participants.get(user_id)
+            if participant is None or not participant.audio_consent:
+                raise LiveTranslationError("Participant audio consent is required")
+            self._pipeline_tasks.setdefault((session_id, user_id), set()).add(task)
+        return task
+
+    def unregister_pipeline_task(
+        self, user_id: str, session_id: UUID, task: asyncio.Task
+    ) -> None:
+        with self._lock:
+            key = (session_id, user_id)
+            tasks = self._pipeline_tasks.get(key)
+            if tasks is not None:
+                tasks.discard(task)
+                if not tasks:
+                    self._pipeline_tasks.pop(key, None)
+
+    def _cancel_pipeline_tasks_locked(
+        self, session_id: UUID, user_id: str | None = None
+    ) -> None:
+        keys = (
+            [(session_id, user_id)]
+            if user_id is not None
+            else [key for key in self._pipeline_tasks if key[0] == session_id]
+        )
+        for key in keys:
+            for task in self._pipeline_tasks.pop(key, set()):
+                if not task.done():
+                    task.cancel()
+
     def begin_utterance(self, user_id: str, session_id: UUID) -> None:
         """Apply a hard per-participant utterance quota for each live session."""
         with self._lock:
@@ -366,6 +404,7 @@ class LiveTranslationSessionManager:
             if session is not None and user_id in session.participants:
                 participant = session.participants[user_id]
                 participant.connected = False
+                self._cancel_pipeline_tasks_locked(session_id, user_id)
                 # Never replay queued transcript/audio/control events into a new
                 # transport after reconnect. Sequence cursors remain monotonic.
                 while True:
@@ -397,6 +436,7 @@ class LiveTranslationSessionManager:
             if user_id != session.owner_id:
                 raise LiveTranslationError("Only the session owner may close the session")
             session.status = LiveTranslationStatus.CLOSED
+            self._cancel_pipeline_tasks_locked(session_id)
             self._revoke_all_consent(session)
             self._notify_closed(session)
             return self._snapshot(session)
@@ -418,6 +458,7 @@ class LiveTranslationSessionManager:
             for session in self._sessions.values():
                 if session.owner_id == owner_id and session.status == LiveTranslationStatus.ACTIVE:
                     session.status = LiveTranslationStatus.CLOSED
+                    self._cancel_pipeline_tasks_locked(session.session_id)
                     self._revoke_all_consent(session)
                     self._notify_closed(session)
                     closed += 1
@@ -429,6 +470,7 @@ class LiveTranslationSessionManager:
             raise LiveTranslationError("Live translation session was not found")
         if session.status == LiveTranslationStatus.ACTIVE and self._clock() >= session.deadline:
             session.status = LiveTranslationStatus.EXPIRED
+            self._cancel_pipeline_tasks_locked(session_id)
             self._revoke_all_consent(session)
             self._notify_closed(session)
         if session.status != LiveTranslationStatus.ACTIVE:
@@ -439,6 +481,7 @@ class LiveTranslationSessionManager:
         for session in self._sessions.values():
             if session.status == LiveTranslationStatus.ACTIVE and self._clock() >= session.deadline:
                 session.status = LiveTranslationStatus.EXPIRED
+                self._cancel_pipeline_tasks_locked(session.session_id)
                 self._revoke_all_consent(session)
                 self._notify_closed(session)
 
