@@ -1,6 +1,7 @@
 """Authenticated two-party AGLI live translation API and WebSocket transport."""
 import asyncio
 import json
+import struct
 from collections.abc import AsyncIterator
 from uuid import UUID
 
@@ -285,7 +286,9 @@ def _origin_is_allowed(websocket: WebSocket) -> bool:
         return False
 
 
-async def _utterance_audio(websocket: WebSocket) -> AsyncIterator[bytes]:
+async def _utterance_audio(
+    websocket: WebSocket, *, sessions, user_id: str, session_id: UUID
+) -> AsyncIterator[bytes]:
     total = 0
     frames = 0
     while True:
@@ -294,8 +297,14 @@ async def _utterance_audio(websocket: WebSocket) -> AsyncIterator[bytes]:
             raise WebSocketDisconnect(message.get("code", 1000))
         payload = message.get("bytes")
         if payload is not None:
-            if not payload or len(payload) > 65_536:
+            if len(payload) <= 8 or len(payload) > 65_544:
                 raise LiveTranslationPipelineError("Invalid audio frame")
+            sequence = struct.unpack(">Q", payload[:8])[0]
+            try:
+                sessions.accept_client_sequence(user_id, session_id, sequence)
+            except LiveTranslationError:
+                raise LiveTranslationPipelineError("Invalid audio frame sequence") from None
+            payload = payload[8:]
             total += len(payload)
             frames += 1
             if total > 1_440_000 or frames > 256:
@@ -309,8 +318,12 @@ async def _utterance_audio(websocket: WebSocket) -> AsyncIterator[bytes]:
             control = json.loads(text)
         except ValueError:
             raise LiveTranslationPipelineError("Invalid utterance control frame") from None
-        if not isinstance(control, dict) or set(control) != {"type"} or control["type"] != "utterance.end":
+        if not isinstance(control, dict) or set(control) != {"type", "sequence"} or control["type"] != "utterance.end":
             raise LiveTranslationPipelineError("Unexpected utterance control frame")
+        try:
+            sessions.accept_client_sequence(user_id, session_id, control["sequence"])
+        except LiveTranslationError:
+            raise LiveTranslationPipelineError("Invalid control frame sequence") from None
         if frames == 0:
             raise LiveTranslationPipelineError("An utterance must contain audio")
         return
@@ -357,6 +370,8 @@ async def live_translation_stream(websocket: WebSocket, session_id: UUID) -> Non
         await websocket.send_json({
             "type": "ready" if _peer.connected else "waiting",
             "audio_format": _AUDIO_INPUT_FORMAT,
+            "protocol_version": 1,
+            "next_client_sequence": participant.last_client_sequence + 1,
         })
 
         coordinator = LiveTranslationCoordinator(
@@ -380,7 +395,10 @@ async def live_translation_stream(websocket: WebSocket, session_id: UUID) -> Non
                 result = await coordinator.translate_utterance(
                     user_id=user["id"],
                     session_id=session_id,
-                    audio_chunks=_utterance_audio(websocket),
+                    audio_chunks=_utterance_audio(
+                        websocket, sessions=state.agli_live_sessions,
+                        user_id=user["id"], session_id=session_id,
+                    ),
                 )
                 await state.agli_live_sessions.publish_to_peer(
                     user["id"],
