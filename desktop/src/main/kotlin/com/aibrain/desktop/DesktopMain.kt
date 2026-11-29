@@ -196,7 +196,7 @@ private class DesktopWindow : JFrame("AIBrain") {
                 }
                 SwingUtilities.invokeLater {
                     status.text = "Account and sessions loaded"
-                    val summary = JTextArea("Email: $emailValue\nName: $displayValue\nAccount ID: $userId\n\nActive sessions: \${sessionLines.size}\nSelect a non-current session below to revoke it.")
+                    val summary = JTextArea("Email: $emailValue\nName: $displayValue\nAccount ID: $userId\n\nActive sessions: ${sessionLines.size}\nSelect a non-current session below to revoke it.")
                     summary.isEditable = false
                     summary.lineWrap = true
                     summary.wrapStyleWord = true
