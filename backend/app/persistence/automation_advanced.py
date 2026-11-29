@@ -707,9 +707,10 @@ class AdvancedAutomationRepository:
                 if device_id == recipient_device_id:
                     recipient_key = key
             existing = self.database.connect().execute(
-                """SELECT envelope_sha256 FROM automation_key_envelopes
-                   WHERE user_id=? AND collection=? AND epoch=? AND recipient_device_id=?""",
-                (owner_id, collection, epoch, recipient_device_id),
+                """SELECT envelope_sha256 FROM automation_key_envelope_versions
+                   WHERE user_id=? AND collection=? AND epoch=? AND recipient_device_id=?
+                     AND recipient_key_version=?""",
+                (owner_id, collection, epoch, recipient_device_id, recipient_key["key_version"]),
             ).fetchone()
             if existing:
                 if existing["envelope_sha256"] == envelope_sha256:
@@ -717,7 +718,7 @@ class AdvancedAutomationRepository:
                             "recipient_device_id": recipient_device_id}
                 raise PermissionError("Key envelopes are immutable; use a new epoch for rotation")
             self.database.connect().execute(
-                """INSERT INTO automation_key_envelopes
+                """INSERT INTO automation_key_envelope_versions
                    (user_id,collection,epoch,recipient_device_id,recipient_key_version,
                     envelope_b64,envelope_sha256,created_by_device_id,created_at)
                    VALUES (?,?,?,?,?,?,?,?,?)""",
@@ -743,7 +744,7 @@ class AdvancedAutomationRepository:
         rows = self.database.connect().execute(
             """SELECT e.epoch,e.envelope_b64,e.envelope_sha256,
                       e.recipient_key_version,e.created_by_device_id,e.created_at
-               FROM automation_key_envelopes e
+               FROM automation_key_envelope_versions e
                JOIN automation_device_encryption_keys k
                  ON k.device_id=e.recipient_device_id AND k.user_id=e.user_id
                WHERE e.user_id=? AND e.collection=? AND e.recipient_device_id=?
@@ -767,7 +768,7 @@ class AdvancedAutomationRepository:
                FROM devices d
                JOIN automation_device_encryption_keys k
                  ON k.device_id=d.id AND k.user_id=d.user_id
-               LEFT JOIN automation_key_envelopes e
+               LEFT JOIN automation_key_envelope_versions e
                  ON e.user_id=d.user_id AND e.collection=? AND e.epoch=?
                 AND e.recipient_device_id=d.id AND e.recipient_key_version=k.key_version
                WHERE d.user_id=? AND d.status='active'
@@ -961,7 +962,7 @@ class AdvancedAutomationRepository:
             if key is None:
                 raise PermissionError("Device encryption identity is not registered")
             envelope = self.database.connect().execute(
-                """SELECT 1 FROM automation_key_envelopes
+                """SELECT 1 FROM automation_key_envelope_versions
                    WHERE user_id=? AND collection=? AND epoch=? AND recipient_device_id=?
                      AND recipient_key_version=?""",
                 (owner_id, collection, encryption_epoch, device_id, key["key_version"]),
@@ -1050,7 +1051,7 @@ class AdvancedAutomationRepository:
         if key is None:
             raise PermissionError("Device encryption identity is not registered")
         envelope = self.database.connect().execute(
-            """SELECT 1 FROM automation_key_envelopes
+            """SELECT 1 FROM automation_key_envelope_versions
                WHERE user_id=? AND collection=? AND epoch=? AND recipient_device_id=?
                  AND recipient_key_version=?""",
             (owner_id, collection, row["encryption_epoch"], device_id, key["key_version"]),
