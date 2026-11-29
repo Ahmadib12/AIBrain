@@ -311,7 +311,10 @@ class LiveTranslationSessionManager:
             participant.connected = True
             if peer.connected:
                 try:
-                    peer.outbound.put_nowait({"type": "participant.connected"})
+                    peer.outbound.put_nowait({
+                        "type": "participant.connected",
+                        "next_client_sequence": peer.last_client_sequence + 1,
+                    })
                 except asyncio.QueueFull:
                     participant.connected = False
                     raise LiveTranslationError("Participant notification queue is full") from None
