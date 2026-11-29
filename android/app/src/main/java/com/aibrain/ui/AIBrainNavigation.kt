@@ -1865,6 +1865,28 @@ private fun AutomationScreen(
                             Text("${consent["source_type"]?.jsonPrimitive?.contentOrNull} · ${consent["source_id"]?.jsonPrimitive?.contentOrNull}")
                             Text("Scopes: ${consent["scopes"]?.jsonArray?.joinToString { it.jsonPrimitive.contentOrNull.orEmpty() }.orEmpty()}")
                         }
+                        val firstScope = consent["scopes"]?.jsonArray
+                            ?.firstOrNull()?.jsonPrimitive?.contentOrNull
+                        if (firstScope != null && consent["source_type"]?.jsonPrimitive?.contentOrNull == "device") {
+                            TextButton(enabled = !busy, onClick = {
+                                perform {
+                                    val result = repository.submitSignedAutomationDeviceTriggerEvent(
+                                        triggerSigningStore,
+                                        consentId,
+                                        firstScope,
+                                        buildJsonObject {
+                                            put("source", JsonPrimitive("owner_manual"))
+                                        },
+                                    )
+                                    val proposalId = result["review_proposal_id"]?.jsonPrimitive?.contentOrNull
+                                    notice = if (proposalId != null) {
+                                        "Signed trigger accepted; run proposal $proposalId is waiting for review."
+                                    } else {
+                                        "Signed trigger accepted; no active workflow proposal was created."
+                                    }
+                                }
+                            }) { Text("Send signed event") }
+                        }
                         TextButton(enabled = !busy, onClick = {
                             perform {
                                 repository.revokeAutomationTriggerConsent(consentId)
