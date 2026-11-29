@@ -173,6 +173,7 @@ def test_voice_provider_discovery_returns_capabilities_only(
             speech_to_text=True,
             streaming_input=True,
             supported_languages=("en",),
+            supported_audio_formats=("pcm_s16le_16000_mono",),
         ),
         speech_to_text=provider,
     )
