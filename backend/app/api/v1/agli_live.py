@@ -82,7 +82,7 @@ def _validate_pipeline_selection(state, request: LiveTranslationCreate) -> None:
     target_base = request.target_language.split("-")[0]
     if profile.supported_language_pairs:
         pairs = {
-            (pair.source_language.lower(), pair.target_language.lower())
+            (pair.source_language.lower().split("-")[0], pair.target_language.lower().split("-")[0])
             for pair in profile.supported_language_pairs
         }
         required_pairs = {
