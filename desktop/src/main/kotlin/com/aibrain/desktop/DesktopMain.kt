@@ -257,6 +257,46 @@ private class DesktopWindow : JFrame("AIBrain") {
         if (action !in 0..1) return
         val requestEpoch = sessionEpoch
         liveTranslateButton.isEnabled = false
+
+        if (action == 1) {
+            val sessionId = JOptionPane.showInputDialog(this, "Session ID")?.trim()
+            if (sessionId.isNullOrBlank()) { liveTranslateButton.isEnabled = true; return }
+            val invitation = JOptionPane.showInputDialog(this, "One-time invitation token")?.trim()
+            if (invitation.isNullOrBlank()) { liveTranslateButton.isEnabled = true; return }
+            val consent = JOptionPane.showConfirmDialog(
+                this,
+                "I explicitly consent to microphone capture and server-side speech/translation processing for this conversation. If the session is configured for cloud processing, I also consent to that cloud processing. Audio and transcripts are not retained by the AGLI session by default.",
+                "Participant audio and processing consent",
+                JOptionPane.YES_NO_OPTION,
+                JOptionPane.WARNING_MESSAGE,
+            )
+            if (consent != JOptionPane.YES_OPTION) { liveTranslateButton.isEnabled = true; return }
+            Thread {
+                try {
+                    client.joinLiveTranslation(
+                        currentToken, sessionId, invitation,
+                        explicitCloudProcessingConsent = true,
+                    )
+                    liveSessionId = sessionId
+                    liveSessionOwner = false
+                    SwingUtilities.invokeLater {
+                        if (isCurrentSession(currentToken, requestEpoch)) {
+                            connectLiveTransport(currentToken, requestEpoch)
+                        }
+                    }
+                } catch (failure: Throwable) {
+                    SwingUtilities.invokeLater {
+                        if (isCurrentSession(currentToken, requestEpoch)) {
+                            liveTranslateButton.isEnabled = true
+                            status.text = "Could not join live translation"
+                            showError(failure)
+                        }
+                    }
+                }
+            }.start()
+            return
+        }
+
         status.text = "Loading translation capabilities…"
         Thread {
             try {
@@ -295,44 +335,34 @@ private class DesktopWindow : JFrame("AIBrain") {
                         }
                         val cloud = selectedProfile?.get("execution_location")?.jsonPrimitive?.contentOrNull == "cloud"
                         val consentText = if (cloud) {
-                            "Both participants must consent. This engine processes content in the cloud. Proceed only for content you explicitly classify as public. Microphone audio will be transmitted to the configured server speech provider and not retained by AIBrain."
+                            "This translation engine processes content in the cloud. Only continue for content you explicitly classify as public. Both participants must consent. Audio is sent to the configured speech providers and is not retained by the AGLI session by default."
                         } else {
-                            "Both participants must consent. Microphone audio will be transmitted to the configured local speech/translation services and not retained by the AGLI session. Start capture only when you press Start speaking."
+                            "This session uses a local translation engine. Both participants must consent. Audio is sent to the configured local speech/translation services and is not retained by the AGLI session by default."
                         }
                         val consent = JOptionPane.showConfirmDialog(
                             this, consentText, "Microphone and processing consent",
                             JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE,
                         )
                         if (consent != JOptionPane.YES_OPTION) { liveTranslateButton.isEnabled = true; return@invokeLater }
-                        if (action == 0) {
-                            val result = client.createLiveTranslation(
-                                currentToken, source, target, selectedEngine, selectedProvider,
-                                dataClassification = if (cloud) "public" else "confidential",
-                                processingPreference = if (cloud) "cloud_allowed" else "local_only",
-                                explicitCloudProcessingConsent = cloud,
-                            )
-                            val session = result["session"]?.jsonObject ?: error("Session response was incomplete")
-                            val sessionId = session["session_id"]?.jsonPrimitive?.contentOrNull
-                                ?: error("Session response did not contain an ID")
-                            val invitation = result["invitation_token"]?.jsonPrimitive?.contentOrNull
-                                ?: error("Session response did not contain an invitation")
-                            liveSessionId = sessionId
-                            liveSessionOwner = true
-                            JOptionPane.showMessageDialog(
-                                this,
-                                "Share both values securely with the other participant. The invitation can be used once.\n\nSession ID:\n$sessionId\n\nInvitation token:\n$invitation",
-                                "Invite the other participant",
-                                JOptionPane.INFORMATION_MESSAGE,
-                            )
-                        } else {
-                            val sessionId = JOptionPane.showInputDialog(this, "Session ID")?.trim()
-                            if (sessionId.isNullOrBlank()) { liveTranslateButton.isEnabled = true; return@invokeLater }
-                            val invitation = JOptionPane.showInputDialog(this, "One-time invitation token")?.trim()
-                            if (invitation.isNullOrBlank()) { liveTranslateButton.isEnabled = true; return@invokeLater }
-                            client.joinLiveTranslation(currentToken, sessionId, invitation)
-                            liveSessionId = sessionId
-                            liveSessionOwner = false
-                        }
+                        val result = client.createLiveTranslation(
+                            currentToken, source, target, selectedEngine, selectedProvider,
+                            dataClassification = if (cloud) "public" else "confidential",
+                            processingPreference = if (cloud) "cloud_allowed" else "local_only",
+                            explicitCloudProcessingConsent = cloud,
+                        )
+                        val session = result["session"]?.jsonObject ?: error("Session response was incomplete")
+                        val sessionId = session["session_id"]?.jsonPrimitive?.contentOrNull
+                            ?: error("Session response did not contain an ID")
+                        val invitation = result["invitation_token"]?.jsonPrimitive?.contentOrNull
+                            ?: error("Session response did not contain an invitation")
+                        liveSessionId = sessionId
+                        liveSessionOwner = true
+                        JOptionPane.showMessageDialog(
+                            this,
+                            "Share both values securely with the other participant. The invitation can be used once.\\n\\nSession ID:\\n$sessionId\\n\\nInvitation token:\\n$invitation",
+                            "Invite the other participant",
+                            JOptionPane.INFORMATION_MESSAGE,
+                        )
                         connectLiveTransport(currentToken, requestEpoch)
                     } catch (failure: Throwable) {
                         liveTranslateButton.isEnabled = true
