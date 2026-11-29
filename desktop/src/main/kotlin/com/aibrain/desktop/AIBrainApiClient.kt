@@ -288,6 +288,31 @@ class AIBrainApiClient(baseUrl: String) {
         return status
     }
 
+    fun migrateLegacyAutomationCollection(
+        token: String, ownerId: String, deviceId: String, collection: String,
+        legacyVersion: Long, recoveredPlaintext: ByteArray, newKey: ByteArray,
+        recoveryPassphrase: CharArray,
+    ): JsonObject {
+        require(legacyVersion >= 1 && newKey.size == 32 && recoveryPassphrase.size >= 16)
+        val backup = try {
+            DesktopAutomationCrypto.encryptRecoveryArchive(
+                ownerId,
+                listOf(DesktopAutomationCrypto.CollectionKeyRecord(
+                    collection, 1, java.util.Base64.getEncoder().encodeToString(newKey),
+                )),
+                recoveryPassphrase,
+            )
+        } finally { recoveryPassphrase.fill(0.toChar()) }
+        storeAutomationKeyRecoveryBackup(token, deviceId, backup)
+        createAutomationKeyRotationIntent(token, deviceId, collection, 0)
+        provisionAutomationCollectionEpoch(token, ownerId, deviceId, collection, 1, newKey)
+        return try {
+            syncEncryptedAutomationCollection(
+                token, deviceId, ownerId, collection, legacyVersion, 1, newKey, recoveredPlaintext,
+            )
+        } finally { recoveredPlaintext.fill(0) }
+    }
+
     fun rotateAutomationCollectionKey(
         token: String, ownerId: String, senderDeviceId: String, collection: String,
         baseVersion: Long, currentEpoch: Long, oldKey: ByteArray, newKey: ByteArray,
