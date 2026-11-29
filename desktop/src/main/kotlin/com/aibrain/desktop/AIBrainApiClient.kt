@@ -633,14 +633,23 @@ class AIBrainApiClient(baseUrl: String) {
         keyStore: DesktopAutomationCollectionKeyStore, recoveryPassphrase: CharArray,
     ): AutomationSyncConflictSnapshot {
         val remote = readEncryptedAutomationCollection(token, deviceId, collection)
+        val version = remote["version"]?.jsonPrimitive?.longOrNull
+            ?: error("Remote sync version is missing")
         val epoch = remote["encryption_epoch"]?.jsonPrimitive?.longOrNull
             ?: error("Remote sync epoch is missing")
+        val ciphertext = remote["ciphertext_b64"]?.jsonPrimitive?.content
+            ?: error("Remote encrypted collection is unavailable")
+        val digest = remote["ciphertext_sha256"]?.jsonPrimitive?.content
+            ?: error("Remote ciphertext digest is missing")
         var key: ByteArray? = null
         try {
             val loadedKey = keyStore.get(ownerId, collection, epoch, recoveryPassphrase)
                 ?: error("No local key exists for the remote collection epoch")
             key = loadedKey
-            return loadAutomationSyncConflictForReview(token, ownerId, deviceId, collection, loadedKey)
+            val plaintext = DesktopAutomationCrypto.decryptSyncPayload(
+                ciphertext, digest, loadedKey, ownerId, collection, epoch,
+            )
+            return AutomationSyncConflictSnapshot(version, epoch, plaintext)
         } finally {
             key?.fill(0); recoveryPassphrase.fill(0.toChar())
         }
