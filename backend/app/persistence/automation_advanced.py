@@ -4,7 +4,7 @@ import hashlib
 import json
 import re
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from backend.app.persistence.contracts import DatabaseProtocol
@@ -714,12 +714,20 @@ class AdvancedAutomationRepository:
                     if pending >= 100:
                         raise ValueError("Automation review queue is full; retry the source event later")
                     proposal_run_id = str(uuid.uuid4())
+                    scheduled_for = now
+                    while self.database.connect().execute(
+                        "SELECT 1 FROM automation_runs WHERE workflow_id=? AND scheduled_for=?",
+                        (workflow_id, scheduled_for),
+                    ).fetchone() is not None:
+                        scheduled_for = (
+                            datetime.fromisoformat(scheduled_for) + timedelta(microseconds=1)
+                        ).isoformat()
                     self.database.connect().execute(
                         """INSERT INTO automation_runs
                            (id,user_id,workflow_id,scheduled_for,steps_snapshot_json,status,
                             review_reason,created_at,reviewed_at)
                            VALUES (?,?,?,?,?,'pending_review',?,?,NULL)""",
-                        (proposal_run_id, owner_id, workflow_id, now,
+                        (proposal_run_id, owner_id, workflow_id, scheduled_for,
                          _json(workflow["steps"]), f"Trigger event {event_id}", now),
                     )
                     self.database.connect().execute(
