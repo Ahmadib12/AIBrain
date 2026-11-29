@@ -67,6 +67,8 @@ object DesktopAutomationCrypto {
         ciphertextBase64: String, expectedSha256: String, collectionKey: ByteArray,
         ownerId: String, collection: String, expectedEpoch: Long,
     ): ByteArray {
+        require(collectionKey.size == KEY_BYTES && ownerId.isNotBlank() &&
+            collection.matches(Regex("[a-z][a-z0-9_-]{1,63}")) && expectedEpoch > 0)
         val payload = un64(ciphertextBase64)
         require(sha256(payload) == expectedSha256 && payload.size >= 1 + 8 + NONCE_BYTES + 16)
         val input = ByteBuffer.wrap(payload)
@@ -88,7 +90,9 @@ object DesktopAutomationCrypto {
         recipientDeviceId: String, collection: String, epoch: Long,
         recipientPublicKeyBase64: String,
     ): String {
-        require(collectionKey.size == KEY_BYTES && epoch > 0 && ownerId.isNotBlank())
+        require(collectionKey.size == KEY_BYTES && epoch > 0 && ownerId.isNotBlank() &&
+            senderDeviceId.isNotBlank() && recipientDeviceId.isNotBlank() &&
+            collection.matches(Regex("[a-z][a-z0-9_-]{1,63}")))
         val recipientPublic = un64(recipientPublicKeyBase64)
         require(recipientPublic.size == KEY_BYTES)
         val ephemeral = X25519PrivateKeyParameters(random)
@@ -116,7 +120,9 @@ object DesktopAutomationCrypto {
         recipientDeviceId: String, collection: String, epoch: Long,
         recipientPrivateKey: ByteArray,
     ): ByteArray {
-        require(recipientPrivateKey.size == KEY_BYTES)
+        require(recipientPrivateKey.size == KEY_BYTES && epoch > 0 && ownerId.isNotBlank() &&
+            senderDeviceId.isNotBlank() && recipientDeviceId.isNotBlank() &&
+            collection.matches(Regex("[a-z][a-z0-9_-]{1,63}")))
         val envelope = un64(envelopeBase64)
         require(envelope.size in 61..4096)
         val input = ByteBuffer.wrap(envelope)
