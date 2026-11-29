@@ -19,6 +19,56 @@ from redis.exceptions import RedisError
 from backend.app.agli.live_sessions import LiveTranslationError
 
 
+
+_PROVISION_SESSION = """
+if redis.call('EXISTS', KEYS[1]) == 1 then return {'exists'} end
+for index = 1, #ARGV - 1, 2 do
+  redis.call('HSET', KEYS[1], ARGV[index], ARGV[index + 1])
+end
+redis.call('PEXPIREAT', KEYS[1], tonumber(ARGV[#ARGV]))
+return {'ok'}
+"""
+
+_JOIN_SESSION = """
+if redis.call('HGET', KEYS[1], 'status') ~= 'active' then return {'inactive'} end
+local now_parts = redis.call('TIME')
+local now_ms = (tonumber(now_parts[1]) * 1000) + math.floor(tonumber(now_parts[2]) / 1000)
+if tonumber(redis.call('HGET', KEYS[1], 'expires_at_ms') or '0') <= now_ms then return {'expired'} end
+if redis.call('HGET', KEYS[1], 'invitation_digest') ~= ARGV[1] then return {'invitation'} end
+local prefix = ARGV[2]
+if redis.call('HGET', KEYS[1], 'owner_key') == prefix then return {'owner'} end
+if redis.call('HGET', KEYS[1], prefix .. ':participant') == '1' then return {'duplicate'} end
+if tonumber(redis.call('HGET', KEYS[1], 'participant_count') or '0') >= 2 then return {'full'} end
+if ARGV[3] ~= '1' then return {'consent'} end
+if redis.call('HGET', KEYS[1], 'requires_cloud_consent') == '1' and ARGV[4] ~= '1' then return {'cloud_consent'} end
+redis.call('HSET', KEYS[1],
+  'invitation_digest', '',
+  'participant_count', '2',
+  prefix .. ':participant', '1',
+  prefix .. ':role', 'target',
+  prefix .. ':audio_consent', '1',
+  prefix .. ':audio_consent_at_ms', tostring(now_ms),
+  prefix .. ':cloud_consent', ARGV[4],
+  prefix .. ':cloud_consent_at_ms', ARGV[5])
+return {'ok'}
+"""
+
+_CLOSE_SESSION = """
+if redis.call('HGET', KEYS[1], 'status') ~= 'active' then return {'inactive'} end
+local now_parts = redis.call('TIME')
+local now_ms = (tonumber(now_parts[1]) * 1000) + math.floor(tonumber(now_parts[2]) / 1000)
+if tonumber(redis.call('HGET', KEYS[1], 'expires_at_ms') or '0') <= now_ms then
+  redis.call('HSET', KEYS[1], 'status', 'expired', 'closed_at_ms', tostring(now_ms))
+  return {'expired'}
+end
+local actor = ARGV[1]
+if redis.call('HGET', KEYS[1], actor .. ':participant') ~= '1' then return {'forbidden'} end
+if ARGV[2] == 'owner' and redis.call('HGET', KEYS[1], 'owner_key') ~= actor then return {'forbidden'} end
+if ARGV[2] == 'owner' and ARGV[3] ~= 'owner_close' then return {'forbidden'} end
+redis.call('HSET', KEYS[1], 'status', 'closed', 'closed_at_ms', tostring(now_ms), 'close_reason', ARGV[3], 'invitation_digest', '')
+return {'ok'}
+"""
+
 _ACQUIRE = """
 local status = redis.call('HGET', KEYS[1], 'status')
 if not status then return {'missing'} end
@@ -170,6 +220,141 @@ class RedisAGLILeaseStore:
         except RedisError:
             # Never fall back to process-local state after a shared-store failure.
             raise LiveTranslationError("AGLI shared coordination is unavailable") from None
+
+
+    async def provision_session(
+        self,
+        *,
+        session_id: UUID,
+        owner_id: str,
+        source_language: str,
+        target_language: str,
+        translation_engine_id: str,
+        source_speech_provider_id: str,
+        target_speech_provider_id: str,
+        source_synthesis_provider_id: str,
+        target_synthesis_provider_id: str,
+        data_classification: str,
+        processing_preference: str,
+        requires_cloud_consent: bool,
+        explicit_audio_consent: bool,
+        explicit_cloud_processing_consent: bool,
+        invitation_token: str,
+        created_at_ms: int,
+        expires_at_ms: int,
+    ) -> None:
+        """Atomically provision immutable session metadata and owner consent."""
+        if not owner_id or len(owner_id) > 200 or not explicit_audio_consent:
+            raise LiveTranslationError("An authenticated owner and explicit audio consent are required")
+        if expires_at_ms <= created_at_ms or expires_at_ms - created_at_ms > 900_000:
+            raise LiveTranslationError("Invalid live translation session expiry")
+        if not invitation_token or len(invitation_token) > 128:
+            raise LiveTranslationError("Invalid invitation token")
+        if requires_cloud_consent and not explicit_cloud_processing_consent:
+            raise LiveTranslationError("Explicit cloud-processing consent is required")
+        owner_key = self._participant_field_prefix(owner_id)
+        invitation_digest = hashlib.sha256(invitation_token.encode("utf-8")).hexdigest()
+        fields = {
+            "status": "active",
+            "owner_key": owner_key,
+            "participant_count": "1",
+            "source_language": source_language,
+            "target_language": target_language,
+            "translation_engine_id": translation_engine_id,
+            "source_speech_provider_id": source_speech_provider_id,
+            "target_speech_provider_id": target_speech_provider_id,
+            "source_synthesis_provider_id": source_synthesis_provider_id,
+            "target_synthesis_provider_id": target_synthesis_provider_id,
+            "data_classification": data_classification,
+            "processing_preference": processing_preference,
+            "requires_cloud_consent": "1" if requires_cloud_consent else "0",
+            "invitation_digest": invitation_digest,
+            "created_at_ms": str(created_at_ms),
+            "expires_at_ms": str(expires_at_ms),
+            f"{owner_key}:participant": "1",
+            f"{owner_key}:role": "source",
+            f"{owner_key}:audio_consent": "1",
+            f"{owner_key}:audio_consent_at_ms": str(created_at_ms),
+            f"{owner_key}:cloud_consent": "1" if explicit_cloud_processing_consent else "0",
+            f"{owner_key}:cloud_consent_at_ms": str(created_at_ms if explicit_cloud_processing_consent else 0),
+            f"{owner_key}:client_sequence": "0",
+            f"{owner_key}:server_sequence": "0",
+        }
+        args: list[object] = []
+        for key, value in fields.items():
+            args.extend((key, value))
+        args.append(expires_at_ms + 86_400_000)
+        result = await self._eval(_PROVISION_SESSION, session_id, *args)
+        status = self._text(result[0])
+        if status != "ok":
+            if status == "exists":
+                raise LiveTranslationError("Live translation session already exists")
+            self._raise_status(status)
+
+    async def redeem_invitation(
+        self,
+        *,
+        session_id: UUID,
+        participant_id: str,
+        invitation_token: str,
+        explicit_audio_consent: bool,
+        explicit_cloud_processing_consent: bool,
+        consented_at_ms: int,
+    ) -> None:
+        """Atomically consume a one-time invitation and record guest consent."""
+        if not participant_id or len(participant_id) > 200:
+            raise LiveTranslationError("An authenticated participant is required")
+        if not explicit_audio_consent:
+            raise LiveTranslationError("Explicit participant audio consent is required")
+        if not invitation_token or len(invitation_token) > 128:
+            raise LiveTranslationError("Invalid invitation token")
+        prefix = self._participant_field_prefix(participant_id)
+        digest = hashlib.sha256(invitation_token.encode("utf-8")).hexdigest()
+        result = await self._eval(
+            _JOIN_SESSION,
+            session_id,
+            digest,
+            prefix,
+            "1" if explicit_audio_consent else "0",
+            "1" if explicit_cloud_processing_consent else "0",
+            consented_at_ms if explicit_cloud_processing_consent else 0,
+        )
+        status = self._text(result[0])
+        if status == "invitation":
+            raise LiveTranslationError("Invitation is invalid or has already been used")
+        if status == "owner":
+            raise LiveTranslationError("Session owner is already a participant")
+        if status == "duplicate":
+            raise LiveTranslationError("Participant has already joined")
+        if status == "full":
+            raise LiveTranslationError("Live translation session is full")
+        if status == "cloud_consent":
+            raise LiveTranslationError("Explicit cloud-processing consent is required")
+        if status != "ok":
+            self._raise_status(status)
+
+    async def transition_session(
+        self,
+        *,
+        session_id: UUID,
+        actor_id: str,
+        action: str,
+    ) -> str:
+        """Close a session as owner or end it when either participant leaves."""
+        if action not in {"owner_close", "participant_leave", "owner_revoke"}:
+            raise LiveTranslationError("Unsupported live-session lifecycle action")
+        actor = self._participant_field_prefix(actor_id)
+        result = await self._eval(
+            _CLOSE_SESSION,
+            session_id,
+            actor,
+            "owner" if action in {"owner_close", "owner_revoke"} else "participant",
+            action,
+        )
+        status = self._text(result[0])
+        if status != "ok":
+            self._raise_status(status)
+        return "closed"
 
     async def acquire(
         self, session_id: UUID, participant_id: str, fencing_token: str
