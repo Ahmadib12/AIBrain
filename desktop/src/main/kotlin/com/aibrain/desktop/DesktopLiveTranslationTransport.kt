@@ -40,6 +40,7 @@ class DesktopLiveTranslationTransport(
     private val ready = AtomicBoolean(false)
     private val capturing = AtomicBoolean(false)
     private val clientSequence = AtomicLong(1)
+    private val serverSequence = AtomicLong(1)
     @Volatile private var socket: WebSocket? = null
     @Volatile private var microphone: TargetDataLine? = null
     @Volatile private var captureThread: Thread? = null
@@ -225,7 +226,20 @@ class DesktopLiveTranslationTransport(
                         json.parseToJsonElement(incomingText.toString()).jsonObject
                     }.getOrNull()
                     incomingText.setLength(0)
-                    when (event?.get("type")?.jsonPrimitive?.contentOrNull) {
+                    val type = event?.get("type")?.jsonPrimitive?.contentOrNull
+                    val sequence = event?.get("event_sequence")?.jsonPrimitive?.contentOrNull?.toLongOrNull()
+                    if (sequence != null) {
+                        if (sequence != serverSequence.getAndIncrement()) {
+                            fail(IllegalStateException("Server event sequence is invalid"))
+                            webSocket.request(1)
+                            return CompletableFuture.completedFuture(null)
+                        }
+                    } else if (type != "error") {
+                        fail(IllegalStateException("Server event is missing its sequence"))
+                        webSocket.request(1)
+                        return CompletableFuture.completedFuture(null)
+                    }
+                    when (type) {
                         "ready", "participant.connected" -> {
                             event["next_client_sequence"]?.jsonPrimitive?.contentOrNull?.toLongOrNull()?.let(clientSequence::set)
                             ready.set(true)
@@ -257,7 +271,18 @@ class DesktopLiveTranslationTransport(
         ): CompletionStage<*>? {
             val bytes = ByteArray(data.remaining())
             data.get(bytes)
-            playAudio(bytes)
+            if (bytes.size <= 8) {
+                fail(IllegalStateException("Invalid sequenced audio event"))
+                webSocket.request(1)
+                return CompletableFuture.completedFuture(null)
+            }
+            val sequence = ByteBuffer.wrap(bytes, 0, 8).long
+            if (sequence != serverSequence.getAndIncrement()) {
+                fail(IllegalStateException("Server audio sequence is invalid"))
+                webSocket.request(1)
+                return CompletableFuture.completedFuture(null)
+            }
+            playAudio(bytes.copyOfRange(8, bytes.size))
             webSocket.request(1)
             return null
         }
