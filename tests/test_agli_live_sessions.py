@@ -3,6 +3,8 @@ import pytest
 
 from backend.app.agli.contracts import DataClassification, ProcessingPreference
 from backend.app.agli.live_sessions import (
+    AsyncLiveTranslationLifecycleStore,
+    InMemoryAsyncLiveTranslationLifecycleAdapter,
     LiveTranslationCreate,
     LiveTranslationError,
     LiveTranslationJoin,
@@ -513,3 +515,26 @@ def test_stale_transport_token_cannot_detach_or_sequence_replacement_connection(
     assert manager.next_server_sequence(
         "owner", snapshot.session_id, current.connection_token
     ) == 1
+
+
+@pytest.mark.asyncio
+async def test_async_local_lifecycle_adapter_preserves_manager_semantics():
+    manager = LiveTranslationSessionManager()
+    lifecycle = InMemoryAsyncLiveTranslationLifecycleAdapter(manager)
+    assert isinstance(lifecycle, AsyncLiveTranslationLifecycleStore)
+
+    snapshot, invitation = await lifecycle.create("async-owner", create_request())
+    joined = await lifecycle.join(
+        "async-guest",
+        snapshot.session_id,
+        LiveTranslationJoin(
+            invitation_token=invitation,
+            explicit_audio_consent=True,
+        ),
+    )
+    runtime = await lifecycle.runtime("async-guest", snapshot.session_id)
+    assert joined.session_id == snapshot.session_id
+    assert runtime.source_language == "fr"
+    assert runtime.target_language == "en"
+    assert (await lifecycle.get("async-guest", snapshot.session_id)).status.value == "active"
+    assert (await lifecycle.leave("async-guest", snapshot.session_id)).status.value == "closed"
