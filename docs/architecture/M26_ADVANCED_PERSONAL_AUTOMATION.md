@@ -546,3 +546,10 @@ An owner can now explicitly execute a workflow step only after the step has a no
 - Calendar and integration trigger providers remain fail-closed until provider-specific signed-event verifiers are implemented and registered. Android and desktop now support enrolled-device signed event submission and explicit consent revocation.
 - Recovery phrase creation/confirmation/export UX and background binding of encrypted sync to actual AIBrain collections remain product work.
 - No tests, builds, CI, emulator or cross-device acceptance checks have been run. Verification remains deferred by explicit project direction.
+
+
+### Account-erasure and scheduler hardening follow-through
+
+- Account deletion now explicitly removes trigger-event-to-run links and scheduled automation run rows, in addition to the M26 workflow, graph, step, proposal, consent, event, sync, device-key, envelope, recovery and rotation records. Deletion remains in the same tombstoning transaction so immutable-row deletion guards are only bypassed through the intentional account-erasure lifecycle.
+- Added an account-erasure regression test that creates a scheduled workflow run plus representative trigger consent, event and event-to-run link records, then asserts all related owner rows are erased. The test is authored but has not been run.
+- PostgreSQL scheduler scans now use FOR UPDATE SKIP LOCKED inside the transaction so multiple API replicas claim distinct due workflows rather than racing the same schedule cursor. SQLite continues to rely on its immediate transaction for scan serialization.
