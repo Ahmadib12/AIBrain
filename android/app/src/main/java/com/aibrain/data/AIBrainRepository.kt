@@ -676,9 +676,13 @@ class AIBrainRepository(
         collectionKeys: List<AutomationKeyRecoveryCrypto.CollectionKeyRecord>,
     ): kotlinx.serialization.json.JsonObject {
         require(ownerId.isNotBlank() && deviceId.isNotBlank())
-        val encrypted = AutomationKeyRecoveryCrypto.encryptArchive(
-            ownerId, deviceId, recoveryPassphrase, collectionKeys,
-        )
+        val encrypted = try {
+            AutomationKeyRecoveryCrypto.encryptArchive(
+                ownerId, deviceId, recoveryPassphrase, collectionKeys,
+            )
+        } finally {
+            recoveryPassphrase.fill(0.toChar())
+        }
         return authenticated { token ->
             api.storeAutomationKeyRecoveryBackup(authorization(token), encrypted.request)
         }
