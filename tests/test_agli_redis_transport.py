@@ -480,5 +480,9 @@ async def test_ephemeral_peer_relay_rejects_missing_recipient_worker(redis_store
                 owner_lease, "offline-guest",
                 {"type": "utterance.translated", "translated_text": "must-not-be-stored"},
             )
+        guest_prefix = store._participant_field_prefix("offline-guest")
+        assert await redis.hget(
+            store._state_key(session_id), f"{guest_prefix}:server_sequence"
+        ) == "0"
     finally:
         await store.release(owner_lease)
