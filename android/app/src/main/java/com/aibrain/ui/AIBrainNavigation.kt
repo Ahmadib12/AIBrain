@@ -122,6 +122,14 @@ fun AIBrainNavigation(
                             popUpTo("login") { inclusive = true }
                         }
                     },
+                    onRegister = { email, password, displayName ->
+                        repository.registerAndLogin(email, password, displayName)
+                        loginNotice = null
+                        loggedIn = true
+                        nav.navigate("conversation") {
+                            popUpTo("login") { inclusive = true }
+                        }
+                    },
                 )
             }
             composable("conversation") {
@@ -191,9 +199,12 @@ private fun LoginScreen(
     notice: String?,
     onPasskey: (suspend (String, Activity) -> Unit)?,
     onLogin: suspend (String, String) -> Unit,
+    onRegister: suspend (String, String, String?) -> Unit,
 ) {
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var displayName by remember { mutableStateOf("") }
+    var creatingAccount by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var submitting by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -214,13 +225,25 @@ private fun LoginScreen(
             visualTransformation = PasswordVisualTransformation(),
             modifier = Modifier.fillMaxWidth(),
         )
+        if (creatingAccount) {
+            OutlinedTextField(
+                value = displayName,
+                onValueChange = { displayName = it.take(150) },
+                label = { Text("Display name (optional)") },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
         Button(
-            enabled = !submitting && email.isNotBlank() && password.isNotEmpty(),
+            enabled = !submitting && email.isNotBlank() && password.length >= 8,
             onClick = {
                 submitting = true
                 scope.launch {
                     try {
-                        onLogin(email, password)
+                        if (creatingAccount) {
+                            onRegister(email, password, displayName.takeIf { it.isNotBlank() })
+                        } else {
+                            onLogin(email, password)
+                        }
                         error = null
                     } catch (failure: Exception) {
                         if (failure is CancellationException) throw failure
@@ -232,7 +255,23 @@ private fun LoginScreen(
             },
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Text(if (submitting) "Signing in..." else "Sign in")
+            Text(
+                when {
+                    submitting && creatingAccount -> "Creating account..."
+                    submitting -> "Signing in..."
+                    creatingAccount -> "Create account"
+                    else -> "Sign in"
+                },
+            )
+        }
+        TextButton(
+            enabled = !submitting,
+            onClick = {
+                creatingAccount = !creatingAccount
+                error = null
+            },
+        ) {
+            Text(if (creatingAccount) "Already have an account? Sign in" else "New to AIBrain? Create account")
         }
         onPasskey?.let { authenticate ->
             Button(
