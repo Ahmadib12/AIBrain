@@ -1144,6 +1144,10 @@ class RedisLiveTranslationLifecycleAdapter(AsyncLiveTranslationLifecycleStore):
         state = await self._store.read_session(session_id, user_id)
         return self._snapshot(state, session_id)
 
+    async def peer_identity(self, user_id: str, session_id: UUID) -> str:
+        """Return the other participant ID only after authenticated membership checks."""
+        return await self._store.resolve_peer_identity(session_id, user_id)
+
     async def runtime(self, user_id: str, session_id: UUID) -> LiveTranslationRuntime:
         state = await self._store.read_session(session_id, user_id)
         prefix = self._store._participant_field_prefix(user_id)
