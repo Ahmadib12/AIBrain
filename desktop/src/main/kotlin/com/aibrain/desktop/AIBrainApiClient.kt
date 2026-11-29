@@ -615,14 +615,15 @@ class AIBrainApiClient(baseUrl: String) {
         baseVersion: Long, epoch: Long, plaintext: ByteArray,
         keyStore: DesktopAutomationCollectionKeyStore, recoveryPassphrase: CharArray,
     ): JsonObject {
-        val key = keyStore.get(ownerId, collection, epoch, recoveryPassphrase)
-            ?: error("No local key exists for this collection epoch")
-        return try {
-            syncEncryptedAutomationCollection(
+        var key: ByteArray? = null
+        try {
+            key = keyStore.get(ownerId, collection, epoch, recoveryPassphrase)
+                ?: error("No local key exists for this collection epoch")
+            return syncEncryptedAutomationCollection(
                 token, deviceId, ownerId, collection, baseVersion, epoch, key, plaintext,
             )
         } finally {
-            key.fill(0); plaintext.fill(0); recoveryPassphrase.fill(0.toChar())
+            key?.fill(0); plaintext.fill(0); recoveryPassphrase.fill(0.toChar())
         }
     }
 
@@ -631,16 +632,15 @@ class AIBrainApiClient(baseUrl: String) {
         keyStore: DesktopAutomationCollectionKeyStore, recoveryPassphrase: CharArray,
     ): AutomationSyncConflictSnapshot {
         val remote = readEncryptedAutomationCollection(token, deviceId, collection)
-        val version = remote["version"]?.jsonPrimitive?.longOrNull
-            ?: error("Remote sync version is missing")
         val epoch = remote["encryption_epoch"]?.jsonPrimitive?.longOrNull
             ?: error("Remote sync epoch is missing")
-        val key = keyStore.get(ownerId, collection, epoch, recoveryPassphrase)
-            ?: error("No local key exists for the remote collection epoch")
-        return try {
-            loadAutomationSyncConflictForReview(token, ownerId, deviceId, collection, key)
+        var key: ByteArray? = null
+        try {
+            key = keyStore.get(ownerId, collection, epoch, recoveryPassphrase)
+                ?: error("No local key exists for the remote collection epoch")
+            return loadAutomationSyncConflictForReview(token, ownerId, deviceId, collection, key)
         } finally {
-            key.fill(0); recoveryPassphrase.fill(0.toChar())
+            key?.fill(0); recoveryPassphrase.fill(0.toChar())
         }
     }
 
