@@ -118,6 +118,53 @@ data: {"content":"world","provider_id":"mock","model_id":"mock-v1","done":true,"
         }
     }
 
+    @Test fun createsExecutesAndCancelsOwnerScopedMultiAgentPlans() {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val planId = "123e4567-e89b-12d3-a456-426614174000"
+        val calls = mutableListOf<String>()
+        server.createContext("/api/v1/multi-agent/plans") { exchange ->
+            assertEquals("Bearer multi-agent-token", exchange.requestHeaders.getFirst("Authorization"))
+            if (exchange.requestMethod == "POST") {
+                val body = exchange.requestBody.readBytes().toString(StandardCharsets.UTF_8)
+                assertTrue(body.contains("\"request\":\"Research and summarize\""))
+                calls += "create"
+                val response = """{"id":"$planId","status":"proposed","subtasks":[{"title":"Research","role_id":"researcher","status":"pending"}]}"""
+                exchange.sendResponseHeaders(201, response.toByteArray().size.toLong())
+                exchange.responseBody.use { it.write(response.toByteArray()) }
+            } else {
+                calls += "list"
+                val response = """[{"id":"$planId","status":"proposed","subtasks":[]}]"""
+                exchange.sendResponseHeaders(200, response.toByteArray().size.toLong())
+                exchange.responseBody.use { it.write(response.toByteArray()) }
+            }
+        }
+        server.createContext("/api/v1/multi-agent/plans/$planId/execute") { exchange ->
+            assertEquals("POST", exchange.requestMethod)
+            calls += "execute"
+            val response = """{"id":"$planId","status":"completed","result":{"summary":"Done"}}"""
+            exchange.sendResponseHeaders(200, response.toByteArray().size.toLong())
+            exchange.responseBody.use { it.write(response.toByteArray()) }
+        }
+        server.createContext("/api/v1/multi-agent/plans/$planId/cancel") { exchange ->
+            assertEquals("POST", exchange.requestMethod)
+            calls += "cancel"
+            val response = """{"id":"$planId","status":"cancelled","subtasks":[]}"""
+            exchange.sendResponseHeaders(200, response.toByteArray().size.toLong())
+            exchange.responseBody.use { it.write(response.toByteArray()) }
+        }
+        server.start()
+        try {
+            val client = AIBrainApiClient("http://127.0.0.1:" + server.address.port)
+            assertEquals("proposed", client.createMultiAgentPlan("multi-agent-token", "Research and summarize")["status"]?.jsonPrimitive?.content)
+            assertEquals(planId, client.listMultiAgentPlans("multi-agent-token").single()["id"]?.jsonPrimitive?.content)
+            assertEquals("completed", client.executeMultiAgentPlan("multi-agent-token", planId)["status"]?.jsonPrimitive?.content)
+            assertEquals("cancelled", client.cancelMultiAgentPlan("multi-agent-token", planId)["status"]?.jsonPrimitive?.content)
+            assertEquals(listOf("create", "list", "execute", "cancel"), calls)
+        } finally {
+            server.stop(0)
+        }
+    }
+
     @Test fun unauthorizedResponsesBecomeSessionExpired() {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         server.createContext("/api/v1/providers/catalog") { exchange ->
