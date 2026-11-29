@@ -1732,7 +1732,8 @@ class ToolRequestRepository:
                    SET status=?,updated_at=?,finished_at=?,error_code=?
                    WHERE request_id=? AND user_id=? AND status='outcome_unknown'""",
                 (
-                    target, now, now,
+                    "succeeded" if target == "completed" else "failed",
+                    now, now,
                     None if target == "completed" else "owner_confirmed_provider_failure",
                     request_id, user_id,
                 ),
