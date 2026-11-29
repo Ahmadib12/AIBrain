@@ -274,9 +274,11 @@ class AdvancedAutomationRepository:
         an unknown provider outcome. Dependencies advance only on completed.
         """
         with self.database.transaction(immediate=True):
+            run_sql = "SELECT workflow_id,status FROM automation_runs WHERE id=? AND user_id=?"
+            if getattr(self.database, "dialect", "sqlite") == "postgresql":
+                run_sql += " FOR UPDATE"
             run = self.database.connect().execute(
-                "SELECT workflow_id,status FROM automation_runs WHERE id=? AND user_id=?",
-                (run_id, owner_id),
+                run_sql, (run_id, owner_id),
             ).fetchone()
             if run is None:
                 raise LookupError("Automation run not found")
@@ -396,6 +398,16 @@ class AdvancedAutomationRepository:
         until_text = (instant + timedelta(seconds=lease_seconds)).isoformat()
 
         with self.database.transaction(immediate=True):
+            run_sql = "SELECT status FROM automation_runs WHERE id=? AND user_id=?"
+            if getattr(self.database, "dialect", "sqlite") == "postgresql":
+                run_sql += " FOR UPDATE"
+            locked_run = self.database.connect().execute(
+                run_sql, (run_id, owner_id),
+            ).fetchone()
+            if locked_run is None:
+                raise LookupError("Automation run not found")
+            if locked_run["status"] != "accepted":
+                raise PermissionError("Only an accepted run can acquire an execution lease")
             step = self.database.connect().execute(
                 """SELECT s.status,s.tool_request_id,s.deadline_at,r.workflow_id,r.status AS run_status
                    FROM automation_run_steps s JOIN automation_runs r
@@ -635,6 +647,16 @@ class AdvancedAutomationRepository:
             ).fetchone()["count"]
             if running:
                 raise PermissionError("A running or uncertain step must be reconciled before cancellation")
+            active_lease = self.database.connect().execute(
+                """SELECT COUNT(*) AS count FROM automation_step_execution_leases
+                   WHERE user_id=? AND run_id=? AND worker_id IS NOT NULL
+                     AND lease_until>?""",
+                (owner_id, run_id, _now()),
+            ).fetchone()["count"]
+            if active_lease:
+                raise PermissionError(
+                    "An execution lease is active; reconcile the step before cancellation"
+                )
             now = _now()
             self.database.connect().execute(
                 """UPDATE automation_run_steps SET status='cancelled',updated_at=?
