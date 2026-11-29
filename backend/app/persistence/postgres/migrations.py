@@ -4009,7 +4009,7 @@ MIGRATIONS: tuple[PostgresMigration, ...] = (
             BEFORE UPDATE ON automation_run_steps
             FOR EACH ROW EXECUTE FUNCTION aibrain_validate_automation_run_step_definition();
         CREATE FUNCTION aibrain_reject_automation_run_step_delete()
-        RETURNS trigger LANGUAGE plpgsql AS $
+        RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN
             IF EXISTS (SELECT 1 FROM users u
                        WHERE u.id=OLD.user_id AND u.deleted_at IS NULL) THEN
@@ -4018,7 +4018,7 @@ MIGRATIONS: tuple[PostgresMigration, ...] = (
             END IF;
             RETURN OLD;
         END;
-        $;
+        $$;
         CREATE TRIGGER prevent_automation_run_step_delete
             BEFORE DELETE ON automation_run_steps
             FOR EACH ROW EXECUTE FUNCTION aibrain_reject_automation_run_step_delete();
