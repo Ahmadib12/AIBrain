@@ -72,6 +72,7 @@ class EncryptedSyncRequest(BaseModel):
     device_id: str = Field(min_length=1, max_length=64)
     collection: str = Field(min_length=2, max_length=64)
     base_version: int = Field(ge=0)
+    encryption_epoch: int = Field(ge=1)
     ciphertext_b64: str = Field(min_length=32, max_length=350000)
     ciphertext_sha256: str = Field(min_length=64, max_length=64)
 
@@ -371,7 +372,8 @@ async def sync_encrypted_automation_state(request: EncryptedSyncRequest,
     try:
         return _repo().sync_encrypted_state(
             user["id"], device_id=request.device_id, collection=request.collection,
-            base_version=request.base_version, ciphertext_b64=request.ciphertext_b64,
+            base_version=request.base_version, encryption_epoch=request.encryption_epoch,
+            ciphertext_b64=request.ciphertext_b64,
             ciphertext_sha256=request.ciphertext_sha256,
         )
     except PermissionError as exc:
