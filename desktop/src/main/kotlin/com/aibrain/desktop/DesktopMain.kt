@@ -120,6 +120,7 @@ private class DesktopWindow : JFrame("AIBrain") {
     }
 
     private fun authenticate(register: Boolean) {
+        val authEpoch = sessionEpoch
         val client = runCatching { AIBrainApiClient(baseUrl.text) }.getOrElse { showError(it); return }
         val accountPassword = password.password
         val vaultPassword = vaultPassphrase.password
@@ -138,10 +139,19 @@ private class DesktopWindow : JFrame("AIBrain") {
             try {
                 if (register) client.register(email.text.trim(), String(accountPassword), displayName.text.trim())
                 val newToken = client.login(email.text.trim(), String(accountPassword))
+                if (sessionEpoch != authEpoch) {
+                    runCatching { client.logout(newToken) }
+                    return@Thread
+                }
                 vault.save(newToken, vaultPassword)
                 accountPassword.fill('\u0000')
                 vaultPassword.fill('\u0000')
                 SwingUtilities.invokeLater {
+                    if (sessionEpoch != authEpoch) {
+                        runCatching { vault.clear() }
+                        runCatching { client.logout(newToken) }
+                        return@invokeLater
+                    }
                     sessionEpoch++
                     api = client; token = newToken; status.text = "Signed in"
                     password.text = ""; vaultPassphrase.text = ""
@@ -151,7 +161,12 @@ private class DesktopWindow : JFrame("AIBrain") {
                 }
             } catch (error: Throwable) {
                 accountPassword.fill('\u0000'); vaultPassword.fill('\u0000')
-                SwingUtilities.invokeLater { busy(false); showError(error) }
+                SwingUtilities.invokeLater {
+                    if (sessionEpoch == authEpoch) {
+                        busy(false)
+                        showError(error)
+                    }
+                }
             }
         }.start()
     }
@@ -171,6 +186,9 @@ private class DesktopWindow : JFrame("AIBrain") {
         finally { vaultPassword.fill('\u0000') }
     }
 
+    private fun isCurrentSession(currentToken: String, epoch: Long): Boolean =
+        token == currentToken && sessionEpoch == epoch
+
     private fun invalidateExpiredSession(expiredToken: String) {
         if (token != expiredToken) return
         sessionEpoch++
@@ -183,20 +201,23 @@ private class DesktopWindow : JFrame("AIBrain") {
 
     private fun loadProviders() {
         val currentToken = token ?: return
+        val requestEpoch = sessionEpoch
+        val currentClient = api ?: return
         Thread {
             try {
-                val names = api?.providers(currentToken).orEmpty()
+                val names = currentClient.providers(currentToken)
                 SwingUtilities.invokeLater {
+                    if (!isCurrentSession(currentToken, requestEpoch)) return@invokeLater
                     provider.removeAllItems()
                     names.forEach(provider::addItem)
                     if (names.isEmpty()) provider.addItem("Automatic")
                 }
             } catch (error: Throwable) {
-                if (error is SessionExpiredException) {
-                    invalidateExpiredSession(currentToken)
-                    SwingUtilities.invokeLater { status.text = "Session expired; sign in again" }
+                if (error is SessionExpiredException) invalidateExpiredSession(currentToken)
+                SwingUtilities.invokeLater {
+                    if (isCurrentSession(currentToken, requestEpoch)) showError(error)
+                    else if (error is SessionExpiredException && token == null) status.text = "Session expired; sign in again"
                 }
-                SwingUtilities.invokeLater { showError(error) }
             }
         }.start()
     }
