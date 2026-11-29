@@ -1,0 +1,435 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import uuid
+from datetime import datetime, timezone
+from typing import Any
+
+from backend.app.persistence.contracts import DatabaseProtocol
+
+_TOOL_ID = re.compile(r"^[a-z][a-z0-9_.:-]{1,95}$")
+_NODE_ID = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$")
+_SOURCES = {"device", "calendar", "memory", "integration", "internal"}
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _json(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False, sort_keys=True,
+                      separators=(",", ":"), allow_nan=False)
+
+
+def validate_action_graph(graph: dict[str, Any]) -> dict[str, Any]:
+    """Validate a bounded DAG. Nodes describe tool requests; they are not code."""
+    if not isinstance(graph, dict) or set(graph) != {"version", "nodes"}:
+        raise ValueError("Action graph must contain only version and nodes")
+    if graph["version"] != 1 or not isinstance(graph["nodes"], list):
+        raise ValueError("Unsupported action graph version")
+    if not 1 <= len(graph["nodes"]) <= 20:
+        raise ValueError("Action graph must contain 1 to 20 nodes")
+    nodes: dict[str, dict[str, Any]] = {}
+    normalized = []
+    for raw in graph["nodes"]:
+        if not isinstance(raw, dict):
+            raise ValueError("Each action node must be an object")
+        allowed = {"id", "tool_id", "arguments", "depends_on", "timeout_seconds",
+                   "deadline_at", "compensation"}
+        if set(raw) - allowed or not {"id", "tool_id", "arguments"} <= set(raw):
+            raise ValueError("Action node contains missing or unsupported fields")
+        node_id, tool_id, arguments = raw["id"], raw["tool_id"], raw["arguments"]
+        if not isinstance(node_id, str) or not _NODE_ID.fullmatch(node_id) or node_id in nodes:
+            raise ValueError("Action node IDs must be unique bounded identifiers")
+        if not isinstance(tool_id, str) or not _TOOL_ID.fullmatch(tool_id):
+            raise ValueError("Tool ID is invalid")
+        if not isinstance(arguments, dict) or len(_json(arguments).encode("utf-8")) > 16384:
+            raise ValueError("Tool arguments must be a bounded JSON object")
+        timeout = raw.get("timeout_seconds", 300)
+        if isinstance(timeout, bool) or not isinstance(timeout, int) or not 1 <= timeout <= 3600:
+            raise ValueError("Step timeout must be between 1 and 3600 seconds")
+        deps = raw.get("depends_on", [])
+        if not isinstance(deps, list) or len(deps) > 19 or any(
+            not isinstance(dep, str) or not _NODE_ID.fullmatch(dep) for dep in deps
+        ) or len(deps) != len(set(deps)):
+            raise ValueError("Step dependencies are invalid")
+        deadline = raw.get("deadline_at")
+        if deadline is not None:
+            try:
+                parsed = datetime.fromisoformat(deadline)
+                if parsed.tzinfo is None:
+                    raise ValueError
+                deadline = parsed.astimezone(timezone.utc).isoformat()
+            except (TypeError, ValueError):
+                raise ValueError("Step deadline must be a timezone-aware ISO timestamp") from None
+        compensation = raw.get("compensation")
+        if compensation is not None:
+            if not isinstance(compensation, dict) or set(compensation) != {"tool_id", "arguments"}:
+                raise ValueError("Compensation must be a typed tool request descriptor")
+            if not isinstance(compensation["tool_id"], str) or not _TOOL_ID.fullmatch(compensation["tool_id"]):
+                raise ValueError("Compensation tool ID is invalid")
+            if not isinstance(compensation["arguments"], dict) or len(_json(compensation["arguments"]).encode("utf-8")) > 16384:
+                raise ValueError("Compensation arguments are invalid")
+        item = {"id": node_id, "tool_id": tool_id, "arguments": arguments,
+                "depends_on": deps, "timeout_seconds": timeout,
+                "deadline_at": deadline, "compensation": compensation}
+        nodes[node_id] = item
+        normalized.append(item)
+    for item in normalized:
+        if item["id"] in item["depends_on"] or any(dep not in nodes for dep in item["depends_on"]):
+            raise ValueError("Action graph contains an invalid dependency")
+    # Kahn topological traversal rejects cycles before persistence.
+    remaining = {key: set(value["depends_on"]) for key, value in nodes.items()}
+    ready = [key for key, deps in remaining.items() if not deps]
+    visited = 0
+    while ready:
+        current = ready.pop()
+        visited += 1
+        for key, deps in remaining.items():
+            if current in deps:
+                deps.remove(current)
+                if not deps:
+                    ready.append(key)
+    if visited != len(nodes):
+        raise ValueError("Action graph must be acyclic")
+    return {"version": 1, "nodes": normalized}
+
+
+class AdvancedAutomationRepository:
+    """M26B-E persistence. This layer never dispatches a tool or trusts a trigger payload."""
+
+    def __init__(self, database: DatabaseProtocol, automations) -> None:
+        self.database = database
+        self.automations = automations
+
+    def _event(self, owner_id: str, workflow_id: str, event_type: str,
+               details: dict[str, Any], run_id: str | None = None) -> None:
+        self.database.connect().execute(
+            """INSERT INTO automation_events
+               (id,user_id,workflow_id,run_id,event_type,details_json,created_at)
+               VALUES (?,?,?,?,?,?,?)""",
+            (str(uuid.uuid4()), owner_id, workflow_id, run_id, event_type, _json(details), _now()),
+        )
+
+    def create_graph_workflow(self, owner_id: str, *, name: str, description: str,
+                              trigger_type: str, trigger: dict,
+                              graph: dict[str, Any]) -> dict:
+        normalized = validate_action_graph(graph)
+        workflow = self.automations.create(
+            owner_id, name=name, description=description, trigger_type=trigger_type,
+            trigger=trigger, steps=[f"{n['id']}: {n['tool_id']}" for n in normalized["nodes"]],
+        )
+        try:
+            with self.database.transaction(immediate=True):
+                self.database.connect().execute(
+                    """INSERT INTO automation_workflow_graphs
+                       (workflow_id,user_id,graph_json,graph_digest,created_at)
+                       VALUES (?,?,?,?,?)""",
+                    (workflow["id"], owner_id, _json(normalized),
+                     hashlib.sha256(_json(normalized).encode()).hexdigest(), _now()),
+                )
+                self._event(owner_id, workflow["id"], "workflow.graph_created",
+                            {"node_count": len(normalized["nodes"])})
+        except BaseException:
+            # The workflow remains a harmless draft without executable graph data.
+            raise
+        return self.get_graph(owner_id, workflow["id"])
+
+    def get_graph(self, owner_id: str, workflow_id: str) -> dict:
+        workflow = self.automations.get(owner_id, workflow_id)
+        row = self.database.connect().execute(
+            "SELECT graph_json,graph_digest,created_at FROM automation_workflow_graphs WHERE workflow_id=? AND user_id=?",
+            (workflow_id, owner_id),
+        ).fetchone()
+        if row is None:
+            raise LookupError("Typed action graph not found")
+        graph = json.loads(row["graph_json"])
+        digest = hashlib.sha256(_json(graph).encode()).hexdigest()
+        if digest != row["graph_digest"]:
+            raise RuntimeError("Stored action graph integrity check failed")
+        return {"workflow": workflow, "graph": graph, "graph_digest": digest,
+                "graph_created_at": row["created_at"]}
+
+    def prepare_run(self, owner_id: str, run_id: str) -> dict:
+        """Materialize immutable step intents after review; never dispatches them."""
+        with self.database.transaction(immediate=True):
+            run = self.database.connect().execute(
+                "SELECT * FROM automation_runs WHERE id=? AND user_id=?",
+                (run_id, owner_id),
+            ).fetchone()
+            if run is None:
+                raise LookupError("Automation run not found")
+            if run["status"] != "accepted":
+                raise PermissionError("Owner review must be accepted before preparation")
+            graph_row = self.database.connect().execute(
+                """SELECT g.graph_json,g.graph_digest FROM automation_workflow_graphs g
+                   WHERE g.workflow_id=? AND g.user_id=?""",
+                (run["workflow_id"], owner_id),
+            ).fetchone()
+            if graph_row is None:
+                raise LookupError("Typed action graph not found")
+            graph = json.loads(graph_row["graph_json"])
+            if hashlib.sha256(_json(graph).encode()).hexdigest() != graph_row["graph_digest"]:
+                raise RuntimeError("Stored action graph integrity check failed")
+            existing = self.database.connect().execute(
+                "SELECT COUNT(*) AS count FROM automation_run_steps WHERE run_id=? AND user_id=?",
+                (run_id, owner_id),
+            ).fetchone()["count"]
+            if existing:
+                return self.get_run_steps(owner_id, run_id)
+            now = _now()
+            for node in graph["nodes"]:
+                key = hashlib.sha256(f"{owner_id}:{run_id}:{node['id']}".encode()).hexdigest()
+                self.database.connect().execute(
+                    """INSERT INTO automation_run_steps
+                       (id,user_id,run_id,node_id,tool_id,arguments_json,dependencies_json,
+                        idempotency_key,timeout_seconds,deadline_at,compensation_json,
+                        status,tool_request_id,created_at,updated_at)
+                       VALUES (?,?,?,?,?,?,?,?,?,?,?,'awaiting_authorization',NULL,?,?)""",
+                    (str(uuid.uuid4()), owner_id, run_id, node["id"], node["tool_id"],
+                     _json(node["arguments"]), _json(node["depends_on"]), key,
+                     node["timeout_seconds"], node["deadline_at"],
+                     _json(node["compensation"]) if node["compensation"] is not None else None,
+                     now, now),
+                )
+            self._event(owner_id, run["workflow_id"], "run.execution_prepared",
+                        {"step_count": len(graph["nodes"]),
+                         "dispatch_enabled": False, "authorization_per_step": True}, run_id)
+        return self.get_run_steps(owner_id, run_id)
+
+    def get_run_steps(self, owner_id: str, run_id: str) -> dict:
+        run = self.database.connect().execute(
+            "SELECT id,workflow_id,status FROM automation_runs WHERE id=? AND user_id=?",
+            (run_id, owner_id),
+        ).fetchone()
+        if run is None:
+            raise LookupError("Automation run not found")
+        rows = self.database.connect().execute(
+            """SELECT node_id,tool_id,arguments_json,dependencies_json,idempotency_key,
+                      timeout_seconds,deadline_at,compensation_json,status,tool_request_id
+               FROM automation_run_steps WHERE run_id=? AND user_id=? ORDER BY rowid""",
+            (run_id, owner_id),
+        ).fetchall()
+        items = []
+        for row in rows:
+            item = dict(row)
+            for key in ("arguments_json", "dependencies_json", "compensation_json"):
+                value = item.pop(key)
+                item[key.removesuffix("_json")] = json.loads(value) if value else None
+            items.append(item)
+        return {"run_id": run_id, "run_status": run["status"], "dispatch_enabled": False,
+                "items": items}
+
+    def create_agent_proposal(self, owner_id: str, *, name: str, description: str,
+                              trigger_type: str, trigger: dict, graph: dict[str, Any],
+                              planner_id: str) -> dict:
+        normalized = validate_action_graph(graph)
+        if not isinstance(planner_id, str) or not 1 <= len(planner_id) <= 128:
+            raise ValueError("Planner identity is invalid")
+        proposal_id = str(uuid.uuid4())
+        now = _now()
+        payload = {"name": name, "description": description, "trigger_type": trigger_type,
+                   "trigger": trigger, "graph": normalized, "planner_id": planner_id}
+        # Validate schedule and text constraints without activating or saving a workflow.
+        if trigger_type not in {"interval", "once"} or not isinstance(trigger, dict):
+            raise ValueError("Unsupported proposal trigger")
+        if not isinstance(name, str) or not 1 <= len(name.strip()) <= 120:
+            raise ValueError("Workflow name must contain 1 to 120 characters")
+        if not isinstance(description, str) or len(description) > 1000:
+            raise ValueError("Workflow description is too long")
+        with self.database.transaction(immediate=True):
+            self.database.connect().execute(
+                """INSERT INTO automation_agent_proposals
+                   (id,user_id,proposal_json,status,created_at,reviewed_at)
+                   VALUES (?,?,?,'pending_owner_review',?,NULL)""",
+                (proposal_id, owner_id, _json(payload), now),
+            )
+        return self.get_agent_proposal(owner_id, proposal_id)
+
+    def get_agent_proposal(self, owner_id: str, proposal_id: str) -> dict:
+        row = self.database.connect().execute(
+            "SELECT * FROM automation_agent_proposals WHERE id=? AND user_id=?",
+            (proposal_id, owner_id),
+        ).fetchone()
+        if row is None:
+            raise LookupError("Agent workflow proposal not found")
+        item = dict(row)
+        item["proposal"] = json.loads(item.pop("proposal_json"))
+        return item
+
+    def review_agent_proposal(self, owner_id: str, proposal_id: str, *,
+                              decision: str, confirmed: bool) -> dict:
+        if decision not in {"approve", "reject"}:
+            raise ValueError("Unsupported proposal decision")
+        if decision == "approve" and confirmed is not True:
+            raise PermissionError("Explicit owner confirmation is required")
+        with self.database.transaction(immediate=True):
+            row = self.database.connect().execute(
+                "SELECT * FROM automation_agent_proposals WHERE id=? AND user_id=?",
+                (proposal_id, owner_id),
+            ).fetchone()
+            if row is None:
+                raise LookupError("Agent workflow proposal not found")
+            if row["status"] != "pending_owner_review":
+                raise ValueError("Proposal has already been reviewed")
+            proposal = json.loads(row["proposal_json"])
+            status = "approved" if decision == "approve" else "rejected"
+            self.database.connect().execute(
+                "UPDATE automation_agent_proposals SET status=?,reviewed_at=? WHERE id=? AND user_id=?",
+                (status, _now(), proposal_id, owner_id),
+            )
+        if decision == "approve":
+            return self.create_graph_workflow(
+                owner_id, name=proposal["name"], description=proposal["description"],
+                trigger_type=proposal["trigger_type"], trigger=proposal["trigger"],
+                graph=proposal["graph"],
+            )
+        return self.get_agent_proposal(owner_id, proposal_id)
+
+    def grant_trigger_consent(self, owner_id: str, *, source_type: str,
+                              source_id: str, scopes: list[str], consent_version: str) -> dict:
+        if source_type not in _SOURCES or source_type == "internal":
+            raise ValueError("External trigger source type is unsupported")
+        if not isinstance(source_id, str) or not 1 <= len(source_id) <= 128:
+            raise ValueError("Trigger source ID is invalid")
+        if not isinstance(scopes, list) or not 1 <= len(scopes) <= 20:
+            raise ValueError("At least one explicit trigger scope is required")
+        if any(not isinstance(x, str) or not re.fullmatch(r"[a-z][a-z0-9_.:-]{1,95}", x) for x in scopes) or len(set(scopes)) != len(scopes):
+            raise ValueError("Trigger scopes are invalid or duplicated")
+        if not isinstance(consent_version, str) or not 1 <= len(consent_version) <= 64:
+            raise ValueError("Consent version is invalid")
+        consent_id, now = str(uuid.uuid4()), _now()
+        with self.database.transaction(immediate=True):
+            self.database.connect().execute(
+                """INSERT INTO automation_trigger_consents
+                   (id,user_id,source_type,source_id,scopes_json,consent_version,status,consented_at,revoked_at)
+                   VALUES (?,?,?,?,?,?,'active',?,NULL)""",
+                (consent_id, owner_id, source_type, source_id, _json(sorted(scopes)),
+                 consent_version, now),
+            )
+        return self.get_trigger_consent(owner_id, consent_id)
+
+    def get_trigger_consent(self, owner_id: str, consent_id: str) -> dict:
+        row = self.database.connect().execute(
+            "SELECT * FROM automation_trigger_consents WHERE id=? AND user_id=?",
+            (consent_id, owner_id),
+        ).fetchone()
+        if row is None:
+            raise LookupError("Trigger consent not found")
+        item = dict(row)
+        item["scopes"] = json.loads(item.pop("scopes_json"))
+        return item
+
+    def revoke_trigger_consent(self, owner_id: str, consent_id: str) -> dict:
+        with self.database.transaction(immediate=True):
+            row = self.database.connect().execute(
+                "SELECT id FROM automation_trigger_consents WHERE id=? AND user_id=?",
+                (consent_id, owner_id),
+            ).fetchone()
+            if row is None:
+                raise LookupError("Trigger consent not found")
+            self.database.connect().execute(
+                """UPDATE automation_trigger_consents SET status='revoked',
+                   revoked_at=COALESCE(revoked_at,?) WHERE id=? AND user_id=?""",
+                (_now(), consent_id, owner_id),
+            )
+        return self.get_trigger_consent(owner_id, consent_id)
+
+    def record_verified_trigger_event(self, owner_id: str, consent_id: str, *,
+                                      scope: str, source_event_id: str,
+                                      provenance: dict, authenticity_verified: bool) -> dict:
+        """Internal adapter hook. Public routes never set authenticity_verified."""
+        if authenticity_verified is not True:
+            raise PermissionError("Trigger source authenticity has not been verified")
+        if not isinstance(provenance, dict) or len(_json(provenance).encode()) > 4096:
+            raise ValueError("Trigger provenance is invalid")
+        if not isinstance(source_event_id, str) or not 1 <= len(source_event_id) <= 200:
+            raise ValueError("Source event ID is invalid")
+        now = _now()
+        with self.database.transaction(immediate=True):
+            consent = self.database.connect().execute(
+                "SELECT scopes_json,status FROM automation_trigger_consents WHERE id=? AND user_id=?",
+                (consent_id, owner_id),
+            ).fetchone()
+            if consent is None or consent["status"] != "active" or scope not in json.loads(consent["scopes_json"]):
+                raise PermissionError("Trigger consent is absent, revoked, or out of scope")
+            event_id = str(uuid.uuid4())
+            self.database.connect().execute(
+                """INSERT INTO automation_trigger_events
+                   (id,user_id,consent_id,scope,source_event_id,provenance_json,status,created_at)
+                   VALUES (?,?,?,?,?,?,'accepted',?)""",
+                (event_id, owner_id, consent_id, scope, source_event_id, _json(provenance), now),
+            )
+        return {"id": event_id, "status": "accepted", "dispatch_enabled": False}
+
+    def sync_encrypted_state(self, owner_id: str, *, device_id: str,
+                             collection: str, base_version: int,
+                             ciphertext_b64: str, ciphertext_sha256: str) -> dict:
+        """Optimistic opaque-ciphertext sync. Device-bound session is enforced by API."""
+        if not isinstance(collection, str) or not re.fullmatch(r"[a-z][a-z0-9_-]{1,63}", collection):
+            raise ValueError("Sync collection name is invalid")
+        if isinstance(base_version, bool) or not isinstance(base_version, int) or base_version < 0:
+            raise ValueError("Base version is invalid")
+        if not isinstance(ciphertext_b64, str) or not 32 <= len(ciphertext_b64) <= 350000:
+            raise ValueError("Encrypted sync payload is outside the permitted size")
+        if not isinstance(ciphertext_sha256, str) or not re.fullmatch(r"[a-f0-9]{64}", ciphertext_sha256):
+            raise ValueError("Ciphertext digest is invalid")
+        import base64
+        import binascii
+        try:
+            raw = base64.b64decode(ciphertext_b64, validate=True)
+        except (ValueError, binascii.Error):
+            raise ValueError("Sync payload must be base64 ciphertext") from None
+        if len(raw) > 262144 or hashlib.sha256(raw).hexdigest() != ciphertext_sha256:
+            raise ValueError("Ciphertext size or digest check failed")
+        now = _now()
+        with self.database.transaction(immediate=True):
+            device = self.database.connect().execute(
+                "SELECT status FROM devices WHERE id=? AND user_id=?",
+                (device_id, owner_id),
+            ).fetchone()
+            if device is None or device["status"] != "active":
+                raise PermissionError("An active owner device is required")
+            row = self.database.connect().execute(
+                "SELECT version FROM automation_sync_state WHERE user_id=? AND device_id=? AND collection=?",
+                (owner_id, device_id, collection),
+            ).fetchone()
+            current = row["version"] if row else 0
+            if current != base_version:
+                return {"status": "conflict", "current_version": current,
+                        "incoming_base_version": base_version, "merge": "owner_resolution_required"}
+            version = current + 1
+            self.database.connect().execute(
+                """INSERT INTO automation_sync_state
+                   (user_id,device_id,collection,version,ciphertext_b64,ciphertext_sha256,updated_at)
+                   VALUES (?,?,?,?,?,?,?)
+                   ON CONFLICT(user_id,device_id,collection) DO UPDATE SET
+                     version=excluded.version,ciphertext_b64=excluded.ciphertext_b64,
+                     ciphertext_sha256=excluded.ciphertext_sha256,updated_at=excluded.updated_at""",
+                (owner_id, device_id, collection, version, ciphertext_b64, ciphertext_sha256, now),
+            )
+            self.database.connect().execute(
+                """INSERT INTO automation_sync_events
+                   (id,user_id,device_id,collection,version,ciphertext_sha256,created_at)
+                   VALUES (?,?,?,?,?,?,?)""",
+                (str(uuid.uuid4()), owner_id, device_id, collection, version, ciphertext_sha256, now),
+            )
+        return {"status": "synchronized", "version": version,
+                "ciphertext_sha256": ciphertext_sha256, "server_can_decrypt": False}
+
+    def read_encrypted_state(self, owner_id: str, *, device_id: str, collection: str) -> dict:
+        device = self.database.connect().execute(
+            "SELECT status FROM devices WHERE id=? AND user_id=?", (device_id, owner_id)
+        ).fetchone()
+        if device is None or device["status"] != "active":
+            raise PermissionError("An active owner device is required")
+        row = self.database.connect().execute(
+            """SELECT version,ciphertext_b64,ciphertext_sha256,updated_at
+               FROM automation_sync_state WHERE user_id=? AND device_id=? AND collection=?""",
+            (owner_id, device_id, collection),
+        ).fetchone()
+        if row is None:
+            return {"version": 0, "ciphertext_b64": None}
+        return dict(row)
