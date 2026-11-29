@@ -65,6 +65,13 @@ A worker-local `asyncio.Queue` cannot deliver to a participant connected to anot
 
 ## 6. Application integration requirements
 
+### Current code boundary
+
+The first implementation seam now exists as `LiveTranslationLifecycleStore` in `backend/app/agli/live_sessions.py`. It captures the lifecycle operations that a future authoritative store must implement: create, join, get, runtime authorization, close, leave, and owner revocation. The live translation pipeline now depends on this protocol rather than the concrete in-memory manager.
+
+This is deliberately a narrow first seam, not a Redis implementation. The WebSocket transport still uses the in-memory manager's participant handles, queues, sequence cursors, and worker-local task registry. Those transport operations are not falsely included in the lifecycle protocol because their current return types and semantics are process-local. The next integration step must introduce a separate transport-coordination contract with lease-fenced attach/detach, shared sequence allocation, and cross-worker event delivery before any Redis implementation can safely replace the manager.
+
+## 7. Application integration requirements (remaining)\n
 - Keep the existing process-local manager for development and explicitly single-worker deployments.
 - Introduce a narrow session-coordination interface and make the API/WebSocket layer depend on that interface, not on Redis implementation details.
 - Select the shared implementation only through explicit deployment configuration. Validate all required Redis settings at startup.
@@ -74,7 +81,7 @@ A worker-local `asyncio.Queue` cannot deliver to a participant connected to anot
 - Preserve current API contracts and protocol v1 sequencing semantics. Any incompatible wire change requires an explicit protocol version increment.
 - Keep process-local mode's limitations visible in health/capability metadata so operators cannot mistake it for a horizontally scalable deployment.
 
-## 7. Required acceptance evidence before multi-worker support
+## 8. Required acceptance evidence before multi-worker support
 
 The adapter is not complete until the following are tested against real Redis and at least two independent application processes:
 
