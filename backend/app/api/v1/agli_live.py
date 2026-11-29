@@ -480,7 +480,11 @@ async def live_translation_stream(websocket: WebSocket, session_id: UUID) -> Non
                     sequence = await state.agli_live_transport_async.next_server_sequence(user["id"], session_id, connection_token)
                     await websocket.send_json({"type": "session.ping", "event_sequence": sequence})
                     continue
-                sequence = await state.agli_live_transport_async.next_server_sequence(user["id"], session_id, connection_token)
+                sequence = event.get("event_sequence")
+                if not isinstance(sequence, int) or isinstance(sequence, bool) or sequence < 1:
+                    sequence = await state.agli_live_transport_async.next_server_sequence(
+                        user["id"], session_id, connection_token
+                    )
                 if event.get("type") == "audio.chunk":
                     framed_audio = struct.pack(">Q", sequence) + event["bytes"]
                     await asyncio.wait_for(
@@ -490,6 +494,11 @@ async def live_translation_stream(websocket: WebSocket, session_id: UUID) -> Non
                     sequenced_event = {**event, "event_sequence": sequence}
                     await asyncio.wait_for(
                         websocket.send_json(sequenced_event), timeout=10.0
+                    )
+                event_id = event.get("event_id")
+                if isinstance(event_id, str):
+                    await state.agli_live_transport_async.acknowledge_event(
+                        user["id"], session_id, connection_token, event_id
                     )
                 if event.get("type") == "session.closed":
                     return
