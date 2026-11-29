@@ -1,0 +1,221 @@
+package com.aibrain.desktop
+
+import kotlinx.serialization.json.*
+import java.net.URI
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
+import java.net.http.WebSocket
+import java.time.Duration
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.atomic.AtomicBoolean
+import javax.sound.sampled.AudioFormat
+import javax.sound.sampled.AudioSystem
+import javax.sound.sampled.TargetDataLine
+
+/**
+ * One-turn push-to-talk client. Audio is captured only while explicitly started
+ * and streamed as PCM16/16 kHz/mono over an authenticated TLS WebSocket.
+ */
+class DesktopVoiceTransport(
+    baseUrl: String,
+    private val token: String,
+    private val speechProviderId: String,
+    private val languageCode: String = "en",
+    private val onStatus: (String) -> Unit,
+    private val onTranscript: (String) -> Unit,
+    private val onResponse: (String) -> Unit,
+    private val onError: (String) -> Unit,
+) {
+    private val base = URI(baseUrl.trimEnd('/') + "/")
+    private val http = HttpClient.newBuilder()
+        .connectTimeout(Duration.ofSeconds(15))
+        .followRedirects(HttpClient.Redirect.NEVER)
+        .build()
+    private val stopped = AtomicBoolean(false)
+    @Volatile private var socket: WebSocket? = null
+    @Volatile private var line: TargetDataLine? = null
+    @Volatile private var captureThread: Thread? = null
+    @Volatile private var sessionId: String? = null
+
+    init {
+        require(token.isNotBlank()) { "A signed-in session is required" }
+        require(speechProviderId.matches(Regex("[a-z0-9_-]{1,80}"))) { "Invalid speech provider selection" }
+        require(base.scheme.equals("https", true) || base.host in setOf("localhost", "127.0.0.1", "::1")) {
+            "Voice transport requires HTTPS outside loopback"
+        }
+    }
+
+    fun start() {
+        check(socket == null) { "A voice turn is already active" }
+        stopped.set(false)
+        try {
+            val requestBody = buildJsonObject {
+                put("mode", "push_to_talk")
+                put("language_code", languageCode)
+                put("explicit_audio_consent", true)
+                put("use_memory", false)
+            }.toString()
+            val create = HttpRequest.newBuilder(base.resolve("api/v1/voice/sessions"))
+                .timeout(Duration.ofSeconds(20))
+                .header("Authorization", "Bearer $token")
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(requestBody))
+                .build()
+            val response = http.send(create, HttpResponse.BodyHandlers.ofString())
+            if (response.statusCode() !in 200..299) {
+                throw IllegalStateException("Could not create a voice session (HTTP ${response.statusCode()})")
+            }
+            val id = Json.parseToJsonElement(response.body()).jsonObject["session_id"]
+                ?.jsonPrimitive?.contentOrNull ?: error("Voice session response was invalid")
+            sessionId = id
+            val wsUri = URI(
+                (if (base.scheme.equals("https", true)) "wss" else "ws") + "://" +
+                    base.rawAuthority + "/api/v1/voice/sessions/$id/stream"
+            )
+            http.newWebSocketBuilder()
+                .connectTimeout(Duration.ofSeconds(15))
+                .header("Authorization", "Bearer $token")
+                .buildAsync(wsUri, Listener())
+                .whenComplete { ws, failure ->
+                    if (failure != null) fail(failure)
+                    else {
+                        socket = ws
+                        onStatus("Connected; preparing microphone")
+                        startCaptureWhenReady()
+                    }
+                }
+        } catch (failure: Throwable) {
+            fail(failure)
+        }
+    }
+
+    fun stop() {
+        if (!stopped.compareAndSet(false, true)) return
+        stopCapture()
+        socket?.sendText("""{"type":"end"}""", true)
+        onStatus("Finishing voice turn…")
+    }
+
+    fun cancel() {
+        stopped.set(true)
+        stopCapture()
+        socket?.sendClose(WebSocket.NORMAL_CLOSURE, "User cancelled")
+        socket = null
+        sessionId = null
+        onStatus("Voice turn cancelled")
+    }
+
+    private fun startCaptureWhenReady() {
+        val format = AudioFormat(16_000f, 16, 1, true, false)
+        val info = javax.sound.sampled.DataLine.Info(TargetDataLine::class.java, format)
+        if (!AudioSystem.isLineSupported(info)) {
+            fail(IllegalStateException("A 16 kHz mono microphone input is unavailable"))
+            return
+        }
+        try {
+            val microphone = AudioSystem.getLine(info) as TargetDataLine
+            microphone.open(format, 16_384)
+            microphone.start()
+            line = microphone
+            socket?.sendText(
+                buildJsonObject {
+                    put("type", "start")
+                    put("speech_provider_id", speechProviderId)
+                    put("audio_format", "pcm_s16le_16000_mono")
+                }.toString(),
+                true,
+            )
+            captureThread = Thread({
+                val buffer = ByteArray(4096)
+                try {
+                    while (!stopped.get()) {
+                        val count = microphone.read(buffer, 0, buffer.size)
+                        if (count > 0 && !stopped.get()) {
+                            socket?.sendBinary(java.nio.ByteBuffer.wrap(buffer.copyOf(count)), true)
+                        }
+                    }
+                } catch (failure: Throwable) {
+                    if (!stopped.get()) fail(failure)
+                } finally {
+                    microphone.stop()
+                    microphone.close()
+                }
+            }, "aibrain-voice-capture").apply { isDaemon = true; start() }
+            onStatus("Listening — press Stop when finished")
+        } catch (failure: Throwable) {
+            fail(failure)
+        }
+    }
+
+    private fun stopCapture() {
+        val microphone = line
+        line = null
+        runCatching { microphone?.stop() }
+        runCatching { microphone?.close() }
+        captureThread?.interrupt()
+        captureThread = null
+    }
+
+    private fun fail(failure: Throwable) {
+        stopped.set(true)
+        stopCapture()
+        runCatching { socket?.sendClose(WebSocket.NORMAL_CLOSURE, "Voice client stopped") }
+        socket = null
+        sessionId = null
+        onError(failure.message?.take(240) ?: "Voice turn failed")
+    }
+
+    private inner class Listener : WebSocket.Listener {
+        private val text = StringBuilder()
+
+        override fun onOpen(webSocket: WebSocket) {
+            socket = webSocket
+            webSocket.request(1)
+            onStatus("Voice transport connected")
+        }
+
+        override fun onText(webSocket: WebSocket, data: CharSequence, last: Boolean): CompletableFuture<*>? {
+            text.append(data)
+            if (last) {
+                val event = runCatching { Json.parseToJsonElement(text.toString()).jsonObject }.getOrNull()
+                text.setLength(0)
+                when (event?.get("type")?.jsonPrimitive?.contentOrNull) {
+                    "ready" -> startCaptureWhenReady()
+                    "turn.completed" -> {
+                        event["transcript"]?.jsonObject?.get("text")?.jsonPrimitive?.contentOrNull?.let(onTranscript)
+                        event["response"]?.jsonObject?.get("content")?.jsonPrimitive?.contentOrNull?.let(onResponse)
+                    }
+                    "error" -> onError("The voice turn was rejected by the server")
+                    "turn.end" -> {
+                        stopCapture()
+                        onStatus("Voice turn complete")
+                        socket = null
+                        sessionId = null
+                    }
+                }
+            }
+            webSocket.request(1)
+            return null
+        }
+
+        override fun onBinary(webSocket: WebSocket, data: java.nio.ByteBuffer, last: Boolean): CompletableFuture<*>? {
+            // Audio playback is intentionally not enabled until a platform output
+            // path and negotiated output codec are configured.
+            webSocket.request(1)
+            return null
+        }
+
+        override fun onError(webSocket: WebSocket, error: Throwable) {
+            fail(error)
+        }
+
+        override fun onClose(webSocket: WebSocket, statusCode: Int, reason: String): CompletableFuture<*>? {
+            stopCapture()
+            socket = null
+            sessionId = null
+            if (!stopped.get() && statusCode != WebSocket.NORMAL_CLOSURE) onError("Voice transport closed")
+            return null
+        }
+    }
+}
