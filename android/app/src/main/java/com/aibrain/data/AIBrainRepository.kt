@@ -706,7 +706,7 @@ class AIBrainRepository(
                     ),
                 )
             } finally {
-                recoveryPassphrase.fill('\\u0000')
+                recoveryPassphrase.fill(0.toChar())
             }
             val existingIntent = runCatching { automationKeyRotationIntent(collection) }.getOrNull()
             val intentMatches = existingIntent?.get("state")?.toString()?.trim('"') == "prepared" &&
