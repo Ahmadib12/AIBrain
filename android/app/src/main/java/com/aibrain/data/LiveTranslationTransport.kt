@@ -32,6 +32,7 @@ class LiveTranslationTransport(
     private val baseUri = URI(baseUrl.trimEnd('/') + "/")
     private val stopped = AtomicBoolean(false)
     private val connecting = AtomicBoolean(false)
+    private val connectionGeneration = AtomicLong(0)
     private val capturing = AtomicBoolean(false)
     private val clientSequence = AtomicLong(1)
     private val serverSequence = AtomicLong(1)
@@ -65,6 +66,7 @@ class LiveTranslationTransport(
         capturing.set(false)
         clientSequence.set(1L)
         serverSequence.set(1L)
+        val generation = connectionGeneration.incrementAndGet()
         val scheme = if (baseUri.scheme == "https") "wss" else "ws"
         val url = "$scheme://${baseUri.rawAuthority}/api/v1/agli/live-sessions/$sessionId/stream"
         val request = Request.Builder()
@@ -73,6 +75,10 @@ class LiveTranslationTransport(
             .build()
         val newSocket = http.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
+                if (generation != connectionGeneration.get()) {
+                    webSocket.close(1000, "Superseded connection")
+                    return
+                }
                 connecting.set(false)
                 socket = webSocket
                 if (stopped.get()) {
@@ -88,7 +94,7 @@ class LiveTranslationTransport(
                 )
             }
             override fun onMessage(webSocket: WebSocket, text: String) {
-                if (socket !== webSocket || stopped.get()) return
+                if (generation != connectionGeneration.get() || socket !== webSocket || stopped.get()) return
                 val event = runCatching { JSONObject(text) }.getOrNull() ?: return
                 val type = event.optString("type")
                 if ((type == "ready" || type == "waiting") && event.has("event_sequence")) {
@@ -163,6 +169,7 @@ class LiveTranslationTransport(
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                if (generation != connectionGeneration.get()) return
                 connecting.set(false)
                 if (!stopped.get() && socket === webSocket) {
                     ready = false
@@ -175,6 +182,7 @@ class LiveTranslationTransport(
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                if (generation != connectionGeneration.get()) return
                 connecting.set(false)
                 if (socket !== webSocket) return
                 ready = false
