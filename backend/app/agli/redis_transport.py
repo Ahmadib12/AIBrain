@@ -1,9 +1,10 @@
-"""Redis-backed atomic AGLI transport lease and sequence primitives.
+"""Redis-backed atomic AGLI lifecycle and transport coordination primitives.
 
-This module is intentionally not the WebSocket transport adapter yet. It owns
-only shared authorization leases and monotonic cursors. It never stores audio,
-transcripts, synthesized media, invitation tokens, or provider credentials.
-Cross-worker media delivery requires a separate ephemeral media relay.
+This module is not yet the application lifecycle/transport adapter. It stores
+only session metadata, consent state, invitation digests, leases, and sequence
+cursors. It never stores audio, transcripts, synthesized media, raw invitation
+tokens, or provider credentials. Cross-worker media delivery requires a
+separate ephemeral media relay.
 """
 from __future__ import annotations
 
