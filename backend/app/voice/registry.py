@@ -62,6 +62,15 @@ class VoiceProviderRegistry:
             and capabilities.speech_to_text
             and audio_format in capabilities.supported_audio_formats
         )
+    def supports_output_audio_format(self, provider_id: str, audio_format: str) -> bool:
+        normalized = provider_id.strip().lower()
+        with self._lock:
+            capabilities = self._capabilities.get(normalized)
+        return bool(
+            capabilities
+            and capabilities.text_to_speech
+            and audio_format in capabilities.supported_output_audio_formats
+        )
     def resolve_speech_to_text(
         self,
         provider_id: str,
