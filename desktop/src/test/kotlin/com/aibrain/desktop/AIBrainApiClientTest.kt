@@ -178,6 +178,95 @@ data: {"content":"world","provider_id":"mock","model_id":"mock-v1","done":true,"
         }
     }
 
+    @Test fun managesPersonalMemoryOnlyThroughExplicitConsentAndOwnerApis() {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val memoryId = "123e4567-e89b-12d3-a456-426614174000"
+        val calls = mutableListOf<String>()
+        server.createContext("/api/v1/personal/memory/consent/retention") { exchange ->
+            assertEquals("PATCH", exchange.requestMethod)
+            assertEquals("Bearer memory-token", exchange.requestHeaders.getFirst("Authorization"))
+            val body = exchange.requestBody.readBytes().toString(StandardCharsets.UTF_8)
+            assertTrue(body.contains("\"retention_days\":90"))
+            calls += "retention"
+            val response = """{"retention_days":90}"""
+            exchange.sendResponseHeaders(200, response.toByteArray().size.toLong())
+            exchange.responseBody.use { it.write(response.toByteArray()) }
+        }
+        server.createContext("/api/v1/personal/memory/consent") { exchange ->
+            assertEquals("Bearer memory-token", exchange.requestHeaders.getFirst("Authorization"))
+            when (exchange.requestMethod) {
+                "GET" -> {
+                    calls += "consent"
+                    val response = """{"status":"active","enabled":true,"retention_days":365}"""
+                    exchange.sendResponseHeaders(200, response.toByteArray().size.toLong())
+                    exchange.responseBody.use { it.write(response.toByteArray()) }
+                }
+                "POST" -> {
+                    calls += "grant"
+                    val body = exchange.requestBody.readBytes().toString(StandardCharsets.UTF_8)
+                    assertTrue(body.contains("\"retention_days\":365"))
+                    val response = """{"consent":{"status":"active"}}"""
+                    exchange.sendResponseHeaders(200, response.toByteArray().size.toLong())
+                    exchange.responseBody.use { it.write(response.toByteArray()) }
+                }
+                "DELETE" -> {
+                    assertEquals("purge_existing=true", exchange.requestURI.rawQuery)
+                    calls += "revoke-purge"
+                    val response = """{"status":"revoked","purged":true}"""
+                    exchange.sendResponseHeaders(200, response.toByteArray().size.toLong())
+                    exchange.responseBody.use { it.write(response.toByteArray()) }
+                }
+                else -> { exchange.sendResponseHeaders(405, -1); exchange.close() }
+            }
+        }
+        server.createContext("/api/v1/personal/memory/export") { exchange ->
+            assertEquals("POST", exchange.requestMethod)
+            calls += "export"
+            val response = """{"records":[{"id":"$memoryId"}]}"""
+            exchange.sendResponseHeaders(200, response.toByteArray().size.toLong())
+            exchange.responseBody.use { it.write(response.toByteArray()) }
+        }
+        server.createContext("/api/v1/personal/memory/$memoryId") { exchange ->
+            assertEquals("DELETE", exchange.requestMethod)
+            calls += "delete-one"
+            exchange.sendResponseHeaders(204, -1)
+            exchange.close()
+        }
+        server.createContext("/api/v1/personal/memory") { exchange ->
+            assertEquals("Bearer memory-token", exchange.requestHeaders.getFirst("Authorization"))
+            when (exchange.requestMethod) {
+                "GET" -> {
+                    calls += "list"
+                    val response = """[{"id":"$memoryId","memory_type":"preference","key":"language","value":"English"}]"""
+                    exchange.sendResponseHeaders(200, response.toByteArray().size.toLong())
+                    exchange.responseBody.use { it.write(response.toByteArray()) }
+                }
+                "DELETE" -> {
+                    calls += "delete-all"
+                    val response = """{"deleted_count":1}"""
+                    exchange.sendResponseHeaders(200, response.toByteArray().size.toLong())
+                    exchange.responseBody.use { it.write(response.toByteArray()) }
+                }
+                else -> { exchange.sendResponseHeaders(405, -1); exchange.close() }
+            }
+        }
+        server.start()
+        try {
+            val client = AIBrainApiClient("http://127.0.0.1:" + server.address.port)
+            assertEquals(true, client.memoryConsent("memory-token")["enabled"]?.jsonPrimitive?.boolean)
+            client.grantMemoryConsent("memory-token")
+            client.updateMemoryRetention("memory-token", 90)
+            assertEquals(memoryId, client.listMemories("memory-token").single()["id"]?.jsonPrimitive?.content)
+            assertTrue(client.exportMemories("memory-token")["records"] != null)
+            client.deleteMemory("memory-token", memoryId)
+            assertEquals(1, client.deleteAllMemories("memory-token")["deleted_count"]?.jsonPrimitive?.int)
+            client.revokeMemoryConsent("memory-token", true)
+            assertEquals(listOf("consent", "grant", "retention", "list", "export", "delete-one", "delete-all", "revoke-purge"), calls)
+        } finally {
+            server.stop(0)
+        }
+    }
+
     @Test fun unauthorizedResponsesBecomeSessionExpired() {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         server.createContext("/api/v1/providers/catalog") { exchange ->
