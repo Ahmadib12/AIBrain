@@ -336,6 +336,10 @@ class AIBrainRepository(
         return authenticated { token -> api.deleteMemory(authorization(token), memoryId) }
     }
 
+    suspend fun providerCatalog(): ProviderCatalog {
+        return authenticated { token -> api.providerCatalog(authorization(token)) }
+    }
+
     suspend fun accountProfile(): Map<String, kotlinx.serialization.json.JsonElement> {
         return authenticated { token -> api.me(authorization(token)) }
     }
