@@ -167,6 +167,7 @@ def test_voice_provider_discovery_returns_capabilities_only(
     from backend.app.voice.testing import FakeSpeechToTextProvider
 
     provider = FakeSpeechToTextProvider("A deterministic test transcript")
+    provider.provider_id = "discovery-fake"
     get_app_state().voice_providers.register(
         VoiceProviderCapabilities(
             provider_id="discovery-fake",
