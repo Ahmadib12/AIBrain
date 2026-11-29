@@ -187,7 +187,6 @@ class VoiceTransport(
         val active = recorder
         recorder = null
         runCatching { active?.stop() }
-        runCatching { active?.release() }
         captureThread?.interrupt()
         captureThread = null
     }
