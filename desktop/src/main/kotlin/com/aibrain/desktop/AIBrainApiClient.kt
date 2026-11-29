@@ -547,10 +547,11 @@ class AIBrainApiClient(baseUrl: String) {
         val vaultPassphrase = recoveryPassphrase.copyOf()
         var key: ByteArray? = null
         try {
-            key = keyStore.get(ownerId, collection, epoch, vaultPassphrase)
+            val loadedKey = keyStore.get(ownerId, collection, epoch, vaultPassphrase)
                 ?: error("No local key exists for this collection and epoch")
+            key = loadedKey
             return backupMergedAutomationCollectionKey(
-                token, ownerId, deviceId, collection, epoch, key, recoveryPassphrase,
+                token, ownerId, deviceId, collection, epoch, loadedKey, recoveryPassphrase,
             )
         } finally {
             vaultPassphrase.fill(0.toChar())
