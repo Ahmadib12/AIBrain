@@ -133,7 +133,8 @@ fun LiveTranslationScreen(
             onStatus = { message ->
                 mainHandler.post {
                     status = message
-                    if (message.startsWith("Connected")) connected = true
+                    connected = message.startsWith("Connected")
+                    if (!connected) speaking = false
                 }
             },
             onTranslation = { message ->
