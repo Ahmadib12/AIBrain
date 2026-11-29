@@ -20,6 +20,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.encodeToString
+import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
 import java.io.IOException
 import java.util.UUID
@@ -178,13 +179,12 @@ class AIBrainRepository(
 
     fun appendConversationTurn(role: String, content: String): List<ConversationTurn> {
         require(role == "user" || role == "assistant") { "Unsupported conversation role" }
-        require(content.isNotBlank() && content.length <= MAX_LOCAL_TURN_CHARS) {
-            "Conversation message is empty or too large"
-        }
+        require(content.isNotBlank()) { "Conversation message is empty" }
+        val boundedContent = content.take(MAX_LOCAL_TURN_CHARS)
         val updated = (conversationHistory() + ConversationTurn(
             id = UUID.randomUUID().toString(),
             role = role,
-            content = content,
+            content = boundedContent,
             created_at = System.currentTimeMillis(),
         )).takeLast(MAX_LOCAL_CONVERSATION_TURNS)
         sessionStore.saveConversationHistory(Json.encodeToString(updated))
