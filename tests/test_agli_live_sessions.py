@@ -223,3 +223,28 @@ def test_cloud_allowed_session_requires_both_participants_cloud_consent():
                 explicit_cloud_processing_consent=False,
             ),
         )
+
+
+
+def test_client_frame_sequences_are_monotonic_and_survive_reconnect():
+    manager = LiveTranslationSessionManager()
+    snapshot, invitation = manager.create("owner", create_request())
+    manager.join(
+        "guest",
+        snapshot.session_id,
+        LiveTranslationJoin(
+            invitation_token=invitation,
+            explicit_audio_consent=True,
+        ),
+    )
+    participant, _ = manager.attach("owner", snapshot.session_id)
+    assert participant.last_client_sequence == 0
+    assert manager.accept_client_sequence("owner", snapshot.session_id, 1) == 2
+    with pytest.raises(LiveTranslationError, match="stale or out of order"):
+        manager.accept_client_sequence("owner", snapshot.session_id, 1)
+    with pytest.raises(LiveTranslationError, match="stale or out of order"):
+        manager.accept_client_sequence("owner", snapshot.session_id, 3)
+    manager.detach("owner", snapshot.session_id)
+    participant, _ = manager.attach("owner", snapshot.session_id)
+    assert participant.last_client_sequence + 1 == 2
+    assert manager.accept_client_sequence("owner", snapshot.session_id, 2) == 3
