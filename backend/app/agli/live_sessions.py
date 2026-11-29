@@ -118,6 +118,7 @@ class _Participant:
     audio_consent: bool
     outbound: asyncio.Queue = field(default_factory=lambda: asyncio.Queue(maxsize=16))
     connected: bool = False
+    utterances: int = 0
 
 
 @dataclass
@@ -285,6 +286,17 @@ class LiveTranslationSessionManager:
                     participant.connected = False
                     raise LiveTranslationError("Participant notification queue is full") from None
             return participant, peer
+
+    def begin_utterance(self, user_id: str, session_id: UUID) -> None:
+        """Apply a hard per-participant utterance quota for each live session."""
+        with self._lock:
+            session = self._active(session_id)
+            participant = session.participants.get(user_id)
+            if participant is None or not participant.connected:
+                raise LiveTranslationError("Participant is not connected")
+            if participant.utterances >= 120:
+                raise LiveTranslationError("Participant utterance quota is exhausted")
+            participant.utterances += 1
 
     def detach(self, user_id: str, session_id: UUID) -> None:
         with self._lock:
