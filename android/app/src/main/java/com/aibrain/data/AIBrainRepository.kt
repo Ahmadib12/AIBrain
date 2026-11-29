@@ -1185,7 +1185,9 @@ class AIBrainRepository(
         val owner = accountProfile()["user"]?.jsonObject?.get("id")?.jsonPrimitive?.contentOrNull
             ?: throw IllegalStateException("Account owner identity is unavailable")
         val eventId = UUID.randomUUID().toString()
-        val issuedAt = java.time.Instant.now().toString()
+        val issuedAt = java.time.OffsetDateTime.now(java.time.ZoneOffset.UTC).format(
+            java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSSSSSxxx"),
+        )
         val payload = kotlinx.serialization.json.buildJsonObject {
             put("version", kotlinx.serialization.json.JsonPrimitive(1))
             put("owner_id", kotlinx.serialization.json.JsonPrimitive(owner))
