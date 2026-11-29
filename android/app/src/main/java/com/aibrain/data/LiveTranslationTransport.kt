@@ -13,8 +13,10 @@ import okhttp3.WebSocketListener
 import okio.ByteString
 import org.json.JSONObject
 import java.net.URI
+import java.nio.ByteBuffer
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 /** Two-party AGLI transport. Capture is started only by an explicit push-to-talk action. */
 class LiveTranslationTransport(
@@ -30,6 +32,7 @@ class LiveTranslationTransport(
     private val baseUri = URI(baseUrl.trimEnd('/') + "/")
     private val stopped = AtomicBoolean(false)
     private val capturing = AtomicBoolean(false)
+    private val clientSequence = AtomicLong(1)
     @Volatile private var socket: WebSocket? = null
     @Volatile private var recorder: AudioRecord? = null
     @Volatile private var captureThread: Thread? = null
@@ -69,6 +72,7 @@ class LiveTranslationTransport(
                     JSONObject()
                         .put("type", "start")
                         .put("audio_format", "pcm_s16le_16000_mono")
+                        .put("protocol_version", 1)
                         .toString(),
                 )
             }
@@ -77,6 +81,9 @@ class LiveTranslationTransport(
                 val event = runCatching { JSONObject(text) }.getOrNull() ?: return
                 when (event.optString("type")) {
                     "ready", "participant.connected" -> {
+                        if (event.has("next_client_sequence")) {
+                            clientSequence.set(event.optLong("next_client_sequence", 1L))
+                        }
                         ready = true
                         onStatus("Connected — ready for live translation")
                     }
@@ -147,7 +154,9 @@ class LiveTranslationTransport(
                         val count = audioRecord.read(buffer, 0, buffer.size)
                         if (count < 0) throw IllegalStateException("Microphone read failed")
                         if (count > 0 && capturing.get() && !stopped.get()) {
-                            val frame = ByteString.of(*buffer.copyOf(count))
+                            val sequence = clientSequence.getAndIncrement()
+                            val framed = ByteBuffer.allocate(8 + count).putLong(sequence).put(buffer, 0, count).array()
+                            val frame = ByteString.of(*framed)
                             if (socket?.send(frame) != true) {
                                 throw IllegalStateException("Live translation transport is unavailable")
                             }
@@ -173,7 +182,8 @@ class LiveTranslationTransport(
     fun stopUtterance() {
         if (!capturing.compareAndSet(true, false)) return
         stopCapture()
-        if (socket?.send("""{"type":"utterance.end"}""") != true) {
+        val sequence = clientSequence.getAndIncrement()
+        if (socket?.send(JSONObject().put("type", "utterance.end").put("sequence", sequence).toString()) != true) {
             fail(IllegalStateException("Could not finish the audio utterance"))
             return
         }
