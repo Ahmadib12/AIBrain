@@ -1,0 +1,94 @@
+# M25 — Shared AGLI Session Coordination Contract
+
+Status: Required implementation foundation; Redis adapter not yet implemented.
+Scope: Cross-process session lifecycle, transport routing, ordering, and cancellation.
+Related: [M25 AGLI Live Communication Translation](M25_AGLI_LIVE_TRANSLATION.md)
+
+## 1. Why this boundary is required
+
+The current `LiveTranslationSessionManager` is intentionally process-local. Its lock protects only one Python process; its participant queues and pipeline-task registry are also local. A Redis counter added only for sequence numbers, or Pub/Sub added only for notifications, would not make the session safe across workers.
+
+A supported multi-worker implementation must preserve the complete session invariant across every worker that can accept HTTP or WebSocket traffic. Until the complete contract is implemented and verified, production deployments must use one worker per live-session routing domain or explicitly configured sticky routing. A deployment must not advertise multi-worker AGLI support based on Redis availability alone.
+
+## 2. State ownership
+
+Redis is the authoritative coordination store for the live-session lifecycle. Workers may keep only ephemeral local transport handles and local provider tasks.
+
+Shared authoritative state includes:
+
+- Session owner, immutable language/provider selection, data classification, processing preference, status, creation time, and absolute expiry.
+- Participant identities, roles, explicit audio-consent state and timestamps, separate cloud-processing consent state and timestamps, and connection lease/fencing token.
+- Invitation-token digest and single-use consumption state. The raw invitation token is returned once to the creator and is never stored.
+- Monotonic client and server sequence cursors per participant.
+- Per-participant utterance quota counters.
+- Session generation/version used to fence stale workers and stale transport connections.
+- Terminal status/revocation marker and event sequence allocation state.
+
+Never persist raw audio, raw transcripts, synthesized audio, provider credentials, or the raw invitation token in Redis, logs, metrics, traces, or dead-letter records.
+
+## 3. Atomic operations
+
+The adapter must implement the following operations as Redis Lua scripts or equivalent single-slot atomic transactions. A read followed by an independent write is not sufficient.
+
+1. **Create:** enforce global and per-owner active-session capacity, allocate a unique session ID, write immutable configuration and creator consent, store only the invitation digest, and set TTL no later than the absolute session expiry.
+2. **Join:** verify active status and expiry, compare the invitation digest in constant time within the trusted server boundary, require separate participant audio consent and (when applicable) cloud consent, enforce the two-party limit, and consume the invitation exactly once. Two concurrent join attempts must not both succeed.
+3. **Attach:** acquire a participant connection lease using a fresh random fencing token; reject an unexpired competing lease. A reconnect may replace only an expired lease and must receive the current sequence cursors.
+4. **Detach:** compare the fencing token before releasing a lease. A stale worker must not detach a newer connection. Invalidate that connection's pending delivery cursor and publish a disconnect/cancellation signal.
+5. **Accept client frame:** atomically require the exact next positive sequence, active session, current participant lease, and valid consent; increment only on success. Reject duplicate, stale, skipped, and out-of-order frames.
+6. **Allocate server event:** atomically increment one shared sequence across JSON events, pings, and synthesized-audio frames. Terminal events must remain allocatable after the session becomes terminal, but no non-terminal payload may be emitted after revocation.
+7. **Publish peer event:** verify active status, peer consent, current peer lease, and bounded queue capacity atomically with enqueue. Queue saturation is a fail-closed backpressure error; never silently drop transcript/audio data.
+8. **Close/leave/revoke/expire:** atomically transition status once, revoke both participants' consent, invalidate leases, and append terminal notifications. Repeated terminal operations are idempotent.
+9. **Quota:** atomically increment the participant utterance count only while active, connected, and consented; reject after the fixed per-session quota.
+10. **Expiry/prune:** use Redis server time and bounded TTLs. Every operation must independently reject expired sessions; correctness must not depend on a background cleanup worker.
+
+## 4. Cross-worker event delivery and cancellation
+
+A worker-local `asyncio.Queue` cannot deliver to a participant connected to another worker. The shared implementation therefore needs a bounded cross-worker delivery mechanism with explicit acknowledgements and fencing.
+
+- Use Redis Streams (or another durable, bounded, consumer-aware mechanism) for ordered participant delivery. Do not rely on best-effort Pub/Sub as the sole transport for transcript/audio/control events.
+- Each participant has a bounded stream/queue with strict maximum length and a short expiry tied to the session. A full queue rejects the publish operation.
+- A transport consumes only events addressed to its current fencing token. Reconnect discards stale undelivered media/control events, retains monotonic sequence cursors, and resumes from a server-issued cursor.
+- Pub/Sub may be used as a wake-up hint, never as the source of truth. Consumers must recover missed wake-ups by reading the stream.
+- Cancellation and revocation use a shared terminal/cancellation record plus a wake-up signal. Every worker hosting a provider task for that session must observe the record and cancel its local tasks. Provider tasks remain local; their authorization to continue is governed by shared active status and consent.
+- A worker must re-check shared session status and participant consent before each provider stage and before publishing every output chunk. Redis unavailability means no new audio is accepted and no output is emitted.
+
+## 5. Redis operational and security requirements
+
+- Use a dedicated AGLI key prefix and a Redis Cluster hash tag so every key participating in one Lua transaction is in the same slot.
+- Require TLS-capable `rediss://` for remote Redis deployments; support explicit connection and operation timeouts.
+- Use bounded connection pools and health checks. Do not block the event loop with synchronous Redis network calls; use an async Redis client for async transport operations.
+- Fail closed on connection errors, script errors, malformed state, lease ambiguity, or version mismatch. Never fall back to a process-local manager while a deployment is configured for shared mode.
+- Apply Redis ACLs restricted to the AGLI key prefix and required commands/scripts. Do not expose Redis credentials to clients.
+- Avoid logging Redis keys containing user/session identifiers. Use opaque session IDs and keyed digests for sensitive lookup values.
+- Key TTL must be at least the session's remaining lifetime plus a small bounded terminal-delivery grace period, never an arbitrary shorter TTL. Terminal records and queues must still have a strict maximum lifetime.
+- Redis persistence/replication settings and failover behavior must be documented by deployment. A failover that can roll back accepted sequence counters is not safe unless the adapter fences the affected session and requires a fresh session.
+
+## 6. Application integration requirements
+
+- Keep the existing process-local manager for development and explicitly single-worker deployments.
+- Introduce a narrow session-coordination interface and make the API/WebSocket layer depend on that interface, not on Redis implementation details.
+- Select the shared implementation only through explicit deployment configuration. Validate all required Redis settings at startup.
+- Do not instantiate a process-local manager in shared mode if Redis is missing or unhealthy.
+- Keep local provider task tracking separate from shared session state, but subscribe each worker to shared cancellation signals for sessions with local active tasks.
+- Ensure account/session revocation can enumerate or index all active sessions for an owner across workers and atomically close them.
+- Preserve current API contracts and protocol v1 sequencing semantics. Any incompatible wire change requires an explicit protocol version increment.
+- Keep process-local mode's limitations visible in health/capability metadata so operators cannot mistake it for a horizontally scalable deployment.
+
+## 7. Required acceptance evidence before multi-worker support
+
+The adapter is not complete until the following are tested against real Redis and at least two independent application processes:
+
+- Concurrent invitation redemption: exactly one join succeeds.
+- Concurrent attach: at most one live lease per participant.
+- Stale worker detach cannot disconnect a newer transport.
+- Client and server sequence allocation remains strictly monotonic across workers and reconnects.
+- Peer event delivery reaches a participant connected to a different worker, in order, without replay after reconnect.
+- Queue saturation fails closed without silent payload loss.
+- Leave, close, expiry, logout, and account revocation cancel provider tasks on every worker.
+- Redis outage during every lifecycle operation fails closed; recovery does not reset consent, session status, or sequence cursors.
+- Expiry is enforced using shared time and bounded TTLs.
+- No raw audio/transcript/invitation token appears in Redis keys, values, logs, or metrics.
+- Cluster-slot behavior, failover, and persistence rollback are exercised.
+- Load tests establish bounded memory, queue depth, Redis operations, and provider task counts.
+
+Until these gates have evidence, the documented multi-worker limitation remains in force. Authoring this contract does not claim that a Redis adapter or multi-worker support exists.
