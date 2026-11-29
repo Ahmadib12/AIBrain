@@ -204,9 +204,8 @@ object AutomationKeyEnvelopeCrypto {
             recipientDeviceId.isNotBlank())
         require(collection.matches(Regex("[a-z][a-z0-9_-]{1,63}")))
         require(epoch > 0)
-        require(senderDeviceId != recipientDeviceId) {
-            "Key envelopes must target a different enrolled device"
-        }
+        // Self-envelopes are required so the server can prove that every
+        // active registered device, including the rotating device, has the epoch.
     }
 
     private fun sha256Hex(value: ByteArray): String =
