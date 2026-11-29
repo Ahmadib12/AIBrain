@@ -172,7 +172,17 @@ class VoiceTransport(
                     while (!stopped.get()) {
                         val count = audio.read(buffer, 0, buffer.size)
                         if (count > 0 && !stopped.get()) {
-                            socket?.send(ByteString.of(*buffer.copyOf(count)))
+                            val activeSocket = socket ?: break
+                            if (activeSocket.queueSize() > 512L * 1024L) {
+                                onError("Voice network is too slow; capture was stopped to bound memory")
+                                cancel()
+                                break
+                            }
+                            if (!activeSocket.send(ByteString.of(*buffer.copyOf(count)))) {
+                                onError("Voice transport is no longer accepting audio")
+                                cancel()
+                                break
+                            }
                         }
                     }
                 } catch (failure: Throwable) {
