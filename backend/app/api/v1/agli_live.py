@@ -376,7 +376,9 @@ async def live_translation_stream(websocket: WebSocket, session_id: UUID) -> Non
             "protocol_version": 1,
             "event_sequence": ready_sequence,
             "next_client_sequence": attachment.next_client_sequence,
-            "next_server_event_sequence": attachment.next_server_event_sequence,
+            # The ready/waiting frame itself consumed ready_sequence. Resume
+            # after it, not at the pre-handshake attachment cursor.
+            "next_server_event_sequence": ready_sequence + 1,
         })
 
         coordinator = LiveTranslationCoordinator(
