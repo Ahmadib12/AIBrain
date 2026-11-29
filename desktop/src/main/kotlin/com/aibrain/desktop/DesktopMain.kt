@@ -1456,9 +1456,7 @@ private class DesktopWindow : JFrame("AIBrain") {
                     val records = client.restoreAutomationKeyRecoveryBackup(
                         deviceToken, ownerId, version, phrase.copyOf(),
                     )
-                    val collectionKeyStore = DesktopAutomationCollectionKeyStore(
-                        Path.of(System.getProperty("user.home"), ".aibrain", "collection-keys.enc"),
-                    )
+                    val collectionKeyStore = DesktopAutomationCollectionKeyStore.forOwner(ownerId)
                     records.forEach { record ->
                         val key = java.util.Base64.getDecoder().decode(record.key_b64)
                         try {
