@@ -304,6 +304,13 @@ interface AIBrainApi {
         @Query("after_epoch") afterEpoch: Long = 0,
     ): JsonObject
 
+    @GET("/api/v1/automation/sync/key-rotation/{collection}/{epoch}")
+    suspend fun automationKeyRotationStatus(
+        @Header("Authorization") authorization: String,
+        @Path("collection") collection: String,
+        @Path("epoch") epoch: Long,
+    ): JsonObject
+
     @PUT("/api/v1/automation/sync")
     suspend fun syncAutomationState(
         @Header("Authorization") authorization: String,
