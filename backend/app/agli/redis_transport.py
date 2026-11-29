@@ -18,7 +18,7 @@ from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
 from backend.app.agli.live_sessions import (
-    LiveParticipantRole, LiveTranslationCreate, LiveTranslationError,
+    AsyncLiveTranslationLifecycleStore, LiveParticipantRole, LiveTranslationCreate, LiveTranslationError,
     LiveTranslationJoin, LiveTranslationRuntime, LiveTranslationSnapshot,
     LiveTranslationStatus,
 )
@@ -465,7 +465,7 @@ class RedisAGLILeaseStore:
         return int(result[1])
 
 
-class RedisLiveTranslationLifecycleAdapter:
+class RedisLiveTranslationLifecycleAdapter(AsyncLiveTranslationLifecycleStore):
     """Async Redis lifecycle adapter; not yet wired into synchronous route composition."""
 
     def __init__(self, store: RedisAGLILeaseStore) -> None:
