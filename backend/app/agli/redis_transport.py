@@ -22,7 +22,7 @@ from backend.app.agli.live_sessions import (
     LiveTranslationJoin, LiveTranslationRuntime, LiveTranslationSnapshot,
     LiveTranslationStatus,
 )
-from backend.app.agli.contracts import ProcessingPreference
+from backend.app.agli.contracts import DataClassification, ProcessingPreference
 
 
 
@@ -549,7 +549,7 @@ class RedisLiveTranslationLifecycleAdapter:
             translation_engine_id=state["translation_engine_id"],
             speech_provider_id=state["source_speech_provider_id"] if source_side else state["target_speech_provider_id"],
             synthesis_provider_id=state["target_synthesis_provider_id"] if source_side else state["source_synthesis_provider_id"],
-            data_classification=state["data_classification"],
+            data_classification=DataClassification(state["data_classification"]),
             processing_preference=ProcessingPreference(state["processing_preference"]),
         )
 
