@@ -25,6 +25,7 @@ private class DesktopWindow : JFrame("AIBrain") {
     private var api: AIBrainApiClient? = null
     private var token: String? = null
     @Volatile private var sending = false
+    @Volatile private var sessionEpoch = 0L
     // Short-lived conversation context; never persisted with the session token.
     private val conversation = mutableListOf<Pair<String, String>>()
 
@@ -130,6 +131,7 @@ private class DesktopWindow : JFrame("AIBrain") {
                 accountPassword.fill('\u0000')
                 vaultPassword.fill('\u0000')
                 SwingUtilities.invokeLater {
+                    sessionEpoch++
                     api = client; token = newToken; status.text = "Signed in"
                     password.text = ""; vaultPassphrase.text = ""
                     loadProviders()
@@ -149,6 +151,7 @@ private class DesktopWindow : JFrame("AIBrain") {
         try {
             val saved = vault.load(vaultPassword) ?: error("No saved session exists")
             val client = AIBrainApiClient(baseUrl.text)
+            sessionEpoch++
             token = saved; api = client
             vaultPassphrase.text = ""
             status.text = "Saved session unlocked"
@@ -766,19 +769,24 @@ private class DesktopWindow : JFrame("AIBrain") {
         val requestMessages = (conversation + ("user" to message)).takeLast(12)
         transcript.append("\nYou: $message\nAIBrain: ")
         val selectedProvider = provider.selectedItem?.toString()?.takeIf { it != "Automatic" }
+        val requestEpoch = sessionEpoch
         Thread {
             val answer = StringBuilder()
             try {
                 client.streamChat(currentToken, requestMessages, selectedProvider) { chunk ->
                     answer.append(chunk)
-                    SwingUtilities.invokeLater { transcript.append(chunk) }
+                    SwingUtilities.invokeLater {
+                        if (sessionEpoch == requestEpoch && token == currentToken) transcript.append(chunk)
+                    }
                 }
                 if (answer.isEmpty()) throw IllegalStateException("The AI stream completed without a response")
-                conversation.clear()
-                conversation.addAll(requestMessages)
-                conversation.add("assistant" to answer.toString())
-                while (conversation.size > 12) conversation.removeAt(0)
-                SwingUtilities.invokeLater { transcript.append("\n") }
+                if (sessionEpoch == requestEpoch && token == currentToken) {
+                    conversation.clear()
+                    conversation.addAll(requestMessages)
+                    conversation.add("assistant" to answer.toString())
+                    while (conversation.size > 12) conversation.removeAt(0)
+                    SwingUtilities.invokeLater { if (sessionEpoch == requestEpoch) transcript.append("\n") }
+                }
             } catch (error: Throwable) {
                 if (error is SessionExpiredException) {
                     token = null
@@ -787,16 +795,24 @@ private class DesktopWindow : JFrame("AIBrain") {
                     SwingUtilities.invokeLater { status.text = "Session expired; sign in again" }
                 }
                 SwingUtilities.invokeLater {
-                    transcript.append("\n[Response interrupted; this turn was not saved to conversation context.]\n")
-                    showError(error)
+                    if (sessionEpoch == requestEpoch) {
+                        transcript.append("\n[Response interrupted; this turn was not saved to conversation context.]\n")
+                        showError(error)
+                    }
+                }
+            } finally {
+                SwingUtilities.invokeLater {
+                    if (sessionEpoch == requestEpoch) sending = false
                 }
             }
         }.start()
     }
 
     private fun logout() {
+        sessionEpoch++
+        sending = false
         val currentToken = token
-        val client = api
+/        val client = api
         try {
             if (currentToken != null && client != null) client.logout(currentToken)
             status.text = "Signed out; server revocation confirmed"
