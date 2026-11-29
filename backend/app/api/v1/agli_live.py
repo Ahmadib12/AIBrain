@@ -78,14 +78,16 @@ def _validate_pipeline_selection(state, request: LiveTranslationCreate) -> None:
         )
 
     languages = {value.lower() for value in profile.supported_languages}
+    source_base = request.source_language.split("-")[0]
+    target_base = request.target_language.split("-")[0]
     if profile.supported_language_pairs:
         pairs = {
             (pair.source_language.lower(), pair.target_language.lower())
             for pair in profile.supported_language_pairs
         }
         required_pairs = {
-            (request.source_language, request.target_language),
-            (request.target_language, request.source_language),
+            (source_base, target_base),
+            (target_base, source_base),
         }
         if not required_pairs.issubset(pairs):
             raise HTTPException(
@@ -95,10 +97,7 @@ def _validate_pipeline_selection(state, request: LiveTranslationCreate) -> None:
                     "message": "The selected engine must support both translation directions",
                 },
             )
-    elif not {
-        request.source_language,
-        request.target_language,
-    }.issubset(languages):
+    elif not {source_base, target_base}.issubset(languages):
         raise HTTPException(
             status_code=422,
             detail={
