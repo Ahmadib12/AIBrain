@@ -503,3 +503,26 @@ erasure review, and dedicated acceptance verification remain open.
   device-bound session, attest the X25519 key, list enrolled devices, revoke
   selected devices, and restore collection keys from the newest encrypted
   recovery archive using the owner-held passphrase.
+
+
+## M26 implementation follow-through — client controls and lifecycle cleanup
+
+The following implementation work extends the foundations above:
+
+- Android now exposes owner-scoped workflow listing, scheduled-run listing, explicit activate/pause/archive controls, owner review, and a Personal automation screen. The screen creates a bounded one-node typed DAG as a draft, requires a separate activation action, lets the owner accept/reject due proposals, prepares immutable step intents, and creates ordinary gateway authorization requests for eligible steps.
+- Desktop now exposes the same workflow/run API operations and a Personal automation workspace for draft creation, activation/pause/archive, scheduled-run review, step preparation, and optional gateway authorization-request creation.
+- A background reconciliation worker periodically projects the authoritative tool-request ledger onto accepted prepared workflow steps. It can advance dependency gates only from definitive completed results. It does not authorize, dispatch, retry, or resolve outcome_unknown; normal gateway/passkey and provider reconciliation remain authoritative.
+- Account deletion now explicitly erases M26 workflow definitions/graphs/runs/step intents, proposals, trigger consent/events, sync ciphertext/history, device encryption identities, key envelopes, recovery archives, and rotation intents after account tombstoning and before device deletion. Immutable-event deletion guards therefore remain intact for normal operation and allow erasure only in the account-deletion lifecycle.
+
+## M26 status boundary after this follow-through
+
+Implemented foundations are not the same as M26 acceptance completion. The following work remains deliberately open:
+
+1. **M26B execution:** the new worker only reconciles. Workflow step dispatch is still not connected to a lease/fencing-controlled runner. Stable per-step workflow keys are not yet propagated as provider-enforced idempotency keys through the registered external provider contract. Provider execution, compensation and automatic retry remain disabled; unknown outcomes must be resolved by the existing tool reconciliation path.
+2. **M26C review UX:** coordinator-backed proposals are available through the backend route, but Android/Desktop do not yet provide a complete coordinator-plan-to-typed-graph mapping/review experience. Provider identity attestations are not inferred from planner labels.
+3. **M26D trigger lifecycle:** signed source events are authenticated and stored, but accepted trigger events do not yet create workflow review proposals. Calendar and integration provider verifiers remain unregistered until concrete provider-specific signature, replay, credential-rotation and revocation adapters are configured. No generic webhook trust is assumed.
+4. **M26E collection integration:** Android/Desktop implement encrypted collection primitives and recovery/rotation APIs, but a background sync coordinator is not yet bound to every real AIBrain memory/settings/conversation collection. Conflict snapshots require explicit owner review; there is no automatic merge.
+5. **Recovery UX:** backup restore exists, but recovery phrase confirmation/export and recovery-phrase lifecycle UX still need product-level completion.
+6. **Acceptance evidence:** all backend tests, Android/Desktop builds, cryptographic interoperability checks, migration checks, emulator/device tests, multi-device recovery/revocation scenarios and CI acceptance remain deferred by explicit project direction. No test/build/CI pass is claimed.
+
+All of this remains M26. Do not start M27 until the remaining implementation and later acceptance gates are closed.
