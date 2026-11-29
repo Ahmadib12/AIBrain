@@ -27,6 +27,23 @@ interface AIBrainApi {
     @POST("/api/v1/auth/logout")
     suspend fun logout(@Header("Authorization") authorization: String)
 
+    @GET("/api/v1/auth/sessions")
+    suspend fun sessions(
+        @Header("Authorization") authorization: String,
+    ): List<Map<String, JsonElement>>
+
+    @DELETE("/api/v1/auth/sessions/{sessionRef}")
+    suspend fun revokeSession(
+        @Header("Authorization") authorization: String,
+        @Path("sessionRef") sessionRef: String,
+    ): Map<String, JsonElement>
+
+    @GET("/api/v1/auth/security-events")
+    suspend fun sessionSecurityEvents(
+        @Header("Authorization") authorization: String,
+        @Query("limit") limit: Int = 50,
+    ): List<Map<String, JsonElement>>
+
     @POST("/api/v1/providers/chat")
     suspend fun chat(
         @Header("Authorization") authorization: String,
