@@ -120,6 +120,7 @@ Registering a language does not claim that translation, speech recognition, or s
 - Android client foundation exists; desktop client is not yet implemented
 - No real local-model runtime
 - No real tool implementations with consequential side effects
+- Android chat transcript is encrypted and local-only; server-side conversation synchronization is not implemented
 - No complete distributed synchronization system
 
 ## Implemented foundations beyond the original milestones
