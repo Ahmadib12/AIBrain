@@ -1,0 +1,61 @@
+# M23 — Advanced Voice Intelligence
+
+## Objective
+
+Deliver provider-neutral, consent-first voice conversations for AIBrain across Android and desktop. Voice is an input/output modality for the existing assistant, not a separate assistant and not a provider wrapper.
+
+## Non-negotiable architecture rules
+
+1. Orchestration remains authoritative. Speech recognition produces untrusted user input and must enter the existing intelligence path; it never calls tools directly.
+2. Authorization remains server-side. Voice cannot bypass tool policy, passkey approval, execution claims, or consequential-action confirmation.
+3. Microphone capture and memory use require explicit, separately scoped consent. Consent is revocable.
+4. No background microphone capture, hidden hotword service, or persistent audio/transcript retention by default.
+5. The initial session registry stores metadata only. It does not store audio buffers, transcripts, bearer tokens, or provider credentials.
+6. STT, TTS, streaming, interruption, and local processing are independently declared capabilities. Registration is not proof of runtime availability.
+7. Missing capability, consent, ownership, authentication, or bounded capacity fails closed.
+8. Closing/revoking a session must cancel capture, transcription, synthesis, and streaming; late events from stale sessions are discarded.
+9. Voice identity is not an authentication factor in M23.
+10. Audio transport must use authenticated TLS/WebSocket or platform-native secure channels; raw audio never belongs in URLs or logs.
+
+## M23 workstreams
+
+- M23A: domain contracts, session lifecycle, consent and ownership invariants.
+- M23B: speech provider protocols and capability registry, including deterministic fakes.
+- M23C: authenticated voice session API and bounded streaming event transport.
+- M23D: speech-to-text and text-to-speech adapters (local-first interface; cloud adapters optional).
+- M23E: turn manager, interruption/cancellation, backpressure, and orchestration integration.
+- M23F: Android and desktop push-to-talk clients; continuous conversation only after platform acceptance.
+- M23G: privacy controls, observability without audio content, accessibility, and operational hardening.
+
+## Initial implementation boundary
+
+The first slice introduces metadata-only Pydantic contracts and a process-local, bounded, thread-safe session lifecycle manager. It requires explicit audio consent, enforces owner scoping and monotonic TTL expiry, and supports owner-wide revocation. It does not yet capture audio, transcribe speech, synthesize audio, persist sessions, or expose public API routes.
+
+## Security and privacy acceptance criteria
+
+- No microphone activation before explicit user action and consent.
+- Audio and transcript contents excluded from logs, analytics, crash reports, and default persistence.
+- Credentials rejected from recognized text/event metadata.
+- Session ownership checked on every operation.
+- Session TTL and global capacity bounded.
+- Logout/account revocation closes active voice sessions.
+- Memory context is used only when the user explicitly enables it and active memory consent is independently verified by the existing memory subsystem.
+- Recognized speech is untrusted and cannot elevate authorization.
+- Tool actions require the existing server-side authorization lifecycle.
+- Interruption and cancellation prevent late audio/text from leaking into a subsequent turn.
+- Provider failures/timeouts return sanitized errors and never trigger unsafe fallback behavior.
+
+## Verification gates
+
+- Unit tests for consent, ownership, expiry, capacity, revocation, event schema, and sensitive-content rejection.
+- API tests for authentication, user isolation, rate limits, cancellation, and session revocation.
+- Provider contract/conformance tests with deterministic fakes.
+- Android and desktop tests for explicit capture, permission denial, mute/stop, interruption, logout, and lifecycle cleanup.
+- Real-device microphone/speaker tests across supported platforms.
+- No M23 completion claim until required platform and privacy gates pass.
+
+## Status
+
+- Branch: feat/m23-voice-intelligence (based on feat/m22-desktop-client).
+- Implemented first slice: voice contracts and metadata-only session manager.
+- Not implemented yet: audio capture, STT/TTS adapters, real-time transport, authenticated API routes, UI, and device acceptance.
