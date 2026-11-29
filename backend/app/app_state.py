@@ -232,16 +232,17 @@ class AppState:
             settings = get_settings()
         if settings.agli_live_backend != "redis":
             return
-        from redis.asyncio import Redis
-
-        client = Redis.from_url(
-            settings.agli_live_redis_url.get_secret_value(),
-            decode_responses=True,
-            socket_connect_timeout=settings.agli_live_redis_timeout_seconds,
-            socket_timeout=settings.agli_live_redis_timeout_seconds,
-            health_check_interval=30,
-        )
+        client = None
         try:
+            from redis.asyncio import Redis
+
+            client = Redis.from_url(
+                settings.agli_live_redis_url.get_secret_value(),
+                decode_responses=True,
+                socket_connect_timeout=settings.agli_live_redis_timeout_seconds,
+                socket_timeout=settings.agli_live_redis_timeout_seconds,
+                health_check_interval=30,
+            )
             await client.ping()
             store = RedisAGLILeaseStore(
                 client,
@@ -254,7 +255,8 @@ class AppState:
             transport = RedisAsyncLiveTranslationTransportAdapter(store, lifecycle)
             cancellation = RedisAGLICancellationHub(store)
         except Exception:
-            await client.aclose()
+            if client is not None:
+                await client.aclose()
             self._agli_live_started = False
             raise
         self._agli_live_redis = client
