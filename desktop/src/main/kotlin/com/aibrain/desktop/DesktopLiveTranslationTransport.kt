@@ -147,7 +147,7 @@ class DesktopLiveTranslationTransport(
         captureThread = null
         thread?.interrupt()
         if (thread != null && thread !== Thread.currentThread()) {
-            runCatching { thread.join(1_000) }
+            runCatching { thread.join(5_000) }
         }
     }
 
