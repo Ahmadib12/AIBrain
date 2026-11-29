@@ -64,6 +64,7 @@ from backend.app.tools.integration_runtime import (
     ReadOnlyIntegrationRuntime,
 )
 from backend.app.tools.integration_orchestrator import IntegrationAgentRunOrchestrator
+from backend.app.tools.provider_health import ProviderHealthRegistry
 from backend.app.voice.session import VoiceSessionManager
 from backend.app.voice.registry import VoiceProviderRegistry
 
@@ -215,6 +216,8 @@ class AppState:
         )
         self.integrations = IntegrationRegistry()
         self.integration_adapters = IntegrationAdapterRegistry()
+        # Provider health is operational telemetry only; it never authorizes execution.
+        self.provider_health = ProviderHealthRegistry()
         self.integration_runtime = ReadOnlyIntegrationRuntime(
             manifests=self.integrations,
             adapters=self.integration_adapters,
