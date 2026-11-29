@@ -3808,6 +3808,243 @@ MIGRATIONS: tuple[PostgresMigration, ...] = (
     ),
     PostgresMigration(
         version=50,
+        name="m26_workflow_core_and_execution_leases",
+        sql="""
+        CREATE TABLE automation_workflows (
+            id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 120),
+            description TEXT NOT NULL DEFAULT '',
+            trigger_type TEXT NOT NULL CHECK (trigger_type IN ('interval','once')),
+            trigger_json TEXT NOT NULL CHECK (trigger_json::jsonb IS NOT NULL),
+            steps_json TEXT NOT NULL CHECK (steps_json::jsonb IS NOT NULL),
+            status TEXT NOT NULL CHECK (status IN ('draft','active','paused','archived')),
+            next_run_at TEXT,
+            last_run_at TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            UNIQUE(user_id,id)
+        );
+        CREATE INDEX idx_automation_workflows_due
+            ON automation_workflows(status,next_run_at);
+        CREATE INDEX idx_automation_workflows_owner
+            ON automation_workflows(user_id,created_at,id);
+
+        CREATE TABLE automation_runs (
+            id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            workflow_id TEXT NOT NULL,
+            scheduled_for TEXT NOT NULL,
+            steps_snapshot_json TEXT NOT NULL
+                CHECK (steps_snapshot_json::jsonb IS NOT NULL),
+            status TEXT NOT NULL CHECK (status IN
+                ('pending_review','accepted','rejected','cancelled')),
+            review_reason TEXT,
+            created_at TEXT NOT NULL,
+            reviewed_at TEXT,
+            FOREIGN KEY(user_id,workflow_id)
+                REFERENCES automation_workflows(user_id,id) ON DELETE CASCADE,
+            UNIQUE(user_id,id),
+            UNIQUE(workflow_id,scheduled_for)
+        );
+        CREATE INDEX idx_automation_runs_owner
+            ON automation_runs(user_id,status,created_at,id);
+
+        CREATE TABLE automation_events (
+            id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            workflow_id TEXT NOT NULL,
+            run_id TEXT,
+            event_type TEXT NOT NULL,
+            details_json TEXT NOT NULL CHECK (details_json::jsonb IS NOT NULL),
+            created_at TEXT NOT NULL,
+            FOREIGN KEY(user_id,workflow_id)
+                REFERENCES automation_workflows(user_id,id) ON DELETE CASCADE,
+            FOREIGN KEY(run_id) REFERENCES automation_runs(id) ON DELETE CASCADE
+        );
+        CREATE INDEX idx_automation_events_owner
+            ON automation_events(user_id,workflow_id,created_at,id);
+
+        CREATE FUNCTION aibrain_validate_automation_workflow_immutable_fields()
+        RETURNS trigger LANGUAGE plpgsql AS $
+        BEGIN
+            IF NEW.id IS DISTINCT FROM OLD.id
+               OR NEW.user_id IS DISTINCT FROM OLD.user_id
+               OR NEW.name IS DISTINCT FROM OLD.name
+               OR NEW.description IS DISTINCT FROM OLD.description
+               OR NEW.trigger_type IS DISTINCT FROM OLD.trigger_type
+               OR NEW.trigger_json IS DISTINCT FROM OLD.trigger_json
+               OR NEW.steps_json IS DISTINCT FROM OLD.steps_json
+               OR NEW.created_at IS DISTINCT FROM OLD.created_at THEN
+                RAISE EXCEPTION 'automation workflow definition is immutable'
+                    USING ERRCODE='23514';
+            END IF;
+            RETURN NEW;
+        END;
+        $;
+        CREATE TRIGGER prevent_automation_workflow_definition_mutation
+            BEFORE UPDATE ON automation_workflows
+            FOR EACH ROW EXECUTE FUNCTION aibrain_validate_automation_workflow_immutable_fields();
+
+        CREATE FUNCTION aibrain_validate_automation_run_immutable_fields()
+        RETURNS trigger LANGUAGE plpgsql AS $
+        BEGIN
+            IF NEW.id IS DISTINCT FROM OLD.id
+               OR NEW.user_id IS DISTINCT FROM OLD.user_id
+               OR NEW.workflow_id IS DISTINCT FROM OLD.workflow_id
+               OR NEW.scheduled_for IS DISTINCT FROM OLD.scheduled_for
+               OR NEW.steps_snapshot_json IS DISTINCT FROM OLD.steps_snapshot_json
+               OR NEW.created_at IS DISTINCT FROM OLD.created_at THEN
+                RAISE EXCEPTION 'automation run snapshot is immutable'
+                    USING ERRCODE='23514';
+            END IF;
+            RETURN NEW;
+        END;
+        $;
+        CREATE TRIGGER prevent_automation_run_snapshot_mutation
+            BEFORE UPDATE ON automation_runs
+            FOR EACH ROW EXECUTE FUNCTION aibrain_validate_automation_run_immutable_fields();
+
+        CREATE FUNCTION aibrain_reject_automation_event_mutation()
+        RETURNS trigger LANGUAGE plpgsql AS $
+        BEGIN
+            RAISE EXCEPTION 'automation events are immutable'
+                USING ERRCODE='23514';
+        END;
+        $;
+        CREATE TRIGGER prevent_automation_event_update
+            BEFORE UPDATE ON automation_events
+            FOR EACH ROW EXECUTE FUNCTION aibrain_reject_automation_event_mutation();
+        CREATE TRIGGER prevent_automation_event_delete
+            BEFORE DELETE ON automation_events
+            FOR EACH ROW EXECUTE FUNCTION aibrain_reject_automation_event_mutation();
+
+        CREATE TABLE automation_workflow_graphs (
+            workflow_id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            graph_json TEXT NOT NULL CHECK (graph_json::jsonb IS NOT NULL),
+            graph_digest TEXT NOT NULL CHECK (length(graph_digest)=64),
+            created_at TEXT NOT NULL,
+            FOREIGN KEY(user_id,workflow_id)
+                REFERENCES automation_workflows(user_id,id) ON DELETE CASCADE
+        );
+        CREATE FUNCTION aibrain_reject_automation_graph_mutation()
+        RETURNS trigger LANGUAGE plpgsql AS $
+        BEGIN
+            RAISE EXCEPTION 'automation action graphs are immutable'
+                USING ERRCODE='23514';
+        END;
+        $;
+        CREATE TRIGGER prevent_automation_graph_update
+            BEFORE UPDATE ON automation_workflow_graphs
+            FOR EACH ROW EXECUTE FUNCTION aibrain_reject_automation_graph_mutation();
+        CREATE TRIGGER prevent_automation_graph_delete
+            BEFORE DELETE ON automation_workflow_graphs
+            FOR EACH ROW EXECUTE FUNCTION aibrain_reject_automation_graph_mutation();
+
+        CREATE TABLE automation_run_steps (
+            id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            run_id TEXT NOT NULL,
+            node_id TEXT NOT NULL,
+            tool_id TEXT NOT NULL,
+            arguments_json TEXT NOT NULL CHECK (arguments_json::jsonb IS NOT NULL),
+            dependencies_json TEXT NOT NULL CHECK (dependencies_json::jsonb IS NOT NULL),
+            idempotency_key TEXT NOT NULL UNIQUE,
+            timeout_seconds INTEGER NOT NULL CHECK (timeout_seconds BETWEEN 1 AND 3600),
+            deadline_at TEXT,
+            compensation_json TEXT
+                CHECK (compensation_json IS NULL OR compensation_json::jsonb IS NOT NULL),
+            status TEXT NOT NULL CHECK (status IN
+                ('awaiting_authorization','ready','running','outcome_unknown',
+                 'completed','failed','cancelled','blocked')),
+            tool_request_id TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            FOREIGN KEY(user_id,run_id)
+                REFERENCES automation_runs(user_id,id) ON DELETE CASCADE,
+            UNIQUE(run_id,node_id)
+        );
+        CREATE INDEX idx_automation_run_steps_owner_run
+            ON automation_run_steps(user_id,run_id,created_at);
+
+        CREATE FUNCTION aibrain_validate_automation_run_step_definition()
+        RETURNS trigger LANGUAGE plpgsql AS $
+        BEGIN
+            IF NEW.id IS DISTINCT FROM OLD.id
+               OR NEW.user_id IS DISTINCT FROM OLD.user_id
+               OR NEW.run_id IS DISTINCT FROM OLD.run_id
+               OR NEW.node_id IS DISTINCT FROM OLD.node_id
+               OR NEW.tool_id IS DISTINCT FROM OLD.tool_id
+               OR NEW.arguments_json IS DISTINCT FROM OLD.arguments_json
+               OR NEW.dependencies_json IS DISTINCT FROM OLD.dependencies_json
+               OR NEW.idempotency_key IS DISTINCT FROM OLD.idempotency_key
+               OR NEW.timeout_seconds IS DISTINCT FROM OLD.timeout_seconds
+               OR NEW.deadline_at IS DISTINCT FROM OLD.deadline_at
+               OR NEW.compensation_json IS DISTINCT FROM OLD.compensation_json
+               OR NEW.created_at IS DISTINCT FROM OLD.created_at THEN
+                RAISE EXCEPTION 'automation run step definitions are immutable'
+                    USING ERRCODE='23514';
+            END IF;
+            RETURN NEW;
+        END;
+        $;
+        CREATE TRIGGER prevent_automation_run_step_definition_mutation
+            BEFORE UPDATE ON automation_run_steps
+            FOR EACH ROW EXECUTE FUNCTION aibrain_validate_automation_run_step_definition();
+
+        CREATE TABLE automation_step_execution_leases (
+            user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            run_id TEXT NOT NULL,
+            node_id TEXT NOT NULL,
+            worker_id TEXT,
+            fencing_token BIGINT NOT NULL DEFAULT 0 CHECK (fencing_token >= 0),
+            lease_until TEXT,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY(user_id,run_id,node_id),
+            FOREIGN KEY(run_id,node_id)
+                REFERENCES automation_run_steps(run_id,node_id) ON DELETE CASCADE,
+            CHECK ((worker_id IS NULL AND lease_until IS NULL)
+                OR (worker_id IS NOT NULL AND lease_until IS NOT NULL))
+        );
+        CREATE INDEX idx_automation_step_leases_expiry
+            ON automation_step_execution_leases(lease_until);
+        CREATE FUNCTION aibrain_validate_automation_step_lease_owner()
+        RETURNS trigger LANGUAGE plpgsql AS $
+        BEGIN
+            IF NOT EXISTS (
+                SELECT 1 FROM automation_run_steps s
+                WHERE s.user_id=NEW.user_id AND s.run_id=NEW.run_id
+                  AND s.node_id=NEW.node_id
+            ) THEN
+                RAISE EXCEPTION 'automation step lease owner does not match step owner'
+                    USING ERRCODE='23514';
+            END IF;
+            RETURN NEW;
+        END;
+        $;
+        CREATE TRIGGER validate_automation_step_lease_owner
+            BEFORE INSERT ON automation_step_execution_leases
+            FOR EACH ROW EXECUTE FUNCTION aibrain_validate_automation_step_lease_owner();
+        CREATE FUNCTION aibrain_reject_automation_step_lease_identity_mutation()
+        RETURNS trigger LANGUAGE plpgsql AS $
+        BEGIN
+            IF NEW.user_id IS DISTINCT FROM OLD.user_id
+               OR NEW.run_id IS DISTINCT FROM OLD.run_id
+               OR NEW.node_id IS DISTINCT FROM OLD.node_id THEN
+                RAISE EXCEPTION 'automation execution lease identity is immutable'
+                    USING ERRCODE='23514';
+            END IF;
+            RETURN NEW;
+        END;
+        $;
+        CREATE TRIGGER prevent_automation_step_lease_identity_mutation
+            BEFORE UPDATE ON automation_step_execution_leases
+            FOR EACH ROW EXECUTE FUNCTION aibrain_reject_automation_step_lease_identity_mutation();
+        """,
+    ),
+    PostgresMigration(
+        version=51,
         name="m26_workflow_execution_attempt_recovery",
         sql="""
         CREATE TABLE automation_execution_attempts (
