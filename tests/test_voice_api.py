@@ -33,7 +33,7 @@ def test_voice_session_api_enforces_memory_consent(
         json={"explicit_audio_consent": True, "use_memory": True},
     )
     assert response.status_code == 403
-    assert response.json()["detail"]["code"] == "VOICE_MEMORY_CONSENT_REQUIRED"
+    assert response.json()["error"]["code"] == "VOICE_MEMORY_CONSENT_REQUIRED"
 
 
 def test_voice_session_api_create_get_close(
