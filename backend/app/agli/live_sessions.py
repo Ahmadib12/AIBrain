@@ -247,6 +247,7 @@ class AsyncLiveTranslationTransportCoordinator(Protocol):
     async def publish_to_peer(self, user_id: str, session_id: UUID, event: dict, connection_token: str) -> None: ...
     async def next_server_sequence(self, user_id: str, session_id: UUID, connection_token: str) -> int: ...
     async def receive_event(self, user_id: str, session_id: UUID, connection_token: str, timeout: float) -> dict: ...
+    async def acknowledge_event(self, user_id: str, session_id: UUID, connection_token: str, event_id: str) -> None: ...
 
 
 class InMemoryAsyncLiveTranslationTransportAdapter:
@@ -281,6 +282,10 @@ class InMemoryAsyncLiveTranslationTransportAdapter:
 
     async def receive_event(self, user_id: str, session_id: UUID, connection_token: str, timeout: float) -> dict:
         return await self._manager.receive_event(user_id, session_id, connection_token, timeout)
+
+    async def acknowledge_event(self, user_id: str, session_id: UUID, connection_token: str, event_id: str) -> None:
+        # Local queues do not require an acknowledgement handshake.
+        return None
 
 
 class AsyncLiveTranslationLifecycleStore(Protocol):
