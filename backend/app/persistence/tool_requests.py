@@ -345,8 +345,7 @@ class ToolRequestRepository:
             or isinstance(token, bool) or not isinstance(token, int) or token < 1
         ):
             raise PermissionError("Workflow execution fence is invalid")
-        lease = connection.execute(
-            """
+        fence_sql = """
             SELECT s.tool_request_id, r.status AS run_status, l.worker_id,
                    l.fencing_token, l.lease_until
             FROM automation_run_steps AS s
@@ -356,8 +355,13 @@ class ToolRequestRepository:
               ON l.user_id = s.user_id AND l.run_id = s.run_id
              AND l.node_id = s.node_id
             WHERE s.user_id = ? AND s.run_id = ? AND s.node_id = ?
-            """,
-            (user_id, run_id, node_id),
+            """
+        if getattr(self.database, "dialect", "sqlite") == "postgresql":
+            # Serialize every attempt transition against lease reclamation and
+            # workflow cancellation using the same run -> lease lock order.
+            fence_sql += " FOR UPDATE OF r, l"
+        lease = connection.execute(
+            fence_sql, (user_id, run_id, node_id)
         ).fetchone()
         now = _utc_now()
         if (
