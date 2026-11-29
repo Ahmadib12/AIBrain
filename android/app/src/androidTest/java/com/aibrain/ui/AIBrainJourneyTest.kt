@@ -1,6 +1,5 @@
 package com.aibrain.ui
 
-import androidx.compose.ui.test.assertExists
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -9,7 +8,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
-import androidx.compose.ui.test.waitUntil
 import com.aibrain.data.AIBrainApi
 import com.aibrain.data.AIBrainRepository
 import com.aibrain.data.SessionStorage
