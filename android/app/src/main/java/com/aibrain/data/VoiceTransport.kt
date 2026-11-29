@@ -56,7 +56,9 @@ class VoiceTransport(
         }
     }
 
-    fun start() {        require(token.isNotBlank()) { "An authenticated session is required" }
+    fun start() {
+        if (stopped.get()) return
+        require(token.isNotBlank()) { "An authenticated session is required" }
         require(speechProviderId.matches(Regex("[a-z0-9_-]{1,80}"))) {
             "Invalid speech provider selection"
         }
@@ -112,6 +114,8 @@ class VoiceTransport(
                     if (!webSocket.send(startPayload.toString())) {
                         onError("Voice transport rejected the start frame")
                         webSocket.close(1000, "Start frame rejected")
+                        sessionId?.let(::closeRemoteSession)
+                        sessionId = null
                         return
                     }
                     onStatus("Connected; waiting for voice server")
