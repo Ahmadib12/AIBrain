@@ -1610,6 +1610,8 @@ private fun AutomationScreen(
 ) {
     var workflows by remember { mutableStateOf(emptyList<JsonObject>()) }
     var runs by remember { mutableStateOf(emptyList<JsonObject>()) }
+    var proposals by remember { mutableStateOf(emptyList<JsonObject>()) }
+    var coordinatorPlanId by remember { mutableStateOf("") }
     var runSteps by remember { mutableStateOf<Map<String, List<JsonObject>>>(emptyMap()) }
     var name by remember { mutableStateOf("") }
     var toolId by remember { mutableStateOf("") }
@@ -1624,8 +1626,10 @@ private fun AutomationScreen(
     suspend fun reload() {
         val workflowResponse = repository.listAutomationWorkflows()
         val runResponse = repository.listAutomationRuns()
+        val proposalResponse = repository.listAutomationAgentProposals()
         workflows = workflowResponse["items"]?.jsonArray?.mapNotNull { it.jsonObject }.orEmpty()
         runs = runResponse["items"]?.jsonArray?.mapNotNull { it.jsonObject }.orEmpty()
+        proposals = proposalResponse["items"]?.jsonArray?.mapNotNull { it.jsonObject }.orEmpty()
     }
 
     LaunchedEffect(repository) {
@@ -1740,6 +1744,77 @@ private fun AutomationScreen(
                                     perform { repository.archiveAutomationWorkflow(id) }
                                 }) { Text("Archive") }
                             }
+                        }
+                    }
+                }
+            }
+            item {
+                Card(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                    Column(modifier = Modifier.padding(10.dp)) {
+                        Text("Multi-agent plan review")
+                        Text("Map an existing owner-owned coordinator plan to a typed tool graph. The plan text is not executed.")
+                        OutlinedTextField(
+                            value = coordinatorPlanId,
+                            onValueChange = { coordinatorPlanId = it.take(128) },
+                            label = { Text("Coordinator plan ID") },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Button(enabled = !busy && coordinatorPlanId.isNotBlank() && name.isNotBlank() &&
+                            toolId.matches(Regex("[a-z][a-z0-9_.:-]{1,95}")),
+                            onClick = {
+                                perform {
+                                    val args = Json.parseToJsonElement(argumentsText).jsonObject
+                                    val interval = intervalSeconds.toLongOrNull()
+                                        ?: throw IllegalArgumentException("Enter a valid interval")
+                                    require(interval in 60L..2_592_000L)
+                                    val graph = buildJsonObject {
+                                        put("version", JsonPrimitive(1))
+                                        put("nodes", JsonArray(listOf(buildJsonObject {
+                                            put("id", JsonPrimitive("step1"))
+                                            put("tool_id", JsonPrimitive(toolId))
+                                            put("arguments", args)
+                                            put("depends_on", JsonArray(emptyList()))
+                                        })))
+                                    }
+                                    repository.createCoordinatorAutomationProposal(
+                                        coordinatorPlanId.trim(),
+                                        com.aibrain.data.AutomationCoordinatorProposalRequest(
+                                            name = name.trim(),
+                                            description = description,
+                                            trigger_type = "interval",
+                                            trigger = buildJsonObject {
+                                                put("interval_seconds", JsonPrimitive(interval))
+                                            },
+                                            graph = graph,
+                                        ),
+                                    )
+                                    coordinatorPlanId = ""
+                                    notice = "Coordinator proposal created for owner review. Approval creates a draft only."
+                                }
+                            },
+                        ) { Text("Submit mapped plan for review") }
+                    }
+                }
+            }
+            item { Text("Agent proposals awaiting owner review") }
+            items(proposals, key = { it["id"]?.jsonPrimitive?.contentOrNull ?: it.hashCode().toString() }) { proposal ->
+                val proposalId = proposal["id"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val proposalData = proposal["proposal"]?.jsonObject
+                Card(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                    Column(modifier = Modifier.padding(10.dp)) {
+                        Text(proposalData?.get("name")?.jsonPrimitive?.contentOrNull ?: "Agent proposal")
+                        Text("Planner: ${proposalData?.get("planner_label")?.jsonPrimitive?.contentOrNull ?: "untrusted label"}")
+                        Text("Status: ${proposal["status"]?.jsonPrimitive?.contentOrNull.orEmpty()}")
+                        Row {
+                            TextButton(enabled = !busy, onClick = {
+                                perform {
+                                    repository.reviewAutomationAgentProposal(proposalId, "approve", true)
+                                    notice = "Proposal approved. A draft workflow was created; activation remains separate."
+                                }
+                            }) { Text("Approve into draft") }
+                            TextButton(enabled = !busy, onClick = {
+                                perform { repository.reviewAutomationAgentProposal(proposalId, "reject", true) }
+                            }) { Text("Reject") }
                         }
                     }
                 }
