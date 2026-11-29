@@ -27,6 +27,7 @@ private class DesktopWindow : JFrame("AIBrain") {
     private val vault = SecureTokenVault(Path.of(System.getProperty("user.home"), ".aibrain", "session.enc"))
     @Volatile private var api: AIBrainApiClient? = null
     @Volatile private var voiceTransport: DesktopVoiceTransport? = null
+    @Volatile private var voiceOutputProviderIds: Set<String> = emptySet()
     @Volatile private var token: String? = null
     @Volatile private var sending = false
     @Volatile private var sessionEpoch = 0L
@@ -226,9 +227,11 @@ private class DesktopWindow : JFrame("AIBrain") {
         Thread {
             try {
                 val names = currentClient.voiceProviders(currentToken)
+                val outputNames = currentClient.voiceOutputProviders(currentToken)
                 SwingUtilities.invokeLater {
                     if (!isCurrentSession(currentToken, requestEpoch)) return@invokeLater
                     voiceProvider.removeAllItems()
+                    voiceOutputProviderIds = outputNames
                     names.forEach(voiceProvider::addItem)
                     if (names.size != 1) voiceProvider.selectedIndex = -1
                     voiceButton.isEnabled = names.size == 1
@@ -279,6 +282,7 @@ private class DesktopWindow : JFrame("AIBrain") {
             baseUrl = baseUrl.text,
             token = currentToken,
             speechProviderId = selected,
+            speechOutputProviderId = selected.takeIf { it in voiceOutputProviderIds },
             onStatus = { message ->
                 SwingUtilities.invokeLater {
                     if (isCurrentSession(currentToken, requestEpoch)) {
