@@ -1212,7 +1212,8 @@ private class DesktopWindow : JFrame("AIBrain") {
                 Thread {
                     var identity: DesktopDeviceIdentityVault.Identity? = null
                     try {
-                        identity = vault.load(phrase)
+                        val unlockedIdentity = vault.load(phrase)
+                        identity = unlockedIdentity
                         val ownerId = client.accountProfile(currentToken)["id"]?.jsonPrimitive?.content
                             ?: error("Account identity is unavailable")
                         val consent = client.createDeviceAutomationTriggerConsent(
@@ -1221,7 +1222,7 @@ private class DesktopWindow : JFrame("AIBrain") {
                         val consentId = consent["id"]?.jsonPrimitive?.content
                             ?: error("Trigger consent response is incomplete")
                         val event = client.submitSignedDeviceAutomationTriggerEvent(
-                            currentToken, ownerId, deviceId, consentId, scope, identity,
+                            currentToken, ownerId, deviceId, consentId, scope, unlockedIdentity,
                             buildJsonObject { put("source", "owner_manual") },
                         )
                         SwingUtilities.invokeLater {
