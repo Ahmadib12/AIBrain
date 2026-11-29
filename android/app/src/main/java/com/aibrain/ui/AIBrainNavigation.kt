@@ -1708,7 +1708,10 @@ private fun AutomationScreen(
             }
         }
 
-        Text("Workflows")
+        Row(modifier = Modifier.fillMaxWidth()) {
+            Text("Workflows", modifier = Modifier.weight(1f))
+            TextButton(enabled = !busy, onClick = { perform { } }) { Text("Refresh") }
+        }
         LazyColumn(modifier = Modifier.weight(1f, fill = true)) {
             items(workflows, key = { it["id"]?.jsonPrimitive?.contentOrNull ?: it.hashCode().toString() }) { workflow ->
                 val id = workflow["id"]?.jsonPrimitive?.contentOrNull.orEmpty()
