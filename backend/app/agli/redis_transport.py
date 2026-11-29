@@ -1020,15 +1020,32 @@ class RedisAGLIWebSocketPeerConnection:
         await self._subscription.acknowledge(event_id)
 
     async def close(self) -> None:
+        """Idempotently release local and shared resources, even after Redis errors."""
         if self._closed and self._renew_task is None:
             return
         self._closed = True
-        if self._renew_task is not None:
-            self._renew_task.cancel()
-            await asyncio.gather(self._renew_task, return_exceptions=True)
-            self._renew_task = None
-        await self._subscription.close()
-        await self._store.release(self.lease)
+        renew_task = self._renew_task
+        self._renew_task = None
+        if renew_task is not None:
+            renew_task.cancel()
+            await asyncio.gather(renew_task, return_exceptions=True)
+
+        # A failed subscription close must not skip the fenced lease release.
+        # Preserve the first cleanup error, but always attempt both operations.
+        cleanup_error: Exception | None = None
+        try:
+            await self._subscription.close()
+        except Exception as error:
+            cleanup_error = error
+        try:
+            await self._store.release(self.lease)
+        except Exception as error:
+            if cleanup_error is None:
+                cleanup_error = error
+        if cleanup_error is not None:
+            raise LiveTranslationError(
+                "AGLI shared transport cleanup was incomplete"
+            ) from None
 
 
 class RedisAGLICancellationHub:
