@@ -256,6 +256,20 @@ async def close_live_translation(
         ) from None
 
 
+def _recovery_close(error: Exception) -> tuple[int, str]:
+    """Map internal transport failures to stable, non-sensitive client recovery codes."""
+    detail = str(error).lower()
+    if "lease" in detail or "renewal" in detail or "fencing" in detail:
+        return 4411, "AGLI_RECOVERY:LEASE_EXPIRED"
+    if "redis" in detail or "coordination" in detail or "shared transport is unavailable" in detail:
+        return 4410, "AGLI_RECOVERY:COORDINATION_UNAVAILABLE"
+    if any(term in detail for term in ("revok", "consent", "not active", "expired", "session is closed", "session unavailable")):
+        return 4412, "AGLI_RECOVERY:SESSION_ENDED"
+    if "peer" in detail or "delivery" in detail:
+        return 4413, "AGLI_RECOVERY:PEER_UNAVAILABLE"
+    return 4414, "AGLI_RECOVERY:RECONNECT_REQUIRED"
+
+
 def _authenticated_owner(websocket: WebSocket) -> dict | None:
     authorization = websocket.headers.get("authorization", "")
     if not authorization.startswith("Bearer "):
@@ -472,7 +486,7 @@ async def live_translation_stream(websocket: WebSocket, session_id: UUID) -> Non
                         snapshot = await state.agli_live_lifecycle.get(user["id"], session_id)
                         runtime = await state.agli_live_lifecycle.runtime(user["id"], session_id)
                     except LiveTranslationError:
-                        await websocket.close(code=4404, reason="Live session expired or closed")
+                        await websocket.close(code=4412, reason="AGLI_RECOVERY:SESSION_ENDED")
                         return
                     try:
                         current_owner = state.identity.resolve_token(auth_token)
@@ -573,12 +587,19 @@ async def live_translation_stream(websocket: WebSocket, session_id: UUID) -> Non
                 "code": "LIVE_TRANSLATION_REJECTED",
                 "message": "The utterance could not be translated",
             })
-            await websocket.close(code=4400)
+            await websocket.close(code=4400, reason="AGLI_RECOVERY:UTTERANCE_REJECTED")
         except RuntimeError:
             pass
-    except Exception:
+    except LiveTranslationError as error:
+        code, reason = _recovery_close(error)
         try:
-            await websocket.close(code=1011, reason="Live translation failed")
+            await websocket.close(code=code, reason=reason)
+        except RuntimeError:
+            pass
+    except Exception as error:
+        code, reason = _recovery_close(error)
+        try:
+            await websocket.close(code=code, reason=reason)
         except RuntimeError:
             pass
     finally:
