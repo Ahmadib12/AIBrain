@@ -1636,6 +1636,7 @@ private fun AutomationScreen(
     var recoveryCollection by remember { mutableStateOf("") }
     var recoveryEpoch by remember { mutableStateOf("1") }
     var recoveryPhrase by remember { mutableStateOf("") }
+    var recoveryPhraseConfirm by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
     var notice by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -1756,12 +1757,21 @@ private fun AutomationScreen(
                     modifier = Modifier.fillMaxWidth(),
                     visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
                 )
+                OutlinedTextField(
+                    value = recoveryPhraseConfirm,
+                    onValueChange = { recoveryPhraseConfirm = it.take(256) },
+                    label = { Text("Confirm recovery passphrase") },
+                    modifier = Modifier.fillMaxWidth(),
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                )
                 Button(
                     enabled = !busy && recoveryCollection.matches(Regex("[a-z][a-z0-9_-]{1,63}")) &&
-                        recoveryEpoch.toLongOrNull()?.let { it > 0 } == true && recoveryPhrase.length >= 16,
+                        recoveryEpoch.toLongOrNull()?.let { it > 0 } == true && recoveryPhrase.length >= 16 &&
+                        recoveryPhrase == recoveryPhraseConfirm,
                     onClick = {
                         val phrase = recoveryPhrase.toCharArray()
                         recoveryPhrase = ""
+                        recoveryPhraseConfirm = ""
                         perform {
                             val deviceId = triggerSigningStore.deviceId()
                                 ?: error("Enroll this device before creating a recovery backup")
