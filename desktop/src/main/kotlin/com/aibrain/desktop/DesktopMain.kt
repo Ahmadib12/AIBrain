@@ -102,6 +102,7 @@ private class DesktopWindow : JFrame("AIBrain") {
         leftActions.add(provider)
         leftActions.add(JButton("Multi-agent").apply { addActionListener { createMultiAgentPlan() } })
         leftActions.add(JButton("Plans").apply { addActionListener { manageMultiAgentPlans() } })
+        leftActions.add(JButton("Memory").apply { addActionListener { managePersonalMemory() } })
         controls.add(leftActions, BorderLayout.WEST)
         controls.add(composer, BorderLayout.CENTER)
         controls.add(JButton("Send").apply { addActionListener { sendMessage() } }, BorderLayout.EAST)
@@ -376,6 +377,173 @@ private class DesktopWindow : JFrame("AIBrain") {
         }.start()
     }
 
+    private fun managePersonalMemory() {
+        val currentToken = token
+        val client = api
+        if (currentToken == null || client == null) {
+            showError(IllegalStateException("Sign in before managing personal memory")); return
+        }
+        status.text = "Loading personal-memory consent and records…"
+        Thread {
+            try {
+                val consent = client.memoryConsent(currentToken)
+                val records = client.listMemories(currentToken)
+                SwingUtilities.invokeLater { showPersonalMemoryManager(client, currentToken, consent, records) }
+            } catch (error: Throwable) {
+                if (error is SessionExpiredException) {
+                    token = null
+                    conversation.clear()
+                    vault.clear()
+                    SwingUtilities.invokeLater { status.text = "Session expired; sign in again" }
+                }
+                SwingUtilities.invokeLater { showError(error) }
+            }
+        }.start()
+    }
+
+    private fun showPersonalMemoryManager(
+        client: AIBrainApiClient,
+        currentToken: String,
+        consent: JsonObject,
+        records: List<JsonObject>,
+    ) {
+        val enabled = consent["enabled"]?.jsonPrimitive?.booleanOrNull == true
+        val consentStatus = consent["status"]?.jsonPrimitive?.contentOrNull ?: "unknown"
+        val retention = consent["retention_days"]?.jsonPrimitive?.intOrNull ?: 365
+        val rows = records.map { item ->
+            val id = item["id"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val type = item["memory_type"]?.jsonPrimitive?.contentOrNull ?: "memory"
+            val key = item["key"]?.jsonPrimitive?.contentOrNull ?: "unnamed"
+            val value = item["value"]?.toString() ?: "null"
+            MemoryRow(id, type + " · " + key + " · " + value.take(100))
+        }
+        val list = JList(rows.toTypedArray())
+        list.selectionMode = ListSelectionModel.SINGLE_SELECTION
+        val summary = JTextArea(
+            "Personal memory consent: " + consentStatus +
+            "\nAssistant retrieval: " + if (enabled) "enabled" else "disabled" +
+            "\nRetention: " + retention + " days" +
+            "\nRecords stored: " + rows.size +
+            "\n\nConsent is account-scoped. You can revoke it, change retention, export your records, or erase them."
+        )
+        summary.isEditable = false
+        summary.lineWrap = true
+        summary.wrapStyleWord = true
+        val panel = JPanel(BorderLayout(8, 8))
+        panel.add(summary, BorderLayout.NORTH)
+        panel.add(JScrollPane(list), BorderLayout.CENTER)
+        panel.preferredSize = java.awt.Dimension(680, 390)
+        val options = mutableListOf<String>()
+        if (enabled) {
+            options += "Change retention"
+            options += "Revoke consent (keep records)"
+            options += "Revoke consent and purge records"
+        } else {
+            options += "Enable personal-memory consent"
+        }
+        options += "Export records"
+        options += "Delete selected record"
+        options += "Delete all records"
+        options += "Close"
+        val choice = JOptionPane.showOptionDialog(this, panel, "Personal memory & consent",
+            JOptionPane.DEFAULT_OPTION, JOptionPane.PLAIN_MESSAGE, null, options.toTypedArray(), options.last())
+        val action = options.getOrNull(choice) ?: return
+        when (action) {
+            "Enable personal-memory consent" -> {
+                val confirm = JOptionPane.showConfirmDialog(this,
+                    "Enable personal memory for this account? This permits AIBrain to retrieve approved personal-memory records for assistance. You can revoke consent later.",
+                    "Confirm personal-memory consent", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE)
+                if (confirm == JOptionPane.YES_OPTION) runMemoryAction("Enabling personal memory…", client, currentToken) {
+                    client.grantMemoryConsent(currentToken, retention)
+                }
+            }
+            "Change retention" -> {
+                val value = JOptionPane.showInputDialog(this, "Retention in days (1–3650):", retention.toString()) ?: return
+                val days = value.toIntOrNull()
+                if (days == null || days !in 1..3650) {
+                    showError(IllegalArgumentException("Enter a whole number from 1 to 3650")); return
+                }
+                runMemoryAction("Updating memory retention…", client, currentToken) {
+                    client.updateMemoryRetention(currentToken, days)
+                }
+            }
+            "Revoke consent (keep records)" -> {
+                val confirm = JOptionPane.showConfirmDialog(this,
+                    "Revoke personal-memory consent? Assistant retrieval will stop; your records will remain available for your own review.",
+                    "Confirm consent revocation", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE)
+                if (confirm == JOptionPane.YES_OPTION) runMemoryAction("Revoking consent…", client, currentToken) {
+                    client.revokeMemoryConsent(currentToken, false)
+                }
+            }
+            "Revoke consent and purge records" -> {
+                val confirm = JOptionPane.showConfirmDialog(this,
+                    "Revoke consent and permanently purge existing personal-memory records?",
+                    "Confirm memory purge", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE)
+                if (confirm == JOptionPane.YES_OPTION) runMemoryAction("Revoking consent and purging records…", client, currentToken) {
+                    client.revokeMemoryConsent(currentToken, true)
+                }
+            }
+            "Export records" -> runMemoryAction("Exporting personal memory…", client, currentToken, refresh = false) {
+                val exported = client.exportMemories(currentToken)
+                SwingUtilities.invokeLater {
+                    val output = JTextArea(exported.toString())
+                    output.isEditable = false
+                    output.lineWrap = true
+                    JOptionPane.showMessageDialog(this, JScrollPane(output), "Personal-memory export", JOptionPane.INFORMATION_MESSAGE)
+                }
+                exported
+            }
+            "Delete selected record" -> {
+                val selected = list.selectedIndex
+                if (selected < 0) {
+                    showError(IllegalArgumentException("Select a memory record first")); return
+                }
+                val row = rows[selected]
+                val confirm = JOptionPane.showConfirmDialog(this,
+                    "Permanently delete this record?\n" + row.label,
+                    "Confirm memory deletion", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE)
+                if (confirm == JOptionPane.YES_OPTION) runMemoryAction("Deleting selected memory…", client, currentToken) {
+                    client.deleteMemory(currentToken, row.id)
+                }
+            }
+            "Delete all records" -> {
+                val confirm = JOptionPane.showConfirmDialog(this,
+                    "Permanently delete every personal-memory record for this account?",
+                    "Confirm deletion of all memory", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE)
+                if (confirm == JOptionPane.YES_OPTION) runMemoryAction("Deleting all personal memory…", client, currentToken) {
+                    client.deleteAllMemories(currentToken)
+                }
+            }
+        }
+    }
+
+    private fun runMemoryAction(
+        progress: String,
+        client: AIBrainApiClient,
+        currentToken: String,
+        refresh: Boolean = true,
+        action: () -> Any,
+    ) {
+        status.text = progress
+        Thread {
+            try {
+                action()
+                SwingUtilities.invokeLater {
+                    status.text = "Personal-memory action completed"
+                    if (refresh) managePersonalMemory()
+                }
+            } catch (error: Throwable) {
+                if (error is SessionExpiredException) {
+                    token = null
+                    conversation.clear()
+                    vault.clear()
+                    SwingUtilities.invokeLater { status.text = "Session expired; sign in again" }
+                }
+                SwingUtilities.invokeLater { showError(error) }
+            }
+        }.start()
+    }
+
     private fun manageAccount() {
         val currentToken = token
         val client = api
@@ -465,6 +633,7 @@ private class DesktopWindow : JFrame("AIBrain") {
 
     private data class AgentRole(val id: String, val name: String) { override fun toString() = name }
     private data class PlanRow(val plan: JsonObject, val label: String) { override fun toString() = label }
+    private data class MemoryRow(val id: String, val label: String) { override fun toString() = label }
     private data class SessionRow(val ref: String, val current: Boolean, val label: String)
 
     private fun sendMessage() {
