@@ -8,6 +8,7 @@ import java.awt.GridBagLayout
 import java.awt.Insets
 import java.nio.file.Path
 import javax.swing.*
+import kotlinx.serialization.json.*
 
 private class DesktopWindow : JFrame("AIBrain") {
     private val baseUrl = JTextField(System.getenv("AIBRAIN_API_BASE_URL") ?: "https://api.aibrain.invalid/")
@@ -81,6 +82,8 @@ private class DesktopWindow : JFrame("AIBrain") {
         add(JButton("Create account").apply { addActionListener { authenticate(true) } }, c)
         c.gridy++
         add(JButton("Unlock saved session").apply { addActionListener { unlock() } }, c)
+        c.gridy++
+        add(JButton("Account & sessions").apply { addActionListener { manageAccount() } }, c)
         c.gridy++
         add(JButton("Log out").apply { addActionListener { logout() } }, c)
         c.gridy++; c.weighty = 1.0; add(Box.createVerticalGlue(), c)
@@ -167,6 +170,86 @@ private class DesktopWindow : JFrame("AIBrain") {
             }
         }.start()
     }
+
+    private fun manageAccount() {
+        val currentToken = token
+        val client = api
+        if (currentToken == null || client == null) {
+            showError(IllegalStateException("Sign in before managing your account")); return
+        }
+        status.text = "Loading account and active sessions…"
+        Thread {
+            try {
+                val profile = client.accountProfile(currentToken)
+                val sessions = client.activeSessions(currentToken)
+                val emailValue = profile["email"]?.jsonPrimitive?.contentOrNull ?: "Not provided"
+                val displayValue = profile["display_name"]?.jsonPrimitive?.contentOrNull ?: "—"
+                val userId = profile["id"]?.jsonPrimitive?.contentOrNull ?: "—"
+                val sessionLines = sessions.map { item ->
+                    val ref = item["session_ref"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val current = item["is_current"]?.jsonPrimitive?.booleanOrNull == true
+                    val authMethod = item["auth_method"]?.jsonPrimitive?.contentOrNull ?: "unknown"
+                    val created = item["created_at"]?.jsonPrimitive?.contentOrNull ?: "unknown"
+                    val expires = item["expires_at"]?.jsonPrimitive?.contentOrNull ?: "unknown"
+                    val suffix = if (current) " · THIS DEVICE" else ""
+                    SessionRow(ref, current, "$authMethod · created $created · expires $expires$suffix")
+                }
+                SwingUtilities.invokeLater {
+                    status.text = "Account and sessions loaded"
+                    val summary = JTextArea("Email: $emailValue\nName: $displayValue\nAccount ID: $userId\n\nActive sessions: \${sessionLines.size}\nSelect a non-current session below to revoke it.")
+                    summary.isEditable = false
+                    summary.lineWrap = true
+                    summary.wrapStyleWord = true
+                    val list = JList(sessionLines.map { it.label }.toTypedArray())
+                    list.selectionMode = ListSelectionModel.SINGLE_SELECTION
+                    val panel = JPanel(BorderLayout(8, 8))
+                    panel.add(summary, BorderLayout.NORTH)
+                    panel.add(JScrollPane(list), BorderLayout.CENTER)
+                    panel.preferredSize = java.awt.Dimension(620, 360)
+                    val choice = JOptionPane.showConfirmDialog(this, panel, "AIBrain account & sessions",
+                        JOptionPane.OK_CANCEL_OPTION, JOptionPane.INFORMATION_MESSAGE)
+                    val selected = list.selectedIndex
+                    if (choice == JOptionPane.OK_OPTION && selected >= 0) {
+                        val row = sessionLines[selected]
+                        if (row.current) {
+                            showError(IllegalArgumentException("The current session cannot be revoked here. Use Log out."))
+                        } else {
+                            val confirm = JOptionPane.showConfirmDialog(this,
+                                "Revoke this session?\n\${row.label}", "Confirm session revocation",
+                                JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE)
+                            if (confirm == JOptionPane.YES_OPTION) revokeSession(currentToken, client, row.ref)
+                        }
+                    }
+                }
+            } catch (error: Throwable) {
+                if (error is SessionExpiredException) {
+                    token = null
+                    conversation.clear()
+                    vault.clear()
+                    SwingUtilities.invokeLater { status.text = "Session expired; sign in again" }
+                }
+                SwingUtilities.invokeLater { showError(error) }
+            }
+        }.start()
+    }
+
+    private fun revokeSession(currentToken: String, client: AIBrainApiClient, sessionRef: String) {
+        status.text = "Revoking selected session…"
+        Thread {
+            try {
+                client.revokeSession(currentToken, sessionRef)
+                SwingUtilities.invokeLater {
+                    status.text = "Selected session revoked"
+                    JOptionPane.showMessageDialog(this, "The selected session was revoked successfully.")
+                    manageAccount()
+                }
+            } catch (error: Throwable) {
+                SwingUtilities.invokeLater { showError(error); status.text = "Session revocation failed" }
+            }
+        }.start()
+    }
+
+    private data class SessionRow(val ref: String, val current: Boolean, val label: String)
 
     private fun sendMessage() {
         val message = composer.text.trim()
