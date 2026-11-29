@@ -1800,6 +1800,7 @@ private fun AutomationScreen(
                                     repository.createCoordinatorAutomationProposal(
                                         coordinatorPlanId.trim(),
                                         com.aibrain.data.AutomationCoordinatorProposalRequest(
+                                            plan_id = coordinatorPlanId.trim(),
                                             name = coordinatorWorkflowName.trim(),
                                             description = description,
                                             trigger_type = "interval",
