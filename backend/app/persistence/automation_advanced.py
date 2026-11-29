@@ -755,13 +755,15 @@ class AdvancedAutomationRepository:
                 "server_can_decrypt": False}
 
     def sync_encrypted_state(self, owner_id: str, *, device_id: str,
-                             collection: str, base_version: int,
+                             collection: str, base_version: int, encryption_epoch: int,
                              ciphertext_b64: str, ciphertext_sha256: str) -> dict:
-        """Optimistic opaque-ciphertext sync. Device-bound session is enforced by API."""
+        """Store opaque ciphertext bound to a recipient-provisioned key epoch."""
         if not isinstance(collection, str) or not re.fullmatch(r"[a-z][a-z0-9_-]{1,63}", collection):
             raise ValueError("Sync collection name is invalid")
         if isinstance(base_version, bool) or not isinstance(base_version, int) or base_version < 0:
             raise ValueError("Base version is invalid")
+        if isinstance(encryption_epoch, bool) or not isinstance(encryption_epoch, int) or encryption_epoch < 1:
+            raise ValueError("A positive encryption epoch is required")
         if not isinstance(ciphertext_b64, str) or not 32 <= len(ciphertext_b64) <= 350000:
             raise ValueError("Encrypted sync payload is outside the permitted size")
         if not isinstance(ciphertext_sha256, str) or not re.fullmatch(r"[a-f0-9]{64}", ciphertext_sha256):
@@ -782,31 +784,55 @@ class AdvancedAutomationRepository:
             ).fetchone()
             if device is None or device["status"] != "active":
                 raise PermissionError("An active owner device is required")
+            key = self.database.connect().execute(
+                "SELECT key_version FROM automation_device_encryption_keys WHERE device_id=? AND user_id=?",
+                (device_id, owner_id),
+            ).fetchone()
+            if key is None:
+                raise PermissionError("Device encryption identity is not registered")
+            envelope = self.database.connect().execute(
+                """SELECT 1 FROM automation_key_envelopes
+                   WHERE user_id=? AND collection=? AND epoch=? AND recipient_device_id=?
+                     AND recipient_key_version=?""",
+                (owner_id, collection, encryption_epoch, device_id, key["key_version"]),
+            ).fetchone()
+            if envelope is None:
+                raise PermissionError("The active device has no key envelope for this collection epoch")
             row = self.database.connect().execute(
-                "SELECT version FROM automation_sync_state WHERE user_id=? AND collection=?",
+                "SELECT version,encryption_epoch FROM automation_sync_state WHERE user_id=? AND collection=?",
                 (owner_id, collection),
             ).fetchone()
             current = row["version"] if row else 0
             if current != base_version:
                 return {"status": "conflict", "current_version": current,
+                        "current_encryption_epoch": row["encryption_epoch"] if row else None,
                         "incoming_base_version": base_version, "merge": "owner_resolution_required"}
+            if row is not None and encryption_epoch < row["encryption_epoch"]:
+                raise PermissionError("Sync encryption epoch cannot move backwards")
             version = current + 1
             self.database.connect().execute(
                 """INSERT INTO automation_sync_state
-                   (user_id,device_id,collection,version,ciphertext_b64,ciphertext_sha256,updated_at)
-                   VALUES (?,?,?,?,?,?,?)
+                   (user_id,device_id,collection,version,ciphertext_b64,ciphertext_sha256,
+                    updated_at,encryption_epoch)
+                   VALUES (?,?,?,?,?,?,?,?)
                    ON CONFLICT(user_id,collection) DO UPDATE SET
-                     version=excluded.version,ciphertext_b64=excluded.ciphertext_b64,
-                     ciphertext_sha256=excluded.ciphertext_sha256,updated_at=excluded.updated_at""",
-                (owner_id, device_id, collection, version, ciphertext_b64, ciphertext_sha256, now),
+                     device_id=excluded.device_id,version=excluded.version,
+                     ciphertext_b64=excluded.ciphertext_b64,
+                     ciphertext_sha256=excluded.ciphertext_sha256,
+                     updated_at=excluded.updated_at,encryption_epoch=excluded.encryption_epoch""",
+                (owner_id, device_id, collection, version, ciphertext_b64,
+                 ciphertext_sha256, now, encryption_epoch),
             )
             self.database.connect().execute(
                 """INSERT INTO automation_sync_events
-                   (id,user_id,device_id,collection,version,ciphertext_sha256,created_at)
-                   VALUES (?,?,?,?,?,?,?)""",
-                (str(uuid.uuid4()), owner_id, device_id, collection, version, ciphertext_sha256, now),
+                   (id,user_id,device_id,collection,version,ciphertext_sha256,
+                    created_at,encryption_epoch)
+                   VALUES (?,?,?,?,?,?,?,?)""",
+                (str(uuid.uuid4()), owner_id, device_id, collection, version,
+                 ciphertext_sha256, now, encryption_epoch),
             )
         return {"status": "synchronized", "version": version,
+                "encryption_epoch": encryption_epoch,
                 "ciphertext_sha256": ciphertext_sha256, "server_can_decrypt": False}
 
     def read_encrypted_state(self, owner_id: str, *, device_id: str, collection: str) -> dict:
@@ -818,7 +844,7 @@ class AdvancedAutomationRepository:
         if not isinstance(collection, str) or not re.fullmatch(r"[a-z][a-z0-9_-]{1,63}", collection):
             raise ValueError("Sync collection name is invalid")
         row = self.database.connect().execute(
-            """SELECT version,device_id,ciphertext_b64,ciphertext_sha256,updated_at
+            """SELECT version,device_id,ciphertext_b64,ciphertext_sha256,updated_at,encryption_epoch
                FROM automation_sync_state WHERE user_id=? AND collection=?""",
             (owner_id, collection),
         ).fetchone()
