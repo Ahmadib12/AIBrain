@@ -293,7 +293,7 @@ private class DesktopWindow : JFrame("AIBrain") {
                         } else if (message == "Voice turn complete" || message == "Voice turn cancelled") {
                             voiceTransport = null
                             voiceButton.text = "Push to talk"
-                            voiceButton.isEnabled = voiceProvider.itemCount > 0
+                            voiceButton.isEnabled = voiceProvider.selectedItem != null
                         }
                     }
                 }
