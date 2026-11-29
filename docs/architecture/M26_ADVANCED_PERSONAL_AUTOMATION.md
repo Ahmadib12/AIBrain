@@ -603,3 +603,12 @@ An owner can now explicitly execute a workflow step only after the step has a no
 - Stale candidate discovery is now bounded to a method-level batch limit (default 100, maximum 500), ordered by claim time and stable owner/request identifiers. Each candidate is still revalidated while holding the normal owner/request transaction locks, so concurrent recovery workers cannot transition the same attempt twice.
 - The supervised recovery worker passes its bounded batch size on every sweep. Subsequent sweeps drain remaining stale candidates; already terminal attempts are not selected again.
 - Regression coverage has been added for bounded batch draining, invalid limits, and worker batch propagation. Tests remain intentionally unrun.
+
+### M26B workflow-to-tool attempt fencing
+
+- Workflow read-only execution now passes its exact run, node, worker identity and fencing token into the ordinary tool execution gateway. The gateway carries this fence into the authoritative tool-request claim, completion and failure transitions.
+- The tool-request repository validates that the request is bound to the named workflow step, the run remains accepted, and the lease owner/token is current and unexpired inside the same transaction as each durable tool-attempt transition.
+- PostgreSQL locks the workflow-run and lease rows while validating the fence, serializing claim/completion/failure with lease reclamation and workflow cancellation. SQLite relies on the existing immediate write transaction.
+- A stale worker cannot claim a tool request or commit a success/failure after its lease generation changes. If the provider operation may already have happened before a lease is lost, the durable tool attempt remains unresolved for conservative recovery; no retry is triggered.
+- Non-workflow tool execution retains its existing behavior when no workflow fence is supplied. State-changing and consequential workflow execution remain disabled.
+- Regression coverage is authored for stale-generation rejection before tool claim; tests and other verification remain deferred.
