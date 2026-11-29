@@ -966,7 +966,7 @@ private class DesktopWindow : JFrame("AIBrain") {
                     token = session.accessToken
                     api = client
                     status.text = "Desktop device enrolled; encrypted sync identity registered"
-                    showDesktopDeviceList(client, session.accessToken, session.deviceId, deviceRows)
+                    showDesktopDeviceList(client, session.accessToken, session.deviceId, ownerId, deviceRows)
                 }
             } catch (error: Throwable) {
                 SwingUtilities.invokeLater {
@@ -986,6 +986,7 @@ private class DesktopWindow : JFrame("AIBrain") {
         client: AIBrainApiClient,
         deviceToken: String,
         currentDeviceId: String,
+        ownerId: String,
         devices: List<JsonObject>,
     ) {
         val rows = devices.map { item ->
@@ -1003,8 +1004,54 @@ private class DesktopWindow : JFrame("AIBrain") {
         }
         val choice = JOptionPane.showOptionDialog(this, panel, "Enrolled devices",
             JOptionPane.DEFAULT_OPTION, JOptionPane.PLAIN_MESSAGE, null,
-            arrayOf("Revoke selected device", "Close"), "Close")
-        if (choice != 0) return
+            arrayOf("Restore encrypted collections", "Revoke selected device", "Close"), "Close")
+        if (choice == 0) {
+            val phraseField = JPasswordField()
+            if (JOptionPane.showConfirmDialog(this, phraseField,
+                    "Enter your recovery passphrase", JOptionPane.OK_CANCEL_OPTION,
+                    JOptionPane.PLAIN_MESSAGE) != JOptionPane.OK_OPTION) return
+            val phrase = phraseField.password
+            if (phrase.size < 16) {
+                phrase.fill(0.toChar())
+                showError(IllegalArgumentException("Recovery passphrase must contain at least 16 characters")); return
+            }
+            val requestEpoch = sessionEpoch
+            status.text = "Restoring encrypted collection keys…"
+            Thread {
+                try {
+                    val backups = client.automationKeyRecoveryBackups(deviceToken)
+                    val latest = backups["items"]?.jsonArray?.firstOrNull()?.jsonObject
+                        ?: error("No encrypted recovery backup exists for this account")
+                    val version = latest["backup_version"]?.jsonPrimitive?.longOrNull
+                        ?: error("Recovery backup version is invalid")
+                    val records = client.restoreAutomationKeyRecoveryBackup(
+                        deviceToken, ownerId, version, phrase,
+                    )
+                    records.forEach { record ->
+                        val key = java.util.Base64.getDecoder().decode(record.key_b64)
+                        try {
+                            client.provisionAutomationCollectionEpoch(
+                                deviceToken, ownerId, currentDeviceId,
+                                record.collection, record.epoch, key,
+                            )
+                        } finally { key.fill(0) }
+                    }
+                    SwingUtilities.invokeLater {
+                        if (isCurrentSession(deviceToken, requestEpoch)) {
+                            status.text = "Encrypted collection keys restored"
+                            JOptionPane.showMessageDialog(this,
+                                "Recovery completed. This device has current key envelopes for the backed-up collections.")
+                        }
+                    }
+                } catch (error: Throwable) {
+                    SwingUtilities.invokeLater {
+                        if (isCurrentSession(deviceToken, requestEpoch)) showError(error)
+                    }
+                } finally { phrase.fill(0.toChar()) }
+            }.start()
+            return
+        }
+        if (choice != 1) return
         val selected = list.selectedValue
         if (selected == null || !selected.active) {
             showError(IllegalArgumentException("Select an active device first")); return
@@ -1025,7 +1072,7 @@ private class DesktopWindow : JFrame("AIBrain") {
                         status.text = "This desktop device was revoked; sign in on an active device"
                     } else {
                         status.text = "Selected device revoked"
-                        showDesktopDeviceList(client, deviceToken, currentDeviceId, refreshedDevices)
+                        showDesktopDeviceList(client, deviceToken, currentDeviceId, ownerId, refreshedDevices)
                     }
                 }
             } catch (error: Throwable) {
