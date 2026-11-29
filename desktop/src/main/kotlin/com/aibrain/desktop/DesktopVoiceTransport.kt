@@ -53,7 +53,7 @@ class DesktopVoiceTransport(
 
     fun start() {
         check(socket == null) { "A voice turn is already active" }
-        stopped.set(false)
+        if (stopped.get()) return
         try {
             val requestBody = buildJsonObject {
                 put("mode", "push_to_talk")
@@ -74,6 +74,11 @@ class DesktopVoiceTransport(
             val id = Json.parseToJsonElement(response.body()).jsonObject["session_id"]
                 ?.jsonPrimitive?.contentOrNull ?: error("Voice session response was invalid")
             sessionId = id
+            if (stopped.get()) {
+                closeRemoteSession(id)
+                sessionId = null
+                return
+            }
             val wsUri = URI(
                 (if (base.scheme.equals("https", true)) "wss" else "ws") + "://" +
                     base.rawAuthority + "/api/v1/voice/sessions/$id/stream"
