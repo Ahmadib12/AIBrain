@@ -638,6 +638,8 @@ private fun AccountScreen(repository: AIBrainRepository, onUnauthorized: () -> U
         }
     }
 
+    LaunchedEffect(Unit) { refresh() }
+
     if (showClearHistoryDialog) {
         AlertDialog(
             onDismissRequest = { showClearHistoryDialog = false },
