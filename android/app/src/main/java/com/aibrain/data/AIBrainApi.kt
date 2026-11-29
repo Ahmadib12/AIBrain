@@ -279,6 +279,17 @@ interface AIBrainApi {
         @Body request: AutomationTriggerEventRequest,
     ): JsonObject
 
+    @GET("/api/v1/devices")
+    suspend fun ownedDevices(
+        @Header("Authorization") authorization: String,
+    ): List<JsonObject>
+
+    @DELETE("/api/v1/devices/{deviceId}")
+    suspend fun revokeOwnedDevice(
+        @Header("Authorization") authorization: String,
+        @Path("deviceId") deviceId: String,
+    ): JsonObject
+
     @POST("/api/v1/automation/sync/encryption-key")
     suspend fun registerAutomationEncryptionKey(
         @Header("Authorization") authorization: String,
