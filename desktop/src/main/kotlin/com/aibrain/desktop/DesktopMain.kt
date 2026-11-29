@@ -923,8 +923,9 @@ private class DesktopWindow : JFrame("AIBrain") {
         Thread {
             var identity: DesktopDeviceIdentityVault.Identity? = null
             try {
-                identity = if (Files.exists(identityPath)) identityVault.load(identityPassphrase)
+                val unlockedIdentity = if (Files.exists(identityPath)) identityVault.load(identityPassphrase)
                     else identityVault.create(identityPassphrase)
+                identity = unlockedIdentity
                 val deviceId = storedDeviceId?.let { existingId ->
                     val owned = client.ownedDevices(accountToken)
                     val current = owned.firstOrNull {
@@ -943,21 +944,21 @@ private class DesktopWindow : JFrame("AIBrain") {
                             System.getProperty("os.name").lowercase().contains("mac") -> "macos"
                             else -> "linux"
                         },
-                        "0.1.0", "AIBrain Desktop", identity,
+                        "0.1.0", "AIBrain Desktop", unlockedIdentity,
                     ) { createdId -> preferences.put("device_id", createdId) }
                 } else {
                     val current = client.ownedDevices(accountToken).first {
                         it["device_id"]?.jsonPrimitive?.contentOrNull == deviceId
                     }
                     if (current["status"]?.jsonPrimitive?.contentOrNull == "pending") {
-                        client.resumeDesktopDeviceEnrollment(accountToken, deviceId, identity)
+                        client.resumeDesktopDeviceEnrollment(accountToken, deviceId, unlockedIdentity)
                     } else {
-                        client.createDesktopDeviceSession(accountToken, deviceId, identity)
+                        client.createDesktopDeviceSession(accountToken, deviceId, unlockedIdentity)
                     }
                 }
                 val ownerId = client.accountProfile(session.accessToken)["id"]?.jsonPrimitive?.content
                     ?: error("Account ID unavailable")
-                client.registerDesktopAutomationEncryptionKey(session, ownerId, identity)
+                client.registerDesktopAutomationEncryptionKey(session, ownerId, unlockedIdentity)
                 val deviceRows = client.ownedDevices(session.accessToken)
                 SwingUtilities.invokeLater {
                     if (!isCurrentSession(accountToken, requestEpoch)) return@invokeLater
@@ -1014,6 +1015,8 @@ private class DesktopWindow : JFrame("AIBrain") {
         Thread {
             try {
                 client.revokeOwnedDevice(deviceToken, selected.id)
+                val refreshedDevices = if (selected.id == currentDeviceId) emptyList()
+                    else client.ownedDevices(deviceToken)
                 SwingUtilities.invokeLater {
                     if (!isCurrentSession(deviceToken, requestEpoch)) return@invokeLater
                     if (selected.id == currentDeviceId) {
@@ -1022,8 +1025,7 @@ private class DesktopWindow : JFrame("AIBrain") {
                         status.text = "This desktop device was revoked; sign in on an active device"
                     } else {
                         status.text = "Selected device revoked"
-                        showDesktopDeviceList(client, deviceToken, currentDeviceId,
-                            client.ownedDevices(deviceToken))
+                        showDesktopDeviceList(client, deviceToken, currentDeviceId, refreshedDevices)
                     }
                 }
             } catch (error: Throwable) {
