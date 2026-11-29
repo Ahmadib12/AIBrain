@@ -785,6 +785,145 @@ class AdvancedAutomationRepository:
             "server_can_decrypt": False,
         }
 
+    def create_key_rotation_intent(self, owner_id: str, *, device_id: str,
+                                   collection: str, from_epoch: int) -> dict:
+        """Create one resumable, serialized rotation intent for a collection."""
+        if not re.fullmatch(r"[a-z][a-z0-9_-]{1,63}", collection):
+            raise ValueError("Collection name is invalid")
+        if isinstance(from_epoch, bool) or not isinstance(from_epoch, int) or from_epoch < 0:
+            raise ValueError("Current epoch is invalid")
+        with self.database.transaction(immediate=True):
+            device = self.database.connect().execute(
+                """SELECT 1 FROM devices d JOIN automation_device_encryption_keys k
+                   ON k.device_id=d.id AND k.user_id=d.user_id
+                   WHERE d.id=? AND d.user_id=? AND d.status='active'""",
+                (device_id, owner_id),
+            ).fetchone()
+            if device is None:
+                raise PermissionError("An active registered device is required")
+            state = self.database.connect().execute(
+                "SELECT encryption_epoch FROM automation_sync_state WHERE user_id=? AND collection=?",
+                (owner_id, collection),
+            ).fetchone()
+            actual_epoch = state["encryption_epoch"] if state else 0
+            if actual_epoch != from_epoch:
+                raise ValueError("Collection epoch changed; refresh before starting rotation")
+            existing = self.database.connect().execute(
+                """SELECT * FROM automation_key_rotation_intents
+                   WHERE user_id=? AND collection=? AND state='prepared'""",
+                (owner_id, collection),
+            ).fetchone()
+            if existing:
+                if existing["from_epoch"] != from_epoch:
+                    raise PermissionError("A different rotation is already in progress")
+                return self._rotation_record(existing)
+            devices = self.database.connect().execute(
+                """SELECT d.id,k.key_version,k.public_key_sha256
+                   FROM devices d JOIN automation_device_encryption_keys k
+                    ON k.device_id=d.id AND k.user_id=d.user_id
+                   WHERE d.user_id=? AND d.status='active' ORDER BY d.id""",
+                (owner_id,),
+            ).fetchall()
+            if not devices:
+                raise PermissionError("No active registered encryption devices")
+            now = _now()
+            rotation_id = str(uuid.uuid4())
+            snapshot = [{"device_id": row["id"], "key_version": row["key_version"],
+                         "public_key_sha256": row["public_key_sha256"]} for row in devices]
+            self.database.connect().execute(
+                """INSERT INTO automation_key_rotation_intents
+                   (id,user_id,collection,from_epoch,to_epoch,started_by_device_id,
+                    device_snapshot_json,state,created_at,updated_at)
+                   VALUES (?,?,?,?,?,?,?,'prepared',?,?)""",
+                (rotation_id, owner_id, collection, from_epoch, from_epoch + 1,
+                 device_id, _json(snapshot), now, now),
+            )
+            row = self.database.connect().execute(
+                "SELECT * FROM automation_key_rotation_intents WHERE id=?", (rotation_id,)
+            ).fetchone()
+            return self._rotation_record(row)
+
+    @staticmethod
+    def _rotation_record(row) -> dict:
+        item = dict(row)
+        item["device_snapshot"] = json.loads(item.pop("device_snapshot_json"))
+        return item
+
+    def get_key_rotation_intent(self, owner_id: str, *, collection: str) -> dict:
+        row = self.database.connect().execute(
+            """SELECT * FROM automation_key_rotation_intents
+               WHERE user_id=? AND collection=? ORDER BY created_at DESC LIMIT 1""",
+            (owner_id, collection),
+        ).fetchone()
+        if row is None:
+            raise LookupError("Key rotation intent not found")
+        return self._rotation_record(row)
+
+    def store_key_recovery_backup(self, owner_id: str, *, device_id: str,
+                                  kdf_id: str, salt_b64: str, nonce_b64: str,
+                                  ciphertext_b64: str, ciphertext_sha256: str) -> dict:
+        import base64, binascii
+        if kdf_id != "argon2id-v1":
+            raise ValueError("Unsupported recovery backup KDF")
+        if not (16 <= len(salt_b64) <= 64 and 16 <= len(nonce_b64) <= 32
+                and 32 <= len(ciphertext_b64) <= 350000):
+            raise ValueError("Recovery backup parameters are outside permitted bounds")
+        if not re.fullmatch(r"[a-f0-9]{64}", ciphertext_sha256):
+            raise ValueError("Recovery backup digest is invalid")
+        try:
+            salt, nonce = base64.b64decode(salt_b64, validate=True), base64.b64decode(nonce_b64, validate=True)
+            ciphertext = base64.b64decode(ciphertext_b64, validate=True)
+        except (ValueError, binascii.Error):
+            raise ValueError("Recovery backup fields must be valid base64") from None
+        if len(salt) != 16 or len(nonce) != 12 or len(ciphertext) > 262144:
+            raise ValueError("Recovery backup cryptographic parameters are invalid")
+        if hashlib.sha256(ciphertext).hexdigest() != ciphertext_sha256:
+            raise ValueError("Recovery backup digest check failed")
+        with self.database.transaction(immediate=True):
+            active = self.database.connect().execute(
+                """SELECT 1 FROM devices d JOIN automation_device_encryption_keys k
+                   ON k.device_id=d.id AND k.user_id=d.user_id
+                   WHERE d.id=? AND d.user_id=? AND d.status='active'""",
+                (device_id, owner_id),
+            ).fetchone()
+            if active is None:
+                raise PermissionError("An active registered device is required")
+            version = self.database.connect().execute(
+                "SELECT COALESCE(MAX(backup_version),0)+1 AS v FROM automation_key_recovery_backups WHERE user_id=?",
+                (owner_id,),
+            ).fetchone()["v"]
+            now = _now()
+            self.database.connect().execute(
+                """INSERT INTO automation_key_recovery_backups
+                   (user_id,backup_version,kdf_id,salt_b64,nonce_b64,ciphertext_b64,
+                    ciphertext_sha256,created_at) VALUES (?,?,?,?,?,?,?,?)""",
+                (owner_id, version, kdf_id, salt_b64, nonce_b64, ciphertext_b64,
+                 ciphertext_sha256, now),
+            )
+        return {"backup_version": version, "created_at": now,
+                "ciphertext_sha256": ciphertext_sha256, "server_can_decrypt": False}
+
+    def list_key_recovery_backups(self, owner_id: str) -> dict:
+        rows = self.database.connect().execute(
+            """SELECT backup_version,kdf_id,ciphertext_sha256,created_at
+               FROM automation_key_recovery_backups WHERE user_id=?
+               ORDER BY backup_version DESC LIMIT 20""",
+            (owner_id,),
+        ).fetchall()
+        return {"items": [dict(row) for row in rows], "server_can_decrypt": False}
+
+    def get_key_recovery_backup(self, owner_id: str, *, backup_version: int) -> dict:
+        row = self.database.connect().execute(
+            """SELECT backup_version,kdf_id,salt_b64,nonce_b64,ciphertext_b64,
+                      ciphertext_sha256,created_at
+               FROM automation_key_recovery_backups
+               WHERE user_id=? AND backup_version=?""",
+            (owner_id, backup_version),
+        ).fetchone()
+        if row is None:
+            raise LookupError("Recovery backup not found")
+        return dict(row) | {"server_can_decrypt": False}
+
     def sync_encrypted_state(self, owner_id: str, *, device_id: str,
                              collection: str, base_version: int, encryption_epoch: int,
                              ciphertext_b64: str, ciphertext_sha256: str) -> dict:
