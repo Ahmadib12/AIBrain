@@ -1954,7 +1954,16 @@ private fun AutomationScreen(
                                     runSteps = runSteps + (id to steps)
                                     notice = "Step intents prepared. Each step still needs its own gateway authorization."
                                 }
-                            }) { Text("Load / refresh step intents") }
+                            }) { Text("Prepare step intents") }
+                            TextButton(enabled = !busy, onClick = {
+                                perform {
+                                    repository.refreshAutomationRun(id)
+                                    val steps = repository.automationRunSteps(id)["items"]?.jsonArray
+                                        ?.mapNotNull { it.jsonObject }.orEmpty()
+                                    runSteps = runSteps + (id to steps)
+                                    notice = "Workflow state refreshed from the authoritative tool-request ledger."
+                                }
+                            }) { Text("Refresh execution status") }
                         }
                         runSteps[id].orEmpty().forEach { step ->
                             val nodeId = step["node_id"]?.jsonPrimitive?.contentOrNull.orEmpty()
