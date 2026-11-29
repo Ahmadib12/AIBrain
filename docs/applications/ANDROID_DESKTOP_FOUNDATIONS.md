@@ -1,6 +1,6 @@
 # Android and Desktop Application Foundations
 
-There is no Android or desktop application project in the current repository.
+The Android application is implemented under `android/`. The first desktop application slice is implemented under `desktop/` as part of M22; desktop parity and release acceptance are still in progress.
 
 ## Shared backend contract
 
@@ -34,3 +34,18 @@ This repository has not tested:
 - accessibility APIs;
 - ordinary SIM/cellular call capture;
 - VoIP application integration.
+
+
+## M22 desktop implementation boundary
+
+The desktop client is a Kotlin/JVM application using the JDK HTTP client and
+Swing. It uses the shared authentication, provider-catalog, and chat endpoints.
+The local session vault uses PBKDF2-HMAC-SHA256 key derivation and AES-256-GCM;
+the vault passphrase is never persisted. HTTP redirects are disabled and the
+client requires HTTPS except for loopback development.
+
+The first desktop slice is not a complete Android feature-parity release.
+Streaming, native OS keychain integration, passkeys, multi-agent workflows,
+personal-memory controls, accessibility validation, signed installers, and
+offline synchronization require implementation and acceptance before M22
+can close.
