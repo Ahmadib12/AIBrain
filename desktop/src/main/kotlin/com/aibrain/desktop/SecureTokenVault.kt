@@ -30,10 +30,11 @@ class SecureTokenVault(private val file: Path) {
         val encrypted = try { cipher.doFinal(plaintext) } finally { plaintext.fill(0) }
         val bytes = ByteBuffer.allocate(MAGIC.size + salt.size + nonce.size + encrypted.size)
             .put(MAGIC).put(salt).put(nonce).put(encrypted).array()
-        Files.createDirectories(file.parent)
-        restrictPermissions(file.parent)
-        val temporary = Files.createTempFile(file.parent, ".session-", ".tmp")
+        var temporary: Path? = null
         try {
+            Files.createDirectories(file.parent)
+            restrictPermissions(file.parent)
+            temporary = Files.createTempFile(file.parent, ".session-", ".tmp")
             Files.write(temporary, bytes)
             restrictPermissions(temporary)
             try {
@@ -43,7 +44,7 @@ class SecureTokenVault(private val file: Path) {
             }
             restrictPermissions(file)
         } finally {
-            Files.deleteIfExists(temporary)
+            temporary?.let { Files.deleteIfExists(it) }
             plaintext.fill(0)
             encrypted.fill(0)
             bytes.fill(0)
