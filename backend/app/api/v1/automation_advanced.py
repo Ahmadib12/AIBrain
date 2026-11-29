@@ -40,6 +40,7 @@ class TriggerConsentRequest(BaseModel):
     source_id: str = Field(min_length=1, max_length=128)
     scopes: list[str] = Field(min_length=1, max_length=20)
     consent_version: str = Field(min_length=1, max_length=64)
+    workflow_id: str | None = Field(default=None, min_length=1, max_length=128)
 
 
 class TriggerEventRequest(BaseModel):
@@ -300,6 +301,7 @@ async def grant_trigger_consent(request: TriggerConsentRequest,
         return _repo().grant_trigger_consent(
             user["id"], source_type=request.source_type, source_id=request.source_id,
             scopes=request.scopes, consent_version=request.consent_version,
+            workflow_id=request.workflow_id,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
