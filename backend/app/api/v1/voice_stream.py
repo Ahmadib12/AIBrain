@@ -130,6 +130,11 @@ async def stream_voice_turn(websocket: WebSocket, session_id: UUID) -> None:
         ):
             raise VoiceTurnError("Invalid speech output provider selection")
 
+        if not state.voice_providers.supports_audio_format(
+            start["speech_provider_id"],
+            start["audio_format"],
+        ):
+            raise VoiceTurnError("Selected speech provider does not support this audio format")
         await websocket.send_json({"type": "ready", "session_id": str(session_id)})
         coordinator = VoiceTurnCoordinator(
             sessions=state.voice_sessions,
