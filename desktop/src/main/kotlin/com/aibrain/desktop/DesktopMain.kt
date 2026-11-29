@@ -100,6 +100,7 @@ private class DesktopWindow : JFrame("AIBrain") {
         val leftActions = JPanel()
         leftActions.add(provider)
         leftActions.add(JButton("Multi-agent").apply { addActionListener { createMultiAgentPlan() } })
+        leftActions.add(JButton("Plans").apply { addActionListener { manageMultiAgentPlans() } })
         controls.add(leftActions, BorderLayout.WEST)
         controls.add(composer, BorderLayout.CENTER)
         controls.add(JButton("Send").apply { addActionListener { sendMessage() } }, BorderLayout.EAST)
@@ -202,6 +203,45 @@ private class DesktopWindow : JFrame("AIBrain") {
         }.start()
     }
 
+    private fun manageMultiAgentPlans() {
+        val currentToken = token
+        val client = api
+        if (currentToken == null || client == null) {
+            showError(IllegalStateException("Sign in before viewing multi-agent plans")); return
+        }
+        status.text = "Loading saved multi-agent plans…"
+        Thread {
+            try {
+                val plans = client.listMultiAgentPlans(currentToken)
+                val rows = plans.map { plan ->
+                    val id = plan["id"]?.jsonPrimitive?.contentOrNull ?: "unknown"
+                    val state = plan["status"]?.jsonPrimitive?.contentOrNull ?: "unknown"
+                    val request = plan["request"]?.jsonObject?.get("request")?.jsonPrimitive?.contentOrNull ?: "No request text"
+                    PlanRow(plan, id.take(8) + " · " + state + " · " + request.take(70))
+                }
+                SwingUtilities.invokeLater {
+                    status.text = "Saved multi-agent plans: " + rows.size
+                    if (rows.isEmpty()) {
+                        JOptionPane.showMessageDialog(this, "No saved multi-agent plans yet.")
+                    } else {
+                        val selected = JOptionPane.showInputDialog(this, "Select a saved plan:",
+                            "Multi-agent plan history", JOptionPane.QUESTION_MESSAGE, null,
+                            rows.toTypedArray(), rows.first()) as? PlanRow
+                        if (selected != null) reviewMultiAgentPlan(selected.plan, client, currentToken)
+                    }
+                }
+            } catch (error: Throwable) {
+                if (error is SessionExpiredException) {
+                    token = null
+                    conversation.clear()
+                    vault.clear()
+                    SwingUtilities.invokeLater { status.text = "Session expired; sign in again" }
+                }
+                SwingUtilities.invokeLater { showError(error) }
+            }
+        }.start()
+    }
+
     private fun showMultiAgentPlanForm(
         client: AIBrainApiClient,
         currentToken: String,
@@ -276,23 +316,26 @@ private class DesktopWindow : JFrame("AIBrain") {
         val summary = "Plan: " + planId + "\nStatus: " + planStatus + "\n\n" + details +
             "\n\nExecution uses backend-managed specialist roles and provider responses. " +
             "It does not grant tools or authorize consequential actions."
-        val options = arrayOf("Execute plan", "Keep proposed", "Cancel plan")
+        val options = mutableListOf<String>()
+        if (planStatus == "proposed") options += "Execute plan"
+        if (planStatus !in setOf("completed", "failed", "cancelled")) options += "Cancel plan"
+        options += "Close"
         val choice = JOptionPane.showOptionDialog(this, summary, "Review multi-agent plan",
-            JOptionPane.DEFAULT_OPTION, JOptionPane.INFORMATION_MESSAGE, null, options, options[1])
-        when (choice) {
-            0 -> {
+            JOptionPane.DEFAULT_OPTION, JOptionPane.INFORMATION_MESSAGE, null, options.toTypedArray(), options.last())
+        when (options.getOrNull(choice)) {
+            "Execute plan" -> {
                 val confirm = JOptionPane.showConfirmDialog(this,
                     "Start the specialist tasks now? This will send the task goals to the configured AI providers.",
                     "Confirm multi-agent execution", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE)
                 if (confirm == JOptionPane.YES_OPTION) executeMultiAgentPlan(client, currentToken, planId)
             }
-            2 -> {
+            "Cancel plan" -> {
                 val confirm = JOptionPane.showConfirmDialog(this,
-                    "Cancel this proposed plan?", "Confirm plan cancellation",
+                    "Cancel this plan?", "Confirm plan cancellation",
                     JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE)
                 if (confirm == JOptionPane.YES_OPTION) cancelMultiAgentPlan(client, currentToken, planId)
             }
-            else -> status.text = "Plan saved as proposed"
+            else -> status.text = "Plan status: " + planStatus
         }
     }
 
@@ -420,6 +463,7 @@ private class DesktopWindow : JFrame("AIBrain") {
     }
 
     private data class AgentRole(val id: String, val name: String) { override fun toString() = name }
+    private data class PlanRow(val plan: JsonObject, val label: String) { override fun toString() = label }
     private data class SessionRow(val ref: String, val current: Boolean, val label: String)
 
     private fun sendMessage() {
