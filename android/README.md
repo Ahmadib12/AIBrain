@@ -71,7 +71,7 @@ Digital Twin, records, candidates, history, and sync under
   reauthentication; tokens are stored only after server verification. Neither
   flow has yet been exercised with a registered passkey on a physical device.
 - Conversation history is stored locally in encrypted preferences, bounded to
-  the most recent 100 turns with a 16,000-character per-turn storage limit.
+  the most recent 40 turns with a 4,000-character per-turn storage limit.
   It is not synchronized to the backend and is erased on logout or when the
   user explicitly clears local history. Offline behavior retains safe drafts,
   but does not queue/replay operations.
