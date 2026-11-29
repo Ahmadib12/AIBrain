@@ -244,7 +244,16 @@ private class DesktopWindow : JFrame("AIBrain") {
                     manageAccount()
                 }
             } catch (error: Throwable) {
-                SwingUtilities.invokeLater { showError(error); status.text = "Session revocation failed" }
+                if (error is SessionExpiredException) {
+                    token = null
+                    conversation.clear()
+                    vault.clear()
+                }
+                SwingUtilities.invokeLater {
+                    if (error is SessionExpiredException) status.text = "Session expired; sign in again"
+                    else status.text = "Session revocation failed"
+                    showError(error)
+                }
             }
         }.start()
     }
