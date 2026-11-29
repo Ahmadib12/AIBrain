@@ -190,15 +190,16 @@ jobs:
           python -m pip check
           python -m compileall -q backend tests scripts
       - name: Verify authorization, identity, privacy and voice boundaries
-        run: >-
-          pytest -q
-          tests/test_tool_gateway_authorization_boundary.py
-          tests/test_tool_request_confirmation.py
-          tests/test_webauthn_api.py
-          tests/test_voice_api.py
-          tests/test_voice_session.py
-          tests/test_voice_stream.py
-          tests/test_voice_openai_provider.py
+        run: |
+          mkdir -p test-results
+          pytest -q --junitxml=test-results/security-boundaries.xml \
+            tests/test_tool_gateway_authorization_boundary.py \
+            tests/test_tool_request_confirmation.py \
+            tests/test_webauthn_api.py \
+            tests/test_voice_api.py \
+            tests/test_voice_session.py \
+            tests/test_voice_stream.py \
+            tests/test_voice_openai_provider.py
       - name: Upload security test report
         if: always()
         uses: actions/upload-artifact@v4
