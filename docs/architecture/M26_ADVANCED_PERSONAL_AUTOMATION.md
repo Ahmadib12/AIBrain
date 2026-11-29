@@ -489,3 +489,10 @@ erasure review, and dedicated acceptance verification remain open.
 - The Ed25519 seed is software-held in process memory while signing and
   encrypted at rest under Android Keystore; this is not a claim that every
   device provides hardware-backed Ed25519 signing.
+
+
+- The Android Account security screen now includes a recovery-passphrase field
+  and restore action. It retrieves the newest owner backup, decrypts it locally,
+  and provisions only missing current-key-version envelopes for the active
+  devices. Collection keys are cleared from temporary byte buffers after each
+  provisioning operation. The UI never sends the recovery phrase to the server.
