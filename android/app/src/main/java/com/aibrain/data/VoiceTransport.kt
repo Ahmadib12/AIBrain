@@ -36,7 +36,8 @@ class VoiceTransport(
     private val onError: (String) -> Unit,
     private val onComplete: () -> Unit,
 ) {
-    private val base = baseUrl.trimEnd('/')
+    private val baseUri = java.net.URI(baseUrl.trimEnd('/') + "/")
+    private val base = baseUri.toString().trimEnd('/')
     private val json = Json { ignoreUnknownKeys = true }
     private val stopped = AtomicBoolean(false)
     @Volatile private var socket: WebSocket? = null
@@ -45,8 +46,17 @@ class VoiceTransport(
     @Volatile private var sessionId: String? = null
     @Volatile private var audioTrack: AudioTrack? = null
 
-    fun start() {
-        require(token.isNotBlank()) { "An authenticated session is required" }
+    init {
+        require(
+            baseUri.scheme == "https" ||
+                (baseUri.scheme == "http" && baseUri.host in setOf("localhost", "127.0.0.1", "::1")),
+        ) { "Voice transport requires HTTPS outside loopback" }
+        require(baseUri.userInfo == null && baseUri.query == null && baseUri.fragment == null) {
+            "Voice API base URL must not contain credentials, query, or fragment"
+        }
+    }
+
+    fun start() {        require(token.isNotBlank()) { "An authenticated session is required" }
         require(speechProviderId.matches(Regex("[a-z0-9_-]{1,80}"))) {
             "Invalid speech provider selection"
         }
@@ -93,7 +103,11 @@ class VoiceTransport(
                         put("audio_format", "pcm_s16le_16000_mono")
                         speechOutputProviderId?.let { put("speech_output_provider_id", it) }
                     }
-                    webSocket.send(startPayload.toString())
+                    if (!webSocket.send(startPayload.toString())) {
+                        onError("Voice transport rejected the start frame")
+                        webSocket.close(1000, "Start frame rejected")
+                        return
+                    }
                     onStatus("Connected; waiting for voice server")
                 }
 
@@ -128,7 +142,8 @@ class VoiceTransport(
                             audioTrack = output
                         }
                         val chunk = bytes.toByteArray()
-                        output.write(chunk, 0, chunk.size, AudioTrack.WRITE_BLOCKING)
+                        val written = output.write(chunk, 0, chunk.size, AudioTrack.WRITE_BLOCKING)
+                        check(written >= 0) { "Audio output failed" }
                     } catch (failure: Throwable) {
                         onError("Could not play the assistant voice response")
                         stopPlayback()
@@ -212,6 +227,7 @@ class VoiceTransport(
                 try {
                     while (!stopped.get()) {
                         val count = audio.read(buffer, 0, buffer.size)
+                        if (count < 0) throw IllegalStateException("Microphone read failed")
                         if (count > 0 && !stopped.get()) {
                             val activeSocket = socket ?: break
                             if (activeSocket.queueSize() > 512L * 1024L) {
