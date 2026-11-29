@@ -97,6 +97,28 @@ class AIBrainApiClient(baseUrl: String) {
             if (!provider.isNullOrBlank()) put("provider", provider)
         }
 
+    fun createMultiAgentPlan(token: String, requestText: String): JsonObject {
+        require(requestText.isNotBlank() && requestText.length <= 4_000)
+        val body = buildJsonObject {
+            put("request", requestText)
+            put("max_concurrency", 4)
+        }
+        return request("POST", "/api/v1/multi-agent/plans", body, token)
+    }
+
+    fun listMultiAgentPlans(token: String): List<JsonObject> =
+        requestArray("GET", "/api/v1/multi-agent/plans?limit=50", token).map { it.jsonObject }
+
+    fun executeMultiAgentPlan(token: String, planId: String): JsonObject {
+        require(planId.matches(Regex("[0-9a-fA-F-]{36}")))
+        return request("POST", "/api/v1/multi-agent/plans/$planId/execute", token = token)
+    }
+
+    fun cancelMultiAgentPlan(token: String, planId: String): JsonObject {
+        require(planId.matches(Regex("[0-9a-fA-F-]{36}")))
+        return request("POST", "/api/v1/multi-agent/plans/$planId/cancel", token = token)
+    }
+
     fun accountProfile(token: String): JsonObject =
         request("GET", "/api/v1/auth/me", token = token)["user"]?.jsonObject
             ?: error("Account profile response was incomplete")
