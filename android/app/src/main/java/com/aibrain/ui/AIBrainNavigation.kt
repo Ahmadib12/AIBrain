@@ -993,6 +993,7 @@ private fun AccountScreen(
                         record.key_b64, android.util.Base64.NO_WRAP,
                     )
                     try {
+                        collectionKeyStore.put(ownerId, record.collection, record.epoch, collectionKey)
                         repository.provisionAutomationCollectionEpoch(
                             ownerId, deviceId, record.collection, record.epoch,
                             collectionKey, activeKeys,
@@ -1612,6 +1613,9 @@ private fun AutomationScreen(
     val context = LocalContext.current
     val triggerSigningStore = remember(context) {
         com.aibrain.data.AutomationDeviceSigningKeyStore(context)
+    }
+    val collectionKeyStore = remember(context) {
+        com.aibrain.data.AutomationCollectionKeyStore(context)
     }
     var workflows by remember { mutableStateOf(emptyList<JsonObject>()) }
     var runs by remember { mutableStateOf(emptyList<JsonObject>()) }
