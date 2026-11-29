@@ -48,6 +48,13 @@ class VoiceSessionManager:
         now = datetime.now(timezone.utc)
         with self._lock:
             self._expire_locked()
+            # Closed/expired entries are no longer addressable; reclaim their metadata
+            # before enforcing capacity so the registry cannot fill permanently.
+            self._sessions = {
+                session_id: session
+                for session_id, session in self._sessions.items()
+                if session.status == VoiceSessionStatus.ACTIVE
+            }
             if len(self._sessions) >= self._max_sessions:
                 raise VoiceSessionError("Voice session capacity is exhausted")
             session = _Session(
