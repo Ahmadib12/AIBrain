@@ -22,6 +22,38 @@ def test_list_providers(client: TestClient,
     assert not {"api_key", "credential", "secret"} & mock.keys()
 
 
+def test_list_models_is_public_metadata_only(client: TestClient,
+    operator_headers: dict[str, str]) -> None:
+    response = client.get("/api/v1/providers/models", headers=operator_headers)
+    assert response.status_code == 200
+    mock = next(item for item in response.json() if item["provider_id"] == "mock")
+    assert mock["family"] == "other"
+    assert mock["runtime"] == "cloud_api"
+    assert not {"api_key", "credential", "secret"} & mock.keys()
+
+
+def test_user_provider_catalog_requires_authenticated_session(client: TestClient) -> None:
+    response = client.get("/api/v1/providers/catalog")
+    assert response.status_code == 401
+    assert response.json()["error"]["code"] == "UNAUTHORIZED"
+
+
+def test_user_provider_catalog_exposes_only_enabled_safe_choices(
+    client: TestClient,
+    auth_headers: dict[str, str],
+) -> None:
+    response = client.get("/api/v1/providers/catalog", headers=auth_headers)
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert "providers" in payload
+    mock = next(item for item in payload["providers"] if item["id"] == "mock")
+    assert mock["name"] == "Deterministic Mock Provider"
+    assert mock["models"] == ["mock-chat-v1"]
+    assert set(mock) == {"id", "name", "models", "capabilities"}
+    assert not {"api_key", "credential", "secret", "base_url", "enabled"} & set(mock)
+
+
 def test_provider_status(client: TestClient,
     operator_headers: dict[str, str]) -> None:
     response = client.get("/api/v1/providers/status", headers=operator_headers)
@@ -40,9 +72,10 @@ def test_provider_health_check(client: TestClient,
     assert response.json()["availability"] == "available"
 
 
-def test_provider_chat(client: TestClient) -> None:
+def test_provider_chat(client: TestClient, auth_headers: dict[str, str]) -> None:
     response = client.post(
         "/api/v1/providers/chat",
+        headers=auth_headers,
         json={"messages": [{"role": "user", "content": "Hello"}]},
     )
 
@@ -53,9 +86,13 @@ def test_provider_chat(client: TestClient) -> None:
     assert "api_key" not in body
 
 
-def test_provider_chat_unknown_provider(client: TestClient) -> None:
+def test_provider_chat_unknown_provider(
+    client: TestClient,
+    auth_headers: dict[str, str],
+) -> None:
     response = client.post(
         "/api/v1/providers/chat",
+        headers=auth_headers,
         json={
             "messages": [{"role": "user", "content": "Hello"}],
             "provider": "missing",
@@ -66,9 +103,13 @@ def test_provider_chat_unknown_provider(client: TestClient) -> None:
     assert response.json()["error"]["code"] == "INVALID_PROVIDER_REQUEST"
 
 
-def test_provider_chat_invalid_model(client: TestClient) -> None:
+def test_provider_chat_invalid_model(
+    client: TestClient,
+    auth_headers: dict[str, str],
+) -> None:
     response = client.post(
         "/api/v1/providers/chat",
+        headers=auth_headers,
         json={
             "messages": [{"role": "user", "content": "Hello"}],
             "provider": "mock",
@@ -93,10 +134,12 @@ def test_provider_chat_invalid_model(client: TestClient) -> None:
 )
 def test_provider_chat_metadata_is_validated_safely(
     client: TestClient,
+    auth_headers: dict[str, str],
     metadata: dict,
 ) -> None:
     response = client.post(
         "/api/v1/providers/chat",
+        headers=auth_headers,
         json={
             "messages": [{"role": "user", "content": "Hello"}],
             "metadata": metadata,
@@ -109,6 +152,7 @@ def test_provider_chat_metadata_is_validated_safely(
 
 def test_provider_chat_exhaustion_has_no_routing_or_exception_details(
     client: TestClient,
+    auth_headers: dict[str, str],
     monkeypatch,
 ) -> None:
     async def unavailable_health_check(self):
@@ -130,6 +174,7 @@ def test_provider_chat_exhaustion_has_no_routing_or_exception_details(
 
     response = client.post(
         "/api/v1/providers/chat",
+        headers=auth_headers,
         json={"messages": [{"role": "user", "content": "Hello"}]},
     )
 

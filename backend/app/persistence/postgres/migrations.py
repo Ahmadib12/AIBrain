@@ -3210,6 +3210,602 @@ MIGRATIONS: tuple[PostgresMigration, ...] = (
             ON agent_runs(execution_token) WHERE execution_token IS NOT NULL;
         """,
     ),
+    PostgresMigration(
+        version=40,
+        name="authenticated_agent_worker_registry",
+        sql="""
+        CREATE TABLE agent_workers (
+            id TEXT PRIMARY KEY,
+            owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            deployment_id TEXT NOT NULL CHECK (length(deployment_id) BETWEEN 1 AND 128),
+            display_name TEXT NOT NULL CHECK (length(display_name) BETWEEN 1 AND 100),
+            worker_kind TEXT NOT NULL CHECK (length(worker_kind) BETWEEN 1 AND 64),
+            labels_json TEXT NOT NULL CHECK (labels_json::jsonb IS NOT NULL),
+            state TEXT NOT NULL CHECK (state IN
+                ('starting','healthy','degraded','stopping','stopped','lost')),
+            registration_generation INTEGER NOT NULL DEFAULT 1
+                CHECK (registration_generation >= 1),
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            last_heartbeat_at TEXT,
+            revoked_at TEXT,
+            UNIQUE(id, owner_id)
+        );
+        CREATE INDEX idx_agent_workers_owner_deployment
+            ON agent_workers(owner_id, deployment_id, created_at, id);
+        CREATE INDEX idx_agent_workers_state_heartbeat
+            ON agent_workers(state, last_heartbeat_at);
+        CREATE TABLE agent_worker_credentials (
+            id TEXT PRIMARY KEY,
+            owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            worker_id TEXT NOT NULL,
+            generation INTEGER NOT NULL CHECK (generation >= 1),
+            token_hash TEXT NOT NULL UNIQUE CHECK (length(token_hash) = 64),
+            created_at TEXT NOT NULL,
+            expires_at TEXT NOT NULL,
+            revoked_at TEXT,
+            last_used_at TEXT,
+            UNIQUE(worker_id, generation),
+            FOREIGN KEY(worker_id, owner_id)
+                REFERENCES agent_workers(id, owner_id) ON DELETE CASCADE
+        );
+        CREATE INDEX idx_agent_worker_credentials_live
+            ON agent_worker_credentials(worker_id, generation, expires_at)
+            WHERE revoked_at IS NULL;
+        CREATE TABLE agent_worker_events (
+            id TEXT PRIMARY KEY,
+            owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            worker_id TEXT NOT NULL,
+            event_type TEXT NOT NULL CHECK (event_type IN
+                ('registered','credential_rotated','revoked','state_changed')),
+            details_json TEXT NOT NULL CHECK (details_json::jsonb IS NOT NULL),
+            created_at TEXT NOT NULL,
+            FOREIGN KEY(worker_id, owner_id)
+                REFERENCES agent_workers(id, owner_id) ON DELETE CASCADE
+        );
+        CREATE INDEX idx_agent_worker_events_owner_worker
+            ON agent_worker_events(owner_id, worker_id, created_at, id);
+        CREATE FUNCTION aibrain_reject_worker_identity_update()
+        RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            IF NEW.id IS DISTINCT FROM OLD.id
+               OR NEW.owner_id IS DISTINCT FROM OLD.owner_id
+               OR NEW.deployment_id IS DISTINCT FROM OLD.deployment_id
+               OR NEW.created_at IS DISTINCT FROM OLD.created_at THEN
+                RAISE EXCEPTION 'worker identity fields are immutable'
+                    USING ERRCODE='23514';
+            END IF;
+            RETURN NEW;
+        END;
+        $$;
+        CREATE TRIGGER prevent_agent_worker_identity_update
+            BEFORE UPDATE ON agent_workers
+            FOR EACH ROW EXECUTE FUNCTION aibrain_reject_worker_identity_update();
+        CREATE FUNCTION aibrain_validate_worker_event_insert()
+        RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            IF NOT EXISTS (
+                SELECT 1 FROM agent_workers w JOIN users u ON u.id=w.owner_id
+                WHERE w.id=NEW.worker_id AND w.owner_id=NEW.owner_id
+                  AND u.deleted_at IS NULL
+            ) THEN
+                RAISE EXCEPTION 'worker event owner mismatch'
+                    USING ERRCODE='23514';
+            END IF;
+            RETURN NEW;
+        END;
+        $$;
+        CREATE TRIGGER validate_agent_worker_event_insert
+            BEFORE INSERT ON agent_worker_events
+            FOR EACH ROW EXECUTE FUNCTION aibrain_validate_worker_event_insert();
+        CREATE FUNCTION aibrain_reject_worker_event_mutation()
+        RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            IF EXISTS (SELECT 1 FROM users u
+                       WHERE u.id=OLD.owner_id AND u.deleted_at IS NULL) THEN
+                RAISE EXCEPTION 'worker events are immutable'
+                    USING ERRCODE='23514';
+            END IF;
+            RETURN OLD;
+        END;
+        $$;
+        CREATE TRIGGER prevent_agent_worker_event_update
+            BEFORE UPDATE ON agent_worker_events
+            FOR EACH ROW EXECUTE FUNCTION aibrain_reject_worker_event_mutation();
+        CREATE TRIGGER prevent_agent_worker_event_delete
+            BEFORE DELETE ON agent_worker_events
+            FOR EACH ROW EXECUTE FUNCTION aibrain_reject_worker_event_mutation();
+        """,
+    ),
+    PostgresMigration(
+        version=41,
+        name="worker_heartbeat_sequence_fencing",
+        sql="""
+        ALTER TABLE agent_workers ADD COLUMN last_heartbeat_sequence
+            BIGINT NOT NULL DEFAULT 0 CHECK (last_heartbeat_sequence >= 0);
+        """,
+    ),
+    PostgresMigration(
+        version=42,
+        name="worker_registry_database_invariants",
+        sql="""
+        CREATE FUNCTION aibrain_validate_worker_insert()
+        RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            IF NOT EXISTS (SELECT 1 FROM users
+                           WHERE id=NEW.owner_id AND deleted_at IS NULL) THEN
+                RAISE EXCEPTION 'worker owner account is not active'
+                    USING ERRCODE='23514';
+            END IF;
+            RETURN NEW;
+        END;
+        $$;
+        CREATE TRIGGER validate_agent_worker_insert
+            BEFORE INSERT ON agent_workers
+            FOR EACH ROW EXECUTE FUNCTION aibrain_validate_worker_insert();
+        CREATE FUNCTION aibrain_validate_worker_credential_insert()
+        RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            IF NOT EXISTS (
+                SELECT 1 FROM agent_workers w JOIN users u ON u.id=w.owner_id
+                WHERE w.id=NEW.worker_id AND w.owner_id=NEW.owner_id
+                  AND w.registration_generation=NEW.generation
+                  AND w.revoked_at IS NULL AND u.deleted_at IS NULL
+            ) THEN
+                RAISE EXCEPTION 'worker credential generation or owner mismatch'
+                    USING ERRCODE='23514';
+            END IF;
+            RETURN NEW;
+        END;
+        $$;
+        CREATE TRIGGER validate_agent_worker_credential_insert
+            BEFORE INSERT ON agent_worker_credentials
+            FOR EACH ROW EXECUTE FUNCTION aibrain_validate_worker_credential_insert();
+        CREATE FUNCTION aibrain_reject_worker_credential_identity_update()
+        RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            IF NEW.id IS DISTINCT FROM OLD.id
+               OR NEW.owner_id IS DISTINCT FROM OLD.owner_id
+               OR NEW.worker_id IS DISTINCT FROM OLD.worker_id
+               OR NEW.generation IS DISTINCT FROM OLD.generation
+               OR NEW.token_hash IS DISTINCT FROM OLD.token_hash
+               OR NEW.created_at IS DISTINCT FROM OLD.created_at
+               OR NEW.expires_at IS DISTINCT FROM OLD.expires_at
+               OR (OLD.revoked_at IS NOT NULL AND NEW.revoked_at IS NULL) THEN
+                RAISE EXCEPTION 'worker credential identity is immutable'
+                    USING ERRCODE='23514';
+            END IF;
+            RETURN NEW;
+        END;
+        $$;
+        CREATE TRIGGER prevent_agent_worker_credential_identity_update
+            BEFORE UPDATE ON agent_worker_credentials
+            FOR EACH ROW EXECUTE FUNCTION aibrain_reject_worker_credential_identity_update();
+        CREATE FUNCTION aibrain_validate_worker_state_transition()
+        RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            IF NEW.state IS DISTINCT FROM OLD.state AND NOT (
+                (OLD.state='starting' AND NEW.state IN
+                    ('healthy','degraded','stopping','stopped','lost'))
+                OR (OLD.state='healthy' AND NEW.state IN
+                    ('degraded','stopping','stopped','lost'))
+                OR (OLD.state='degraded' AND NEW.state IN
+                    ('healthy','stopping','stopped','lost'))
+                OR (OLD.state='stopping' AND NEW.state IN ('stopped','lost'))
+            ) THEN
+                RAISE EXCEPTION 'invalid worker lifecycle transition'
+                    USING ERRCODE='23514';
+            END IF;
+            RETURN NEW;
+        END;
+        $$;
+        CREATE TRIGGER validate_agent_worker_state_transition
+            BEFORE UPDATE OF state ON agent_workers
+            FOR EACH ROW EXECUTE FUNCTION aibrain_validate_worker_state_transition();
+        CREATE FUNCTION aibrain_validate_worker_heartbeat_sequence()
+        RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            IF NEW.last_heartbeat_sequence < OLD.last_heartbeat_sequence
+               OR (NEW.last_heartbeat_at IS DISTINCT FROM OLD.last_heartbeat_at
+                   AND NEW.last_heartbeat_sequence <= OLD.last_heartbeat_sequence) THEN
+                RAISE EXCEPTION 'worker heartbeat sequence must increase'
+                    USING ERRCODE='23514';
+            END IF;
+            RETURN NEW;
+        END;
+        $$;
+        CREATE TRIGGER validate_agent_worker_heartbeat_sequence
+            BEFORE UPDATE ON agent_workers
+            FOR EACH ROW EXECUTE FUNCTION aibrain_validate_worker_heartbeat_sequence();
+        """,
+    ),
+    PostgresMigration(
+        version=43,
+        name="worker_instance_identity_uniqueness",
+        sql="""
+        ALTER TABLE agent_workers ADD COLUMN instance_key TEXT NOT NULL DEFAULT '';
+        UPDATE agent_workers SET instance_key = id WHERE instance_key = '';
+        ALTER TABLE agent_workers ALTER COLUMN instance_key DROP DEFAULT;
+        ALTER TABLE agent_workers ADD CONSTRAINT agent_workers_instance_key_check
+            CHECK (length(btrim(instance_key)) BETWEEN 1 AND 128);
+        CREATE OR REPLACE FUNCTION aibrain_reject_worker_identity_update()
+        RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            IF NEW.id IS DISTINCT FROM OLD.id
+               OR NEW.owner_id IS DISTINCT FROM OLD.owner_id
+               OR NEW.deployment_id IS DISTINCT FROM OLD.deployment_id
+               OR NEW.instance_key IS DISTINCT FROM OLD.instance_key
+               OR NEW.created_at IS DISTINCT FROM OLD.created_at THEN
+                RAISE EXCEPTION 'worker identity fields are immutable'
+                    USING ERRCODE='23514';
+            END IF;
+            RETURN NEW;
+        END;
+        $$;
+        CREATE UNIQUE INDEX idx_agent_workers_active_instance
+            ON agent_workers(deployment_id, instance_key)
+            WHERE revoked_at IS NULL AND state NOT IN ('stopped','lost');
+        """,
+    ),
+    PostgresMigration(
+        version=44,
+        name="append_only_worker_heartbeat_evidence",
+        sql="""
+        CREATE TABLE agent_worker_heartbeat_events (
+            id TEXT PRIMARY KEY,
+            owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            worker_id TEXT NOT NULL,
+            generation BIGINT NOT NULL CHECK (generation >= 1),
+            sequence BIGINT NOT NULL CHECK (sequence >= 1),
+            received_at TEXT NOT NULL,
+            UNIQUE(worker_id, generation, sequence),
+            FOREIGN KEY(worker_id, owner_id)
+                REFERENCES agent_workers(id, owner_id) ON DELETE CASCADE
+        );
+        CREATE INDEX idx_agent_worker_heartbeats_owner_worker
+            ON agent_worker_heartbeat_events(owner_id, worker_id, received_at, id);
+        CREATE FUNCTION aibrain_validate_worker_heartbeat_event_insert()
+        RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            IF NOT EXISTS (
+                SELECT 1 FROM agent_workers w JOIN users u ON u.id=w.owner_id
+                WHERE w.id=NEW.worker_id AND w.owner_id=NEW.owner_id
+                  AND w.registration_generation=NEW.generation
+                  AND w.last_heartbeat_sequence=NEW.sequence
+                  AND w.revoked_at IS NULL
+                  AND w.state NOT IN ('stopped','lost')
+                  AND u.deleted_at IS NULL
+            ) THEN
+                RAISE EXCEPTION 'worker heartbeat audit binding mismatch'
+                    USING ERRCODE='23514';
+            END IF;
+            RETURN NEW;
+        END;
+        $$;
+        CREATE TRIGGER validate_agent_worker_heartbeat_event_insert
+            BEFORE INSERT ON agent_worker_heartbeat_events
+            FOR EACH ROW EXECUTE FUNCTION aibrain_validate_worker_heartbeat_event_insert();
+        CREATE FUNCTION aibrain_reject_worker_heartbeat_event_mutation()
+        RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            IF EXISTS (SELECT 1 FROM users u
+                       WHERE u.id=OLD.owner_id AND u.deleted_at IS NULL) THEN
+                RAISE EXCEPTION 'worker heartbeat events are immutable'
+                    USING ERRCODE='23514';
+            END IF;
+            RETURN OLD;
+        END;
+        $$;
+        CREATE TRIGGER prevent_agent_worker_heartbeat_event_update
+            BEFORE UPDATE ON agent_worker_heartbeat_events
+            FOR EACH ROW EXECUTE FUNCTION aibrain_reject_worker_heartbeat_event_mutation();
+        CREATE TRIGGER prevent_agent_worker_heartbeat_event_delete
+            BEFORE DELETE ON agent_worker_heartbeat_events
+            FOR EACH ROW EXECUTE FUNCTION aibrain_reject_worker_heartbeat_event_mutation();
+        """,
+    ),
+    PostgresMigration(
+        version=45,
+        name="worker_liveness_configuration",
+        sql="""
+        ALTER TABLE agent_workers ADD COLUMN heartbeat_interval_seconds
+            INTEGER NOT NULL DEFAULT 30
+            CHECK (heartbeat_interval_seconds BETWEEN 1 AND 3600);
+        ALTER TABLE agent_workers ADD COLUMN degraded_after_seconds
+            INTEGER NOT NULL DEFAULT 90
+            CHECK (degraded_after_seconds >= 1);
+        ALTER TABLE agent_workers ADD COLUMN lost_after_seconds
+            INTEGER NOT NULL DEFAULT 300
+            CHECK (lost_after_seconds >= 1);
+        ALTER TABLE agent_workers ADD CONSTRAINT agent_workers_liveness_order_check
+            CHECK (
+                degraded_after_seconds >= heartbeat_interval_seconds
+                AND lost_after_seconds > degraded_after_seconds
+            );
+        """,
+    ),
+    PostgresMigration(
+        version=46,
+        name="durable_supervisor_lease_and_fencing",
+        sql="""
+        CREATE TABLE agent_supervisor_leases (
+            owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            deployment_id TEXT NOT NULL CHECK (length(deployment_id) BETWEEN 1 AND 128),
+            supervisor_id TEXT NOT NULL CHECK (length(supervisor_id) BETWEEN 1 AND 128),
+            generation INTEGER NOT NULL DEFAULT 1 CHECK (generation >= 1),
+            fencing_token TEXT NOT NULL UNIQUE CHECK (length(fencing_token) >= 32),
+            expires_at TEXT NOT NULL,
+            acquired_at TEXT NOT NULL,
+            renewed_at TEXT NOT NULL,
+            released_at TEXT,
+            PRIMARY KEY(owner_id, deployment_id)
+        );
+        CREATE INDEX idx_agent_supervisor_leases_expiry
+            ON agent_supervisor_leases(owner_id, deployment_id, expires_at);
+        CREATE TABLE agent_supervisor_lease_events (
+            id TEXT PRIMARY KEY,
+            owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            deployment_id TEXT NOT NULL,
+            supervisor_id TEXT NOT NULL,
+            generation INTEGER NOT NULL CHECK (generation >= 1),
+            fencing_token TEXT NOT NULL,
+            event_type TEXT NOT NULL CHECK (event_type IN
+                ('acquired','renewed','taken_over','released','rejected')),
+            details_json TEXT NOT NULL CHECK (details_json::jsonb IS NOT NULL),
+            created_at TEXT NOT NULL,
+            FOREIGN KEY(owner_id, deployment_id)
+                REFERENCES agent_supervisor_leases(owner_id, deployment_id)
+                ON DELETE CASCADE
+        );
+        CREATE INDEX idx_agent_supervisor_lease_events_owner_scope
+            ON agent_supervisor_lease_events(owner_id, deployment_id, created_at, id);
+        CREATE FUNCTION aibrain_reject_supervisor_lease_identity_update()
+        RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            IF NEW.owner_id IS DISTINCT FROM OLD.owner_id
+               OR NEW.deployment_id IS DISTINCT FROM OLD.deployment_id THEN
+                RAISE EXCEPTION 'supervisor lease scope is immutable'
+                    USING ERRCODE='23514';
+            END IF;
+            RETURN NEW;
+        END;
+        $$;
+        CREATE TRIGGER prevent_agent_supervisor_lease_identity_update
+            BEFORE UPDATE ON agent_supervisor_leases
+            FOR EACH ROW EXECUTE FUNCTION aibrain_reject_supervisor_lease_identity_update();
+        CREATE FUNCTION aibrain_reject_supervisor_lease_event_mutation()
+        RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            IF EXISTS (SELECT 1 FROM users u
+                       WHERE u.id=OLD.owner_id AND u.deleted_at IS NULL) THEN
+                RAISE EXCEPTION 'supervisor lease events are immutable'
+                    USING ERRCODE='23514';
+            END IF;
+            RETURN OLD;
+        END;
+        $$;
+        CREATE TRIGGER prevent_agent_supervisor_lease_event_update
+            BEFORE UPDATE ON agent_supervisor_lease_events
+            FOR EACH ROW EXECUTE FUNCTION aibrain_reject_supervisor_lease_event_mutation();
+        CREATE TRIGGER prevent_agent_supervisor_lease_event_delete
+            BEFORE DELETE ON agent_supervisor_lease_events
+            FOR EACH ROW EXECUTE FUNCTION aibrain_reject_supervisor_lease_event_mutation();
+        """,
+    ),
+    PostgresMigration(
+        version=47,
+        name="safe_worker_reconciliation_evidence",
+        sql="""
+        CREATE TABLE agent_worker_reconciliation_events (
+            id TEXT PRIMARY KEY,
+            owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            worker_id TEXT NOT NULL,
+            deployment_id TEXT NOT NULL,
+            supervisor_generation INTEGER NOT NULL CHECK (supervisor_generation >= 1),
+            supervisor_fencing_token TEXT NOT NULL,
+            task_id TEXT,
+            run_id TEXT,
+            outcome TEXT NOT NULL CHECK (outcome IN
+                ('requeued','outcome_unknown','already_reconciled','no_action')),
+            details_json TEXT NOT NULL CHECK (details_json::jsonb IS NOT NULL),
+            created_at TEXT NOT NULL,
+            FOREIGN KEY(owner_id, worker_id)
+                REFERENCES agent_workers(owner_id, id) ON DELETE CASCADE
+        );
+        CREATE INDEX idx_agent_worker_reconciliation_owner_worker
+            ON agent_worker_reconciliation_events(owner_id, worker_id, created_at, id);
+        CREATE FUNCTION aibrain_reject_worker_reconciliation_mutation()
+        RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            IF EXISTS (SELECT 1 FROM users u
+                       WHERE u.id=OLD.owner_id AND u.deleted_at IS NULL) THEN
+                RAISE EXCEPTION 'worker reconciliation events are immutable'
+                    USING ERRCODE='23514';
+            END IF;
+            RETURN OLD;
+        END;
+        $$;
+        CREATE TRIGGER prevent_agent_worker_reconciliation_update
+            BEFORE UPDATE ON agent_worker_reconciliation_events
+            FOR EACH ROW EXECUTE FUNCTION aibrain_reject_worker_reconciliation_mutation();
+        CREATE TRIGGER prevent_agent_worker_reconciliation_delete
+            BEFORE DELETE ON agent_worker_reconciliation_events
+            FOR EACH ROW EXECUTE FUNCTION aibrain_reject_worker_reconciliation_mutation();
+        """,
+    ),
+    PostgresMigration(
+        version=48,
+        name="m19_multi_agent_coordination",
+        sql="""
+        CREATE TABLE agent_coordination_plans (
+            id TEXT PRIMARY KEY,
+            owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            request_json TEXT NOT NULL CHECK (request_json::jsonb IS NOT NULL),
+            status TEXT NOT NULL CHECK (status IN
+                ('proposed','running','completed','failed','cancelled','conflicted')),
+            result_json TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+            ,UNIQUE(id, owner_id)
+        );
+        CREATE INDEX idx_agent_coordination_plans_owner
+            ON agent_coordination_plans(owner_id, created_at, id);
+        CREATE TABLE agent_coordination_subtasks (
+            id TEXT PRIMARY KEY,
+            owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            plan_id TEXT NOT NULL,
+            agent_id TEXT,
+            role_id TEXT NOT NULL,
+            title TEXT NOT NULL,
+            goal TEXT NOT NULL,
+            ordinal INTEGER NOT NULL CHECK (ordinal >= 0),
+            dependencies_json TEXT NOT NULL CHECK (dependencies_json::jsonb IS NOT NULL),
+            status TEXT NOT NULL CHECK (status IN
+                ('pending','delegated','running','completed','failed','cancelled')),
+            result_json TEXT,
+            task_id TEXT,
+            attempt_count INTEGER NOT NULL DEFAULT 0 CHECK (attempt_count >= 0),
+            max_attempts INTEGER NOT NULL DEFAULT 2 CHECK (max_attempts BETWEEN 1 AND 5),
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            FOREIGN KEY(owner_id, plan_id)
+                REFERENCES agent_coordination_plans(owner_id, id) ON DELETE CASCADE,
+            UNIQUE(plan_id, ordinal)
+        );
+        CREATE INDEX idx_agent_coordination_subtasks_plan
+            ON agent_coordination_subtasks(plan_id, ordinal);
+        CREATE TABLE agent_coordination_events (
+            id TEXT PRIMARY KEY,
+            owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            plan_id TEXT NOT NULL,
+            subtask_id TEXT,
+            event_type TEXT NOT NULL,
+            details_json TEXT NOT NULL CHECK (details_json::jsonb IS NOT NULL),
+            created_at TEXT NOT NULL,
+            FOREIGN KEY(owner_id, plan_id)
+                REFERENCES agent_coordination_plans(owner_id, id) ON DELETE CASCADE
+        );
+        CREATE INDEX idx_agent_coordination_events_plan
+            ON agent_coordination_events(owner_id, plan_id, created_at, id);
+        CREATE FUNCTION aibrain_reject_coordination_plan_mutation()
+        RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            IF NEW.id IS DISTINCT FROM OLD.id
+               OR NEW.owner_id IS DISTINCT FROM OLD.owner_id
+               OR NEW.created_at IS DISTINCT FROM OLD.created_at THEN
+                RAISE EXCEPTION 'coordination plan identity is immutable'
+                    USING ERRCODE='23514';
+            END IF;
+            RETURN NEW;
+        END;
+        $$;
+        CREATE TRIGGER prevent_agent_coordination_plan_mutation
+            BEFORE UPDATE ON agent_coordination_plans
+            FOR EACH ROW EXECUTE FUNCTION aibrain_reject_coordination_plan_mutation();
+        CREATE FUNCTION aibrain_reject_coordination_event_mutation()
+        RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            IF EXISTS (SELECT 1 FROM users u
+                       WHERE u.id=OLD.owner_id AND u.deleted_at IS NULL) THEN
+                RAISE EXCEPTION 'coordination events are immutable'
+                    USING ERRCODE='23514';
+            END IF;
+            RETURN OLD;
+        END;
+        $$;
+        CREATE TRIGGER prevent_agent_coordination_event_update
+            BEFORE UPDATE ON agent_coordination_events
+            FOR EACH ROW EXECUTE FUNCTION aibrain_reject_coordination_event_mutation();
+        CREATE TRIGGER prevent_agent_coordination_event_delete
+            BEFORE DELETE ON agent_coordination_events
+            FOR EACH ROW EXECUTE FUNCTION aibrain_reject_coordination_event_mutation();
+        """,
+    ),
+    PostgresMigration(
+        version=49,
+        name="m20_memory_intelligence_and_sync",
+        sql="""
+        ALTER TABLE memory_items ADD COLUMN provenance_json TEXT;
+        ALTER TABLE memory_items ADD COLUMN fact_status TEXT NOT NULL DEFAULT 'confirmed'
+            CHECK (fact_status IN ('confirmed','inferred','candidate','contradicted'));
+        ALTER TABLE memory_items ADD COLUMN importance REAL NOT NULL DEFAULT 0.5
+            CHECK (importance BETWEEN 0.0 AND 1.0);
+        ALTER TABLE memory_items ADD COLUMN version INTEGER NOT NULL DEFAULT 1
+            CHECK (version >= 1);
+        ALTER TABLE memory_items ADD COLUMN stable_identity TEXT;
+        CREATE UNIQUE INDEX idx_memory_items_stable_identity
+            ON memory_items(user_id, stable_identity)
+            WHERE stable_identity IS NOT NULL;
+        CREATE TABLE memory_candidates (
+            id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            candidate_type TEXT NOT NULL CHECK (candidate_type IN
+                ('preference','goal','context','project')),
+            key TEXT NOT NULL CHECK (length(key) BETWEEN 1 AND 200),
+            value_json TEXT NOT NULL CHECK (value_json::jsonb IS NOT NULL),
+            source TEXT NOT NULL,
+            confidence REAL NOT NULL CHECK (confidence BETWEEN 0.0 AND 1.0),
+            importance REAL NOT NULL CHECK (importance BETWEEN 0.0 AND 1.0),
+            provenance_json TEXT NOT NULL CHECK (provenance_json::jsonb IS NOT NULL),
+            status TEXT NOT NULL CHECK (status IN
+                ('pending','approved','rejected','superseded')),
+            duplicate_of TEXT,
+            contradiction_of TEXT,
+            created_at TEXT NOT NULL,
+            resolved_at TEXT,
+            FOREIGN KEY(duplicate_of) REFERENCES memory_items(id),
+            FOREIGN KEY(contradiction_of) REFERENCES memory_items(id)
+        );
+        CREATE INDEX idx_memory_candidates_owner_status
+            ON memory_candidates(user_id, status, created_at);
+        CREATE TABLE memory_change_events (
+            id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            memory_id TEXT,
+            stable_identity TEXT,
+            device_id TEXT,
+            operation TEXT NOT NULL CHECK (operation IN
+                ('created','updated','deleted','approved','rejected','synchronized')),
+            version INTEGER NOT NULL CHECK (version >= 1),
+            details_json TEXT NOT NULL CHECK (details_json::jsonb IS NOT NULL),
+            created_at TEXT NOT NULL
+        );
+        CREATE INDEX idx_memory_change_events_owner
+            ON memory_change_events(user_id, created_at, id);
+        CREATE FUNCTION aibrain_reject_memory_change_mutation()
+        RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            IF EXISTS (SELECT 1 FROM users u
+                       WHERE u.id=OLD.user_id AND u.deleted_at IS NULL) THEN
+                RAISE EXCEPTION 'memory change events are immutable'
+                    USING ERRCODE='23514';
+            END IF;
+            RETURN OLD;
+        END;
+        $$;
+        CREATE TRIGGER prevent_memory_change_event_update
+            BEFORE UPDATE ON memory_change_events
+            FOR EACH ROW EXECUTE FUNCTION aibrain_reject_memory_change_mutation();
+        CREATE TRIGGER prevent_memory_change_event_delete
+            BEFORE DELETE ON memory_change_events
+            FOR EACH ROW EXECUTE FUNCTION aibrain_reject_memory_change_mutation();
+        CREATE TABLE memory_sync_changes (
+            id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            device_id TEXT NOT NULL,
+            stable_identity TEXT NOT NULL,
+            base_version INTEGER NOT NULL CHECK (base_version >= 0),
+            version INTEGER NOT NULL CHECK (version >= 1),
+            operation TEXT NOT NULL CHECK (operation IN ('upsert','delete')),
+            payload_json TEXT NOT NULL CHECK (payload_json::jsonb IS NOT NULL),
+            created_at TEXT NOT NULL,
+            reconciled_at TEXT,
+            UNIQUE(user_id, device_id, stable_identity, base_version)
+        );
+        CREATE INDEX idx_memory_sync_changes_owner
+            ON memory_sync_changes(user_id, stable_identity, version);
+        """,
+    ),
 
 )
 

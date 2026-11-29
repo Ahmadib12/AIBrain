@@ -51,9 +51,16 @@ def test_passkey_registration_endpoints_require_authentication(client):
             "credential": {},
         },
     )
+    inventory = client.get("/api/v1/auth/passkeys")
+    revoke = client.delete(
+        f"/api/v1/auth/passkeys/{uuid.uuid4()}",
+        json={"password": "safe-password-123"},
+    )
 
     assert options.status_code == 401
     assert verify.status_code == 401
+    assert inventory.status_code == 401
+    assert revoke.status_code == 401
 
 
 def test_passkey_registration_options_use_authenticated_identity(
@@ -486,6 +493,133 @@ def test_passkey_authentication_options_rate_limit_successful_requests(
     assert third.json()["error"]["code"] == "LOGIN_RATE_LIMITED"
     assert len(calls) == 2
 
+
+
+def test_owner_passkey_inventory_returns_only_safe_metadata(client, monkeypatch):
+    token = register_and_login(client)
+    state = get_app_state()
+    user = state.identity.resolve_token(token)
+    captured = {}
+
+    def fake_list_credentials(user_id, *, include_revoked=False):
+        captured["user_id"] = user_id
+        captured["include_revoked"] = include_revoked
+        return [{
+            "id": "passkey-record-1",
+            "user_id": user_id,
+            "credential_id": "sensitive-credential-id",
+            "public_key": b"sensitive-public-key",
+            "sign_count": 99,
+            "name": "My phone",
+            "device_type": "single_device",
+            "backed_up": False,
+            "created_at": "2026-11-29T00:00:00+00:00",
+            "last_used_at": None,
+            "revoked_at": None,
+            "transports": ["internal"],
+        }]
+
+    monkeypatch.setattr(state.webauthn, "list_credentials", fake_list_credentials)
+    response = client.get("/api/v1/auth/passkeys", headers=headers(token))
+
+    assert response.status_code == 200
+    assert captured == {"user_id": user["id"], "include_revoked": True}
+    assert response.json()[0]["id"] == "passkey-record-1"
+    assert response.json()[0]["name"] == "My phone"
+    assert "credential_id" not in response.text
+    assert "public_key" not in response.text
+    assert "sensitive-credential-id" not in response.text
+    assert "sensitive-public-key" not in response.text
+    assert "sign_count" not in response.text
+
+
+def test_owner_passkey_revocation_is_scoped_and_returns_safe_metadata(
+    client,
+    monkeypatch,
+):
+    token = register_and_login(client)
+    state = get_app_state()
+    user = state.identity.resolve_token(token)
+    captured = {}
+
+    def fake_revoke_credential(user_id, record_id):
+        captured["user_id"] = user_id
+        captured["record_id"] = record_id
+        return {
+            "id": record_id,
+            "user_id": user_id,
+            "credential_id": "sensitive-credential-id",
+            "public_key": b"sensitive-public-key",
+            "name": "My phone",
+            "device_type": "single_device",
+            "backed_up": False,
+            "created_at": "2026-11-29T00:00:00+00:00",
+            "last_used_at": None,
+            "revoked_at": "2026-11-29T01:00:00+00:00",
+            "transports": ["internal"],
+        }
+
+    monkeypatch.setattr(state.webauthn, "revoke_credential", fake_revoke_credential)
+    record_id = str(uuid.uuid4())
+    response = client.delete(
+        f"/api/v1/auth/passkeys/{record_id}",
+        headers=headers(token),
+        json={"password": "safe-password-123"},
+    )
+
+    assert response.status_code == 200
+    assert captured == {"user_id": user["id"], "record_id": record_id}
+    assert response.json()["status"] == "revoked"
+    assert response.json()["passkey"]["id"] == record_id
+    assert "credential_id" not in response.text
+    assert "public_key" not in response.text
+    assert "sensitive-credential-id" not in response.text
+
+
+def test_owner_passkey_revocation_requires_password_reauthentication(
+    client,
+    monkeypatch,
+):
+    token = register_and_login(client)
+    state = get_app_state()
+    called = False
+
+    def unexpected_revoke(user_id, record_id):
+        nonlocal called
+        called = True
+        raise AssertionError("Passkey must not be revoked without password reauthentication")
+
+    monkeypatch.setattr(state.webauthn, "revoke_credential", unexpected_revoke)
+    response = client.delete(
+        f"/api/v1/auth/passkeys/{uuid.uuid4()}",
+        headers=headers(token),
+        json={"password": "incorrect-password"},
+    )
+
+    assert response.status_code == 401
+    assert response.json()["error"]["code"] == "REAUTHENTICATION_REQUIRED"
+    assert called is False
+
+
+def test_owner_passkey_revocation_returns_not_found_for_unknown_record(
+    client,
+    monkeypatch,
+):
+    token = register_and_login(client)
+    state = get_app_state()
+
+    def missing_record(user_id, record_id):
+        raise LookupError("Credential not found")
+
+    monkeypatch.setattr(state.webauthn, "revoke_credential", missing_record)
+    response = client.delete(
+        f"/api/v1/auth/passkeys/{uuid.uuid4()}",
+        headers=headers(token),
+        json={"password": "safe-password-123"},
+    )
+
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "PASSKEY_NOT_FOUND"
 
 
 def test_recovery_codes_require_password_and_return_plaintext_once(client):

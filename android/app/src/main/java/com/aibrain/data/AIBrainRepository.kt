@@ -1,0 +1,446 @@
+package com.aibrain.data
+
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import retrofit2.HttpException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.InternalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.json.Json
+import java.io.IOException
+import java.util.UUID
+
+sealed interface AppUiState<out T> {
+    data object Loading : AppUiState<Nothing>
+    data class Ready<T>(val value: T) : AppUiState<T>
+    data class Error(val message: String, val unauthorized: Boolean = false) : AppUiState<Nothing>
+}
+
+data class ChatStreamEvent(
+    val content: String,
+    val providerId: String?,
+    val modelId: String?,
+    val done: Boolean,
+)
+
+class AIBrainRepository(
+    private val api: AIBrainApi,
+    val sessionStore: SessionStorage,
+    private val httpClient: OkHttpClient? = null,
+    private val baseUrl: String = "",
+    onlineState: StateFlow<Boolean> = MutableStateFlow(true),
+) {
+    private val mutex = Mutex()
+
+    val online: StateFlow<Boolean> = onlineState
+    private val localConversationHistory = MutableStateFlow(conversationHistory())
+    val conversationHistoryState: StateFlow<List<ConversationTurn>> = localConversationHistory
+
+    suspend fun registerAndLogin(
+        email: String,
+        password: String,
+        displayName: String?,
+    ): String {
+        return mutex.withLock {
+            api.register(RegisterRequest(email, password, displayName))
+            val response = api.login(LoginRequest(email, password))
+            sessionStore.saveToken(response.access_token)
+            response.access_token
+        }
+    }
+
+    suspend fun login(email: String, password: String): String {
+        return mutex.withLock {
+            val response = api.login(LoginRequest(email, password))
+            sessionStore.saveToken(response.access_token)
+            response.access_token
+        }
+    }
+
+    fun authorization(token: String): String = "Bearer $token"
+
+    suspend fun chat(
+        message: String,
+        model: String?,
+        provider: String?,
+        history: List<ConversationTurn> = conversationHistory(),
+    ): ChatResponse {
+        return authenticated { token ->
+            api.chat(
+                authorization(token),
+                ChatRequest(
+                    messages = buildConversationMessages(history, message),
+                    model = model,
+                    provider = provider,
+                    allow_fallback = true,
+                ),
+            )
+        }
+    }
+
+    @OptIn(InternalCoroutinesApi::class)
+    fun chatStream(
+        message: String,
+        model: String?,
+        provider: String?,
+        history: List<ConversationTurn> = conversationHistory(),
+    ): Flow<ChatStreamEvent> = channelFlow {
+        val token = sessionStore.token()
+        if (token == null) {
+            close(UnauthorizedException())
+            return@channelFlow
+        }
+        if (httpClient == null || baseUrl.isBlank()) {
+            close(IllegalStateException("Streaming transport is not configured"))
+            return@channelFlow
+        }
+        val payload = ChatRequest(
+            messages = buildConversationMessages(history, message),
+            model = model,
+            provider = provider,
+            allow_fallback = true,
+        )
+        val body = Json.encodeToString(payload)
+            .toRequestBody("application/json".toMediaType())
+        val request = Request.Builder()
+            .url(baseUrl.trimEnd('/') + "/api/v1/providers/chat/stream")
+            .header("Authorization", authorization(token))
+            .header("Accept", "text/event-stream")
+            .post(body)
+            .build()
+        val call = httpClient.newCall(request)
+        val cancellationHandler = currentCoroutineContext()[Job]
+            ?.invokeOnCompletion(onCancelling = true) { cause ->
+                if (cause is CancellationException) call.cancel()
+            }
+        try {
+            withContext(Dispatchers.IO) {
+                call.execute().use { response ->
+                    if (!response.isSuccessful) {
+                        if (response.code == 401) {
+                            clearLocalSessionAndHistory()
+                            throw UnauthorizedException()
+                        }
+                        throw StreamHttpException(response.code)
+                    }
+                    val source = response.body?.source()
+                        ?: throw StreamProtocolException("Streaming response had no body")
+                    var completed = false
+                    while (true) {
+                        val line = source.readUtf8Line() ?: break
+                        if (!line.startsWith("data:")) continue
+                        val data = line.removePrefix("data:").trim()
+                        if (data.isBlank()) continue
+                        if (data == "[DONE]") {
+                            completed = true
+                            break
+                        }
+                        val chunk = try {
+                            Json { ignoreUnknownKeys = true }
+                                .decodeFromString<StreamChunkApi>(data)
+                        } catch (error: SerializationException) {
+                            throw StreamProtocolException(
+                                "Streaming response contained invalid event data",
+                                error,
+                            )
+                        }
+                        chunk.error?.let { streamError ->
+                            throw ProviderStreamException(streamError.code ?: "STREAM_FAILED")
+                        }
+                        if (chunk.content.isNotBlank() || chunk.done) {
+                            send(
+                                ChatStreamEvent(
+                                    content = chunk.content,
+                                    providerId = chunk.provider_id,
+                                    modelId = chunk.model_id,
+                                    done = chunk.done,
+                                ),
+                            )
+                        }
+                        if (chunk.done) {
+                            completed = true
+                            break
+                        }
+                    }
+                    if (!completed) {
+                        throw StreamProtocolException("Streaming response ended before completion")
+                    }
+                }
+            }
+        } catch (error: IOException) {
+            currentCoroutineContext().ensureActive()
+            throw error
+        } finally {
+            cancellationHandler?.dispose()
+        }
+    }
+
+    internal fun buildConversationMessages(
+        history: List<ConversationTurn>,
+        message: String,
+    ): List<ChatMessage> {
+        // The UI persists the submitted user turn before starting the network
+        // request so it survives process death. Do not send that same turn twice.
+        val priorHistory = if (
+            history.lastOrNull()?.let { it.role == "user" && it.content == message } == true
+        ) {
+            history.dropLast(1)
+        } else {
+            history
+        }
+        val context = priorHistory.takeLast(MAX_CONTEXT_TURNS)
+            .filter { it.role == "user" || it.role == "assistant" }
+            .map { ChatMessage(it.role, it.content) }
+        return context + ChatMessage("user", message)
+    }
+
+    fun conversationHistory(): List<ConversationTurn> {
+        return try {
+            Json.decodeFromString<List<ConversationTurn>>(
+                sessionStore.conversationHistory(),
+            ).takeLast(MAX_LOCAL_CONVERSATION_TURNS)
+        } catch (_: SerializationException) {
+            emptyList()
+        }
+    }
+
+    fun appendConversationTurn(role: String, content: String): List<ConversationTurn> {
+        require(role == "user" || role == "assistant") { "Unsupported conversation role" }
+        require(content.isNotBlank()) { "Conversation message is empty" }
+        val boundedContent = content.take(MAX_LOCAL_TURN_CHARS)
+        val updated = (conversationHistory() + ConversationTurn(
+            id = UUID.randomUUID().toString(),
+            role = role,
+            content = boundedContent,
+            created_at = System.currentTimeMillis(),
+        )).takeLast(MAX_LOCAL_CONVERSATION_TURNS)
+        sessionStore.saveConversationHistory(Json.encodeToString(updated))
+        localConversationHistory.value = updated
+        return updated
+    }
+
+    fun clearConversationHistory() {
+        sessionStore.saveConversationHistory("[]")
+        localConversationHistory.value = emptyList()
+    }
+
+    suspend fun plans(): List<CoordinationPlan> {
+        return authenticated { token -> api.plans(authorization(token)) }
+    }
+
+    suspend fun roles(): List<AgentRole> {
+        return authenticated { token -> api.roles(authorization(token)) }
+    }
+
+    suspend fun plan(planId: String): CoordinationPlan {
+        return authenticated { token -> api.plan(authorization(token), planId) }
+    }
+
+    suspend fun createPlan(request: String): CoordinationPlan {
+        return authenticated { token ->
+            api.createPlan(authorization(token), CoordinationPlanRequest(request = request))
+        }
+    }
+
+    suspend fun executePlan(planId: String): CoordinationPlan {
+        return authenticated { token -> api.executePlan(authorization(token), planId) }
+    }
+
+    suspend fun cancelPlan(planId: String): CoordinationPlan {
+        return authenticated { token -> api.cancelPlan(authorization(token), planId) }
+    }
+
+    suspend fun memoryCandidates(): List<MemoryCandidate> {
+        return authenticated { token -> api.memoryCandidates(authorization(token)) }
+    }
+
+    suspend fun memories(): List<MemoryRecord> {
+        return authenticated { token -> api.memories(authorization(token)) }
+    }
+
+    suspend fun memoryConsent(): Map<String, kotlinx.serialization.json.JsonElement> {
+        return authenticated { token -> api.memoryConsent(authorization(token)) }
+    }
+
+    suspend fun revokeMemoryConsent(
+        purgeExisting: Boolean,
+    ): Map<String, kotlinx.serialization.json.JsonElement> {
+        return authenticated { token ->
+            api.revokeMemoryConsent(authorization(token), purgeExisting)
+        }
+    }
+
+    suspend fun updateMemoryRetention(retentionDays: Int): Map<String, kotlinx.serialization.json.JsonElement> {
+        return authenticated { token ->
+            api.updateMemoryRetention(
+                authorization(token),
+                MemoryRetentionRequest(retentionDays),
+            )
+        }
+    }
+
+    suspend fun digitalTwin(): DigitalTwinSnapshot {
+        return authenticated { token -> api.digitalTwin(authorization(token)) }
+    }
+
+    suspend fun memoryHistory(): List<MemoryHistoryEntry> {
+        return authenticated { token -> api.memoryHistory(authorization(token)) }
+    }
+
+    suspend fun memorySyncChanges(): List<MemorySyncChange> {
+        return authenticated { token -> api.memorySyncChanges(authorization(token)) }
+    }
+
+    suspend fun resolveCandidate(candidateId: String, approved: Boolean): MemoryCandidate {
+        return authenticated { token ->
+            api.resolveCandidate(
+                authorization(token),
+                candidateId,
+                CandidateResolutionRequest(approved),
+            )
+        }
+    }
+
+    suspend fun updateMemory(
+        memoryId: String,
+        value: kotlinx.serialization.json.JsonElement,
+        confidence: Double,
+        key: String? = null,
+        memoryType: String? = null,
+    ): MemoryRecord {
+        return authenticated { token ->
+            api.updateMemory(
+                authorization(token),
+                memoryId,
+                MemoryUpdateRequest(value, confidence, key, memoryType),
+            )
+        }
+    }
+
+    suspend fun deleteMemory(memoryId: String): Map<String, kotlinx.serialization.json.JsonElement> {
+        return authenticated { token -> api.deleteMemory(authorization(token), memoryId) }
+    }
+
+    suspend fun passkeys(): List<Map<String, kotlinx.serialization.json.JsonElement>> {
+        return authenticated { token -> api.passkeys(authorization(token)) }
+    }
+
+    suspend fun revokePasskey(
+        credentialRecordId: String,
+        password: String,
+    ): Map<String, kotlinx.serialization.json.JsonElement> {
+        require(credentialRecordId.isNotBlank()) { "Passkey reference is required" }
+        require(password.isNotBlank()) { "Password confirmation is required" }
+        return authenticated { token ->
+            api.revokePasskey(
+                authorization(token),
+                credentialRecordId,
+                PasskeyRevokeRequest(password),
+            )
+        }
+    }
+
+    suspend fun providerCatalog(): ProviderCatalog {
+        return authenticated { token -> api.providerCatalog(authorization(token)) }
+    }
+
+    suspend fun accountProfile(): Map<String, kotlinx.serialization.json.JsonElement> {
+        return authenticated { token -> api.me(authorization(token)) }
+    }
+
+    suspend fun sessions(): List<Map<String, kotlinx.serialization.json.JsonElement>> {
+        return authenticated { token -> api.sessions(authorization(token)) }
+    }
+
+    suspend fun revokeSession(
+        sessionRef: String,
+    ): Map<String, kotlinx.serialization.json.JsonElement> {
+        require(sessionRef.isNotBlank()) { "Session reference is required" }
+        return authenticated { token ->
+            api.revokeSession(authorization(token), sessionRef)
+        }
+    }
+
+    suspend fun sessionSecurityEvents(): List<Map<String, kotlinx.serialization.json.JsonElement>> {
+        return authenticated { token -> api.sessionSecurityEvents(authorization(token)) }
+    }
+
+    suspend fun logout() {
+        val token = sessionStore.token()
+        try {
+            if (token != null) {
+                try {
+                    api.logout(authorization(token))
+                } catch (error: HttpException) {
+                    if (error.code() != 401) throw error
+                }
+            }
+        } finally {
+            clearLocalSessionAndHistory()
+        }
+    }
+
+    private fun clearLocalSessionAndHistory() {
+        try {
+            sessionStore.clear()
+        } finally {
+            localConversationHistory.value = emptyList()
+        }
+    }
+
+    fun clearLocalSession() = clearLocalSessionAndHistory()
+
+    suspend fun handleUnauthorizedIfNeeded(error: Throwable): Boolean {
+        if (error is HttpException && error.code() == 401) {
+            clearLocalSessionAndHistory()
+            return true
+        }
+        if (error is UnauthorizedException) {
+            clearLocalSessionAndHistory()
+            return true
+        }
+        return false
+    }
+
+    private suspend fun <T> authenticated(block: suspend (String) -> T): T {
+        val token = sessionStore.token() ?: throw UnauthorizedException()
+        return try {
+            block(token)
+        } catch (error: HttpException) {
+            if (error.code() == 401) {
+                clearLocalSessionAndHistory()
+                throw UnauthorizedException()
+            }
+            throw error
+        }
+    }
+
+    class UnauthorizedException : IllegalStateException("Session unavailable")
+
+    companion object {
+        private const val MAX_LOCAL_CONVERSATION_TURNS = 40
+        private const val MAX_CONTEXT_TURNS = 12
+        private const val MAX_LOCAL_TURN_CHARS = 4_000
+    }
+    class StreamHttpException(val statusCode: Int) :
+        IOException("Streaming request failed with HTTP $statusCode")
+    class StreamProtocolException(message: String, cause: Throwable? = null) :
+        IOException(message, cause)
+    class ProviderStreamException(val errorCode: String) :
+        IOException("Provider stream failed: $errorCode")
+}

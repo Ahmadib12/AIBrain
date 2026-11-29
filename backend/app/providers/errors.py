@@ -29,6 +29,21 @@ class ProviderUnavailableError(ProviderError):
         super().__init__(provider_id, "PROVIDER_UNAVAILABLE", message)
 
 
+class ProviderRateLimitError(ProviderError):
+    def __init__(
+        self,
+        provider_id: str,
+        *,
+        retry_after_seconds: float | None = None,
+    ) -> None:
+        super().__init__(
+            provider_id,
+            "PROVIDER_RATE_LIMITED",
+            "Provider rate limit reached",
+        )
+        self.retry_after_seconds = retry_after_seconds
+
+
 class ProviderTimeoutError(ProviderError):
     def __init__(self, provider_id: str) -> None:
         super().__init__(provider_id, "PROVIDER_TIMEOUT", "Provider request timed out")

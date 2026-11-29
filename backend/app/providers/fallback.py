@@ -10,6 +10,7 @@ from backend.app.providers.errors import (
     ProviderError,
     ProviderTimeoutError,
     ProviderUnavailableError,
+    ProviderRateLimitError,
 )
 from backend.app.providers.health import ProviderHealthMonitor
 from backend.app.providers.interface import AIProvider
@@ -175,6 +176,8 @@ class FallbackExecutor:
                         category = (
                             SafeProviderFailureCategory.PROVIDER_UNAVAILABLE
                             if provider_error.error_code == "PROVIDER_UNAVAILABLE"
+                            else SafeProviderFailureCategory.PROVIDER_RATE_LIMIT
+                            if provider_error.error_code == "PROVIDER_RATE_LIMITED"
                             else SafeProviderFailureCategory.PROVIDER_FAILURE
                         )
                         categories.append(category)
@@ -202,6 +205,8 @@ class FallbackExecutor:
                     categories.append(SafeProviderFailureCategory.PROVIDER_TIMEOUT)
                 elif isinstance(normalized_error, ProviderUnavailableError):
                     categories.append(SafeProviderFailureCategory.PROVIDER_UNAVAILABLE)
+                elif isinstance(normalized_error, ProviderRateLimitError):
+                    categories.append(SafeProviderFailureCategory.PROVIDER_RATE_LIMIT)
                 elif isinstance(normalized_error, ProviderError):
                     categories.append(SafeProviderFailureCategory.PROVIDER_FAILURE)
                 if attempt >= self.max_attempts:

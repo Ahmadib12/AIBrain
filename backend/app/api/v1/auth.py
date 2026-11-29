@@ -75,6 +75,12 @@ class PasskeyRegistrationOptionsRequest(BaseModel):
     password: str = Field(min_length=1, max_length=128)
 
 
+class PasskeyRevokeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    password: str = Field(min_length=1, max_length=128)
+
+
 class PasskeyRegistrationVerifyRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -532,6 +538,89 @@ async def get_passkey_recovery_code_status(
         "remaining": get_app_state().webauthn.count_active_recovery_codes(
             user["id"]
         )
+    }
+
+
+@router.get("/passkeys", response_model=list[dict])
+async def list_passkeys(
+    user: dict = Depends(get_current_user),
+) -> list[dict]:
+    """List the owner's passkeys without exposing credential IDs or public keys."""
+    credentials = get_app_state().webauthn.list_credentials(
+        user["id"],
+        include_revoked=True,
+    )
+    return [
+        {
+            "id": item["id"],
+            "name": item["name"],
+            "device_type": item["device_type"],
+            "backed_up": item["backed_up"],
+            "created_at": item["created_at"],
+            "last_used_at": item["last_used_at"],
+            "revoked_at": item["revoked_at"],
+            "transports": item["transports"],
+        }
+        for item in credentials
+    ]
+
+
+@router.delete("/passkeys/{credential_record_id}", response_model=dict)
+async def revoke_passkey(
+    credential_record_id: UUID,
+    request: PasskeyRevokeRequest,
+    user: dict = Depends(get_current_user),
+) -> dict:
+    """Revoke one passkey belonging to the authenticated owner after password reauthentication."""
+    key = user["email"].strip().lower()
+    if not _reauth_rate_limiter.check_and_record(key):
+        raise HTTPException(
+            status_code=429,
+            detail={
+                "code": "REAUTHENTICATION_RATE_LIMITED",
+                "message": "Too many passkey revocation attempts",
+            },
+        )
+    if not get_app_state().identity.verify_password(
+        user_id=user["id"],
+        password=request.password,
+    ):
+        raise HTTPException(
+            status_code=401,
+            detail={
+                "code": "REAUTHENTICATION_REQUIRED",
+                "message": "Password confirmation failed",
+            },
+        )
+    _reauth_rate_limiter.reset(key)
+    try:
+        credential = get_app_state().webauthn.revoke_credential(
+            user["id"],
+            str(credential_record_id),
+        )
+    except LookupError:
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "code": "PASSKEY_NOT_FOUND",
+                "message": "The requested passkey was not found",
+            },
+        ) from None
+    except ValueError:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": "INVALID_PASSKEY_REFERENCE",
+                "message": "The passkey reference is invalid",
+            },
+        ) from None
+    return {
+        "status": "revoked",
+        "passkey": {
+            "id": credential["id"],
+            "name": credential["name"],
+            "revoked_at": credential["revoked_at"],
+        },
     }
 
 

@@ -118,6 +118,46 @@ def test_postgres_migration_stream_starts_with_identity_schema():
     assert MIGRATIONS[36].version == 37
     assert MIGRATIONS[37].version == 38
     assert MIGRATIONS[38].version == 39
+    assert MIGRATIONS[39].version == 40
+    assert "CREATE TABLE agent_workers" in MIGRATIONS[39].sql
+    assert "CREATE TABLE agent_worker_credentials" in MIGRATIONS[39].sql
+    assert "worker identity fields are immutable" in MIGRATIONS[39].sql
+    assert MIGRATIONS[40].version == 41
+    assert "last_heartbeat_sequence" in MIGRATIONS[40].sql
+    assert MIGRATIONS[41].version == 42
+    assert "validate_agent_worker_credential_insert" in MIGRATIONS[41].sql
+    assert "invalid worker lifecycle transition" in MIGRATIONS[41].sql
+    worker_invariant_sql = MIGRATIONS[41].sql
+    assert len(re.findall(re.escape("LANGUAGE plpgsql AS " + "$" + "$"), worker_invariant_sql)) == 5
+    assert len(re.findall(re.escape("$" + "$;"), worker_invariant_sql)) == 5
+    worker_registry_sql = MIGRATIONS[39].sql
+    assert len(re.findall(re.escape("LANGUAGE plpgsql AS " + "$" + "$"), worker_registry_sql)) == 3
+    assert len(re.findall(re.escape("$" + "$;"), worker_registry_sql)) == 3
+    assert MIGRATIONS[42].version == 43
+    assert "idx_agent_workers_active_instance" in MIGRATIONS[42].sql
+    assert "instance_key" in MIGRATIONS[42].sql
+    assert len(re.findall(re.escape("LANGUAGE plpgsql AS " + "$" + "$"), MIGRATIONS[42].sql)) == 1
+    assert len(re.findall(re.escape("$" + "$;"), MIGRATIONS[42].sql)) == 1
+    assert MIGRATIONS[43].version == 44
+    assert "CREATE TABLE agent_worker_heartbeat_events" in MIGRATIONS[43].sql
+    assert "worker heartbeat audit binding mismatch" in MIGRATIONS[43].sql
+    assert len(re.findall(re.escape("LANGUAGE plpgsql AS " + "$" + "$"), MIGRATIONS[43].sql)) == 2
+    assert len(re.findall(re.escape("$" + "$;"), MIGRATIONS[43].sql)) == 2
+    assert MIGRATIONS[44].version == 45
+    assert "worker_liveness_configuration" in MIGRATIONS[44].name
+    assert "heartbeat_interval_seconds" in MIGRATIONS[44].sql
+    assert MIGRATIONS[45].version == 46
+    assert "durable_supervisor_lease_and_fencing" in MIGRATIONS[45].name
+    assert "agent_supervisor_leases" in MIGRATIONS[45].sql
+    assert MIGRATIONS[46].version == 47
+    assert "safe_worker_reconciliation_evidence" in MIGRATIONS[46].name
+    assert "agent_worker_reconciliation_events" in MIGRATIONS[46].sql
+    assert MIGRATIONS[47].version == 48
+    assert "m19_multi_agent_coordination" in MIGRATIONS[47].name
+    assert "agent_coordination_plans" in MIGRATIONS[47].sql
+    assert MIGRATIONS[48].version == 49
+    assert "m20_memory_intelligence_and_sync" in MIGRATIONS[48].name
+    assert "memory_candidates" in MIGRATIONS[48].sql
     assert "redrive_count" in MIGRATIONS[35].sql
     assert "claim_token" in MIGRATIONS[35].sql
     assert "security_notification_operator_events" in MIGRATIONS[35].sql

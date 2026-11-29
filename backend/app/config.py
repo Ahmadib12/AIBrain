@@ -17,6 +17,20 @@ class Settings(BaseSettings):
     provider_max_attempts: int = 2
     fallback_enabled: bool = True
     mock_provider_simulate_failure: bool = False
+    openai_api_key: SecretStr | None = Field(default=None, repr=False)
+    openai_base_url: str = "https://api.openai.com/v1"
+    openai_models: str = "gpt-4o-mini"
+    anthropic_api_key: SecretStr | None = Field(default=None, repr=False)
+    anthropic_base_url: str = "https://api.anthropic.com"
+    anthropic_models: str = "claude-3-5-haiku-latest"
+    gemini_api_key: SecretStr | None = Field(default=None, repr=False)
+    gemini_base_url: str = "https://generativelanguage.googleapis.com/v1beta"
+    gemini_models: str = "gemini-2.0-flash"
+    groq_api_key: SecretStr | None = Field(default=None, repr=False)
+    groq_base_url: str = "https://api.groq.com/openai/v1"
+    groq_models: str = "llama-3.3-70b-versatile"
+    local_inference_base_url: str = "http://127.0.0.1:11434/v1"
+    local_inference_models: str = "llama3.2"
     database_url: str = "sqlite:///:memory:"
     session_ttl_seconds: int = Field(default=86_400, gt=0)
     max_request_body_bytes: int = Field(default=1_048_576, gt=0)
@@ -60,6 +74,11 @@ class Settings(BaseSettings):
     security_notification_smtp_timeout_seconds: float = Field(default=10.0, gt=0, le=60)
     security_notification_worker_interval_seconds: int = Field(default=30, gt=0)
     security_notification_batch_size: int = Field(default=10, ge=1, le=100)
+    worker_supervision_enabled: bool = False
+    worker_supervisor_deployment_id: str = Field(default="default", min_length=1, max_length=128)
+    worker_supervisor_id: str = Field(default="", max_length=128)
+    worker_supervision_interval_seconds: int = Field(default=15, ge=1, le=3600)
+    worker_supervisor_lease_seconds: int = Field(default=60, ge=5, le=3600)
 
     webauthn_enabled: bool = False
     webauthn_rp_id: str | None = None
