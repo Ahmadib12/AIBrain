@@ -1491,6 +1491,10 @@ class RedisAsyncLiveTranslationTransportAdapter:
         connection = await self._connection(user_id, session_id, connection_token)
         await connection.acknowledge(event_id)
 
+    async def wait_for_failure(self, user_id: str, session_id: UUID, connection_token: str) -> None:
+        connection = await self._connection(user_id, session_id, connection_token)
+        await connection.wait_for_failure()
+
     async def close(self) -> None:
         """Release all worker-local WebSocket leases during application shutdown."""
         async with self._lock:
