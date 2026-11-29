@@ -949,6 +949,35 @@ class AIBrainRepository(
         } finally { plaintext.fill(0) }
     }
 
+    suspend fun initializeEncryptedAutomationCollectionWithVault(
+        ownerId: String,
+        deviceId: String,
+        collection: String,
+        plaintext: ByteArray,
+        collectionKey: ByteArray,
+        activeDevicePublicKeys: Map<String, String>,
+        recoveryPassphrase: CharArray,
+        localKeyStore: AutomationCollectionKeyStore,
+    ): kotlinx.serialization.json.JsonObject {
+        require(collectionKey.size == 32 && recoveryPassphrase.size >= 16)
+        try {
+            backupMergedAutomationCollectionKey(
+                ownerId, deviceId, collection, 1, collectionKey, recoveryPassphrase.copyOf(),
+            )
+            localKeyStore.put(ownerId, collection, 1, collectionKey)
+            provisionAutomationCollectionEpoch(
+                ownerId, deviceId, collection, 1, collectionKey, activeDevicePublicKeys,
+            )
+            return encryptAndSyncAutomationState(
+                ownerId, deviceId, collection, 0, 1, collectionKey, plaintext,
+            )
+        } finally {
+            recoveryPassphrase.fill(0.toChar())
+            collectionKey.fill(0)
+            plaintext.fill(0)
+        }
+    }
+
     /**
      * Explicitly migrates a legacy epoch-0 record after the owner has
      * independently recovered/decrypted its plaintext. Never guesses that
