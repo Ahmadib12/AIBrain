@@ -1,6 +1,8 @@
 package com.aibrain.ui
 
 import android.Manifest
+import android.os.Handler
+import android.os.Looper
 import android.app.Activity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -340,6 +342,7 @@ private fun ConversationScreen(
     val online by repository.online.collectAsState()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
     val lifecycleOwner = LocalLifecycleOwner.current
     val voice = remember(context) { VoiceController(context) }
     var listening by remember { mutableStateOf(false) }
@@ -372,25 +375,35 @@ private fun ConversationScreen(
             token = token,
             speechProviderId = providerId,
             onStatus = { status ->
-                voiceStatus = status
-                listening = status.startsWith("Listening")
+                mainHandler.post {
+                    voiceStatus = status
+                    listening = status.startsWith("Listening")
+                }
             },
             onTranscript = { transcript ->
-                repository.appendConversationTurn("user", transcript)
-                message = ""
+                mainHandler.post {
+                    repository.appendConversationTurn("user", transcript)
+                    message = ""
+                }
             },
             onResponse = { response ->
-                repository.appendConversationTurn("assistant", response)
-                lastResponseText = response
+                mainHandler.post {
+                    repository.appendConversationTurn("assistant", response)
+                    lastResponseText = response
+                }
             },
             onError = { message ->
-                error = message
-                listening = false
-                voiceTransport = null
+                mainHandler.post {
+                    error = message
+                    listening = false
+                    voiceTransport = null
+                }
             },
             onComplete = {
-                listening = false
-                voiceTransport = null
+                mainHandler.post {
+                    listening = false
+                    voiceTransport = null
+                }
             },
         )
         voiceTransport = transport
