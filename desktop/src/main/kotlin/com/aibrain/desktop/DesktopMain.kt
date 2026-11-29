@@ -545,11 +545,11 @@ private class DesktopWindow : JFrame("AIBrain") {
                         manageSecurity()
                     }
                 } catch (error: Throwable) {
-                    if (error is SessionExpiredException) {
-                        invalidateExpiredSession(currentToken, requestEpoch)
-                        SwingUtilities.invokeLater { status.text = "Session expired; sign in again" }
+                    if (error is SessionExpiredException) invalidateExpiredSession(currentToken, requestEpoch)
+                    SwingUtilities.invokeLater {
+                        if (isCurrentSession(currentToken, requestEpoch)) showError(error)
+                        else if (error is SessionExpiredException && token == null) status.text = "Session expired; sign in again"
                     }
-                    SwingUtilities.invokeLater { showError(error) }
                 } finally {
                     password.fill('\u0000')
                 }
