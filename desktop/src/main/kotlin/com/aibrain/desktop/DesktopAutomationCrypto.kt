@@ -179,6 +179,12 @@ object DesktopAutomationCrypto {
 
     data class RecoveryBackup(val saltBase64: String, val nonceBase64: String, val ciphertextBase64: String, val sha256: String)
 
+    internal fun deriveVaultKey(passphrase: CharArray, salt: ByteArray): ByteArray {
+        require(passphrase.size >= 16 && salt.size == SALT_BYTES)
+        val encoded = utf8(passphrase)
+        return try { argon2(encoded, salt) } finally { encoded.fill(0) }
+    }
+
     private fun argon2(password: ByteArray, salt: ByteArray): ByteArray {
         val params = Argon2Parameters.Builder(Argon2Parameters.ARGON2_id)
             .withVersion(Argon2Parameters.ARGON2_VERSION_13).withIterations(ARGON_ITERATIONS)
