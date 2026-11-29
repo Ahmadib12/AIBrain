@@ -246,9 +246,16 @@ async def execute_read_only_workflow_step(
                 user["id"], run_id, node_id, worker_id, fencing_token,
                 lease_seconds=60,
             )
+            execution_fence = {
+                "run_id": run_id,
+                "node_id": node_id,
+                "worker_id": worker_id,
+                "fencing_token": fencing_token,
+            }
             result = _get_tool_gateway().execute(
                 {"id": request["id"], "user_id": user["id"]},
                 user_id=user["id"],
+                execution_fence=execution_fence,
             )
             _repo().renew_step_execution_lease(
                 user["id"], run_id, node_id, worker_id, fencing_token,
