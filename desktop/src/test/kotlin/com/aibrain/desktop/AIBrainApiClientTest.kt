@@ -122,6 +122,12 @@ data: {"content":"world","provider_id":"mock","model_id":"mock-v1","done":true,"
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         val planId = "123e4567-e89b-12d3-a456-426614174000"
         val calls = mutableListOf<String>()
+        server.createContext("/api/v1/multi-agent/roles") { exchange ->
+            assertEquals("Bearer multi-agent-token", exchange.requestHeaders.getFirst("Authorization"))
+            val response = """[{"role_id":"researcher","name":"Researcher"}]"""
+            exchange.sendResponseHeaders(200, response.toByteArray().size.toLong())
+            exchange.responseBody.use { it.write(response.toByteArray()) }
+        }
         server.createContext("/api/v1/multi-agent/plans") { exchange ->
             assertEquals("Bearer multi-agent-token", exchange.requestHeaders.getFirst("Authorization"))
             if (exchange.requestMethod == "POST") {
@@ -155,7 +161,12 @@ data: {"content":"world","provider_id":"mock","model_id":"mock-v1","done":true,"
         server.start()
         try {
             val client = AIBrainApiClient("http://127.0.0.1:" + server.address.port)
-            assertEquals("proposed", client.createMultiAgentPlan("multi-agent-token", "Research and summarize")["status"]?.jsonPrimitive?.content)
+            assertEquals("researcher", client.multiAgentRoles("multi-agent-token").single()["role_id"]?.jsonPrimitive?.content)
+            val subtasks = listOf(
+                Triple("researcher", "Research", "Find reliable sources"),
+                Triple("writer", "Summarize", "Write a concise summary"),
+            )
+            assertEquals("proposed", client.createMultiAgentPlan("multi-agent-token", "Research and summarize", subtasks)["status"]?.jsonPrimitive?.content)
             assertEquals(planId, client.listMultiAgentPlans("multi-agent-token").single()["id"]?.jsonPrimitive?.content)
             assertEquals("completed", client.executeMultiAgentPlan("multi-agent-token", planId)["status"]?.jsonPrimitive?.content)
             assertEquals("cancelled", client.cancelMultiAgentPlan("multi-agent-token", planId)["status"]?.jsonPrimitive?.content)
