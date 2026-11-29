@@ -738,6 +738,71 @@ class AIBrainApiClient(baseUrl: String) {
         request("DELETE", "/api/v1/auth/passkeys/$credentialRecordId", body, token)
     }
 
+    fun automationWorkflows(token: String): List<JsonObject> =
+        request("GET", "/api/v1/automation/workflows", token = token)["items"]
+            ?.jsonArray?.map { it.jsonObject }.orEmpty()
+
+    fun automationRuns(token: String, status: String? = null): List<JsonObject> {
+        require(status == null || status in setOf("pending_review", "accepted", "rejected", "cancelled"))
+        val suffix = status?.let { "?status=$it" } ?: ""
+        return request("GET", "/api/v1/automation/runs$suffix", token = token)["items"]
+            ?.jsonArray?.map { it.jsonObject }.orEmpty()
+    }
+
+    fun createAutomationGraphWorkflow(
+        token: String, name: String, description: String, intervalSeconds: Long,
+        toolId: String, arguments: JsonObject,
+    ): JsonObject {
+        require(name.isNotBlank() && name.length <= 120)
+        require(description.length <= 1000)
+        require(intervalSeconds in 60L..2_592_000L)
+        require(toolId.matches(Regex("[a-z][a-z0-9_.:-]{1,95}")))
+        val graph = buildJsonObject {
+            put("version", 1)
+            put("nodes", buildJsonArray {
+                add(buildJsonObject {
+                    put("id", "step1")
+                    put("tool_id", toolId)
+                    put("arguments", arguments)
+                    put("depends_on", buildJsonArray { })
+                })
+            })
+        }
+        val body = buildJsonObject {
+            put("name", name.trim())
+            put("description", description)
+            put("trigger_type", "interval")
+            put("trigger", buildJsonObject { put("interval_seconds", intervalSeconds) })
+            put("graph", graph)
+        }
+        return request("POST", "/api/v1/automation/graphs/workflows", body, token)
+    }
+
+    fun activateAutomationWorkflow(token: String, workflowId: String): JsonObject =
+        request("POST", "/api/v1/automation/workflows/$workflowId/activate",
+            buildJsonObject { put("confirmed", true) }, token)
+
+    fun pauseAutomationWorkflow(token: String, workflowId: String): JsonObject =
+        request("POST", "/api/v1/automation/workflows/$workflowId/pause", token = token)
+
+    fun archiveAutomationWorkflow(token: String, workflowId: String): JsonObject =
+        request("POST", "/api/v1/automation/workflows/$workflowId/archive", token = token)
+
+    fun reviewAutomationRun(token: String, runId: String, decision: String): JsonObject {
+        require(decision in setOf("accept", "reject"))
+        return request("POST", "/api/v1/automation/runs/$runId/review",
+            buildJsonObject { put("decision", decision); put("reason", "") }, token)
+    }
+
+    fun prepareAutomationRun(token: String, runId: String): JsonObject =
+        request("POST", "/api/v1/automation/runs/$runId/prepare", token = token)
+
+    fun automationRunSteps(token: String, runId: String): JsonObject =
+        request("GET", "/api/v1/automation/runs/$runId/steps", token = token)
+
+    fun requestAutomationStepAuthorization(token: String, runId: String, nodeId: String): JsonObject =
+        request("POST", "/api/v1/automation/runs/$runId/steps/$nodeId/authorization-request", token = token)
+
     fun logout(token: String) {
         request("POST", "/api/v1/auth/logout", token = token)
     }
