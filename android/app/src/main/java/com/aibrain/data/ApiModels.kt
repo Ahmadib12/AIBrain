@@ -224,3 +224,7 @@ data class ProviderCatalogEntry(
     val models: List<String>,
     val capabilities: List<String> = emptyList(),
 )
+
+
+@Serializable
+data class PasskeyRevokeRequest(val password: String)
