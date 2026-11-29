@@ -401,6 +401,11 @@ async def live_translation_stream(websocket: WebSocket, session_id: UUID) -> Non
                 except LiveTranslationError:
                     raise LiveTranslationPipelineError("Session utterance quota or consent is unavailable") from None
                 result = None
+                cancellation = getattr(state, "agli_cancellation", None)
+                cancellation_task = (
+                    await cancellation.register_current_task(session_id)
+                    if cancellation is not None else None
+                )
                 try:
                     result = await coordinator.translate_utterance(
                         user_id=user["id"],
@@ -450,6 +455,8 @@ async def live_translation_stream(websocket: WebSocket, session_id: UUID) -> Non
                     state.agli_live_transport.unregister_pipeline_task(
                         user["id"], session_id, pipeline_task
                     )
+                    if cancellation is not None and cancellation_task is not None:
+                        await cancellation.unregister_task(session_id, cancellation_task)
 
         async def send_loop():
             while True:
@@ -490,10 +497,20 @@ async def live_translation_stream(websocket: WebSocket, session_id: UUID) -> Non
 
         receive_task = asyncio.create_task(receive_loop())
         send_task = asyncio.create_task(send_loop())
+        watched_tasks = {receive_task, send_task}
+        cancellation = getattr(state, "agli_cancellation", None)
+        cancellation_stop = asyncio.Event()
+        cancellation_task = None
+        if cancellation is not None:
+            cancellation_task = asyncio.create_task(
+                cancellation.watch_session(session_id, cancellation_stop)
+            )
+            watched_tasks.add(cancellation_task)
         done, pending = await asyncio.wait(
-            {receive_task, send_task},
+            watched_tasks,
             return_when=asyncio.FIRST_COMPLETED,
         )
+        cancellation_stop.set()
         for task in pending:
             task.cancel()
         await asyncio.gather(*pending, return_exceptions=True)
