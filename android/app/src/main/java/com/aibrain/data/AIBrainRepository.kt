@@ -22,6 +22,7 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.IOException
+import java.util.UUID
 
 sealed interface AppUiState<out T> {
     data object Loading : AppUiState<Nothing>
@@ -161,6 +162,35 @@ class AIBrainRepository(
         } finally {
             cancellationHandler?.dispose()
         }
+    }
+
+    fun conversationHistory(): List<ConversationTurn> {
+        return try {
+            Json.decodeFromString<List<ConversationTurn>>(
+                sessionStore.conversationHistory(),
+            ).takeLast(MAX_LOCAL_CONVERSATION_TURNS)
+        } catch (_: SerializationException) {
+            emptyList()
+        }
+    }
+
+    fun appendConversationTurn(role: String, content: String): List<ConversationTurn> {
+        require(role == "user" || role == "assistant") { "Unsupported conversation role" }
+        require(content.isNotBlank() && content.length <= MAX_LOCAL_TURN_CHARS) {
+            "Conversation message is empty or too large"
+        }
+        val updated = (conversationHistory() + ConversationTurn(
+            id = UUID.randomUUID().toString(),
+            role = role,
+            content = content,
+            created_at = System.currentTimeMillis(),
+        )).takeLast(MAX_LOCAL_CONVERSATION_TURNS)
+        sessionStore.saveConversationHistory(Json.encodeToString(updated))
+        return updated
+    }
+
+    fun clearConversationHistory() {
+        sessionStore.saveConversationHistory("[]")
     }
 
     suspend fun plans(): List<CoordinationPlan> {
@@ -320,6 +350,11 @@ class AIBrainRepository(
     }
 
     class UnauthorizedException : IllegalStateException("Session unavailable")
+
+    companion object {
+        private const val MAX_LOCAL_CONVERSATION_TURNS = 100
+        private const val MAX_LOCAL_TURN_CHARS = 16_000
+    }
     class StreamHttpException(val statusCode: Int) :
         IOException("Streaming request failed with HTTP $statusCode")
     class StreamProtocolException(message: String, cause: Throwable? = null) :
