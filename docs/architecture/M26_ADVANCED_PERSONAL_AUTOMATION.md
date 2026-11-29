@@ -496,3 +496,10 @@ erasure review, and dedicated acceptance verification remain open.
   and provisions only missing current-key-version envelopes for the active
   devices. Collection keys are cleared from temporary byte buffers after each
   provisioning operation. The UI never sends the recovery phrase to the server.
+
+
+- Desktop UI now exposes a Devices & sync workflow: unlock/create the encrypted
+  Ed25519/X25519 identity vault, enroll or resume the device, issue a
+  device-bound session, attest the X25519 key, list enrolled devices, revoke
+  selected devices, and restore collection keys from the newest encrypted
+  recovery archive using the owner-held passphrase.
