@@ -375,6 +375,7 @@ class AIBrainRepository(
         sessionId: String,
         invitationToken: String,
         explicitAudioConsent: Boolean,
+        explicitCloudProcessingConsent: Boolean = false,
     ): LiveTranslationSession {
         require(sessionId.isNotBlank() && invitationToken.length >= 32)
         require(explicitAudioConsent) { "Explicit microphone consent is required" }
@@ -382,7 +383,11 @@ class AIBrainRepository(
             api.joinLiveTranslation(
                 authorization(token),
                 sessionId,
-                LiveTranslationJoinRequest(invitationToken, explicitAudioConsent),
+                LiveTranslationJoinRequest(
+                    invitationToken,
+                    explicitAudioConsent,
+                    explicitCloudProcessingConsent,
+                ),
             )
         }
     }
