@@ -64,7 +64,7 @@ end
 local actor = ARGV[1]
 if redis.call('HGET', KEYS[1], actor .. ':participant') ~= '1' then return {'forbidden'} end
 if ARGV[2] == 'owner' and redis.call('HGET', KEYS[1], 'owner_key') ~= actor then return {'forbidden'} end
-if ARGV[2] == 'owner' and ARGV[3] ~= 'owner_close' then return {'forbidden'} end
+if ARGV[2] == 'owner' and ARGV[3] ~= 'owner_close' and ARGV[3] ~= 'owner_revoke' then return {'forbidden'} end
 redis.call('HSET', KEYS[1], 'status', 'closed', 'closed_at_ms', tostring(now_ms), 'close_reason', ARGV[3], 'invitation_digest', '')
 return {'ok'}
 """
