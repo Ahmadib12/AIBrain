@@ -1466,7 +1466,7 @@ private class DesktopWindow : JFrame("AIBrain") {
         }
         val choice = JOptionPane.showOptionDialog(this, panel, "Enrolled devices",
             JOptionPane.DEFAULT_OPTION, JOptionPane.PLAIN_MESSAGE, null,
-            arrayOf("Restore encrypted collections", "Revoke selected device", "Close"), "Close")
+            arrayOf("Restore encrypted collections", "Create recovery backup", "Revoke selected device", "Close"), "Close")
         if (choice == 0) {
             val phraseField = JPasswordField()
             if (JOptionPane.showConfirmDialog(this, phraseField,
@@ -1515,7 +1515,51 @@ private class DesktopWindow : JFrame("AIBrain") {
             }.start()
             return
         }
-        if (choice != 1) return
+        if (choice == 1) {
+            val collection = JOptionPane.showInputDialog(
+                this, "Collection ID (for example, memory)", "Create recovery backup",
+                JOptionPane.QUESTION_MESSAGE,
+            )?.trim() ?: return
+            val epochText = JOptionPane.showInputDialog(this, "Current encryption epoch", "1") ?: return
+            val epoch = epochText.toLongOrNull()
+            if (!collection.matches(Regex("[a-z][a-z0-9_-]{1,63}")) || epoch == null || epoch < 1) {
+                showError(IllegalArgumentException("Enter a valid collection ID and positive epoch")); return
+            }
+            val phraseField = JPasswordField()
+            if (JOptionPane.showConfirmDialog(this, phraseField,
+                    "Recovery passphrase (at least 16 characters)", JOptionPane.OK_CANCEL_OPTION,
+                    JOptionPane.PLAIN_MESSAGE) != JOptionPane.OK_OPTION) return
+            val phrase = phraseField.password
+            if (phrase.size < 16) {
+                phrase.fill(0.toChar())
+                showError(IllegalArgumentException("Recovery passphrase must contain at least 16 characters")); return
+            }
+            val requestEpoch = sessionEpoch
+            status.text = "Creating encrypted recovery backup…"
+            Thread {
+                try {
+                    client.createRecoveryBackupForLocalCollection(
+                        deviceToken, ownerId, currentDeviceId, collection, epoch, phrase,
+                    )
+                    SwingUtilities.invokeLater {
+                        if (isCurrentSession(deviceToken, requestEpoch)) {
+                            status.text = "Encrypted recovery backup created"
+                            JOptionPane.showMessageDialog(
+                                this,
+                                "Encrypted recovery backup created. Keep the passphrase safe; AIBrain cannot recover it.",
+                            )
+                        }
+                    }
+                } catch (error: Throwable) {
+                    phrase.fill(0.toChar())
+                    SwingUtilities.invokeLater {
+                        if (isCurrentSession(deviceToken, requestEpoch)) showError(error)
+                    }
+                }
+            }.apply { isDaemon = true; start() }
+            return
+        }
+        if (choice != 2) return
         val selected = list.selectedValue
         if (selected == null || !selected.active) {
             showError(IllegalArgumentException("Select an active device first")); return
