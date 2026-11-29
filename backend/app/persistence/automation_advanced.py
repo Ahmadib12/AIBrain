@@ -754,6 +754,37 @@ class AdvancedAutomationRepository:
         return {"items": [dict(row) for row in rows],
                 "server_can_decrypt": False}
 
+    def key_rotation_status(self, owner_id: str, *, collection: str,
+                            epoch: int) -> dict:
+        """Report whether every active registered device has the requested epoch."""
+        if not isinstance(collection, str) or not re.fullmatch(r"[a-z][a-z0-9_-]{1,63}", collection):
+            raise ValueError("Collection name is invalid")
+        if isinstance(epoch, bool) or not isinstance(epoch, int) or epoch < 1:
+            raise ValueError("Key epoch must be positive")
+        rows = self.database.connect().execute(
+            """SELECT d.id AS device_id,k.key_version,
+                      e.epoch AS envelope_epoch,e.envelope_sha256
+               FROM devices d
+               JOIN automation_device_encryption_keys k
+                 ON k.device_id=d.id AND k.user_id=d.user_id
+               LEFT JOIN automation_key_envelopes e
+                 ON e.user_id=d.user_id AND e.collection=? AND e.epoch=?
+                AND e.recipient_device_id=d.id AND e.recipient_key_version=k.key_version
+               WHERE d.user_id=? AND d.status='active'
+               ORDER BY d.id""",
+            (collection, epoch, owner_id),
+        ).fetchall()
+        missing = [row["device_id"] for row in rows if row["envelope_epoch"] is None]
+        return {
+            "collection": collection,
+            "epoch": epoch,
+            "registered_active_device_count": len(rows),
+            "ready_device_count": len(rows) - len(missing),
+            "missing_device_ids": missing,
+            "ready": bool(rows) and not missing,
+            "server_can_decrypt": False,
+        }
+
     def sync_encrypted_state(self, owner_id: str, *, device_id: str,
                              collection: str, base_version: int, encryption_epoch: int,
                              ciphertext_b64: str, ciphertext_sha256: str) -> dict:
@@ -803,6 +834,12 @@ class AdvancedAutomationRepository:
                 (owner_id, collection),
             ).fetchone()
             current = row["version"] if row else 0
+            current_epoch = row["encryption_epoch"] if row else 0
+            if encryption_epoch not in {max(1, current_epoch), current_epoch + 1}:
+                raise PermissionError("Sync epoch must remain current or advance exactly one generation")
+            rotation = self.key_rotation_status(owner_id, collection=collection, epoch=encryption_epoch)
+            if not rotation["ready"]:
+                raise PermissionError("Every active registered device must receive this collection epoch before sync can advance")
             if current != base_version:
                 return {"status": "conflict", "current_version": current,
                         "current_encryption_epoch": row["encryption_epoch"] if row else None,
@@ -850,4 +887,18 @@ class AdvancedAutomationRepository:
         ).fetchone()
         if row is None:
             return {"version": 0, "ciphertext_b64": None}
+        key = self.database.connect().execute(
+            "SELECT key_version FROM automation_device_encryption_keys WHERE device_id=? AND user_id=?",
+            (device_id, owner_id),
+        ).fetchone()
+        if key is None:
+            raise PermissionError("Device encryption identity is not registered")
+        envelope = self.database.connect().execute(
+            """SELECT 1 FROM automation_key_envelopes
+               WHERE user_id=? AND collection=? AND epoch=? AND recipient_device_id=?
+                 AND recipient_key_version=?""",
+            (owner_id, collection, row["encryption_epoch"], device_id, key["key_version"]),
+        ).fetchone()
+        if envelope is None:
+            raise PermissionError("Device has no current key envelope for this sync epoch")
         return dict(row)
