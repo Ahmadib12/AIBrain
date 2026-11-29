@@ -1,7 +1,11 @@
 import pytest
 
 from backend.app.voice.contracts import VoiceProviderCapabilities
-from backend.app.voice.providers import SpeechRecognitionResult
+from backend.app.voice.providers import (
+    SpeechRecognitionResult,
+    VoiceAudioInputError,
+    bounded_audio_chunks,
+)
 from backend.app.voice.registry import VoiceProviderError, VoiceProviderRegistry
 from backend.app.voice.testing import FakeSpeechToTextProvider, FakeTextToSpeechProvider
 
@@ -88,3 +92,54 @@ def test_registry_enforces_language_and_capacity() -> None:
 def test_recognition_result_rejects_credential_like_text() -> None:
     with pytest.raises(ValueError, match="credential-like"):
         SpeechRecognitionResult(text="password=hunter2", language_code="en")
+
+
+
+@pytest.mark.asyncio
+async def test_bounded_audio_stream_rejects_oversized_chunks_and_total() -> None:
+    async def oversized():
+        yield b"x" * 5
+
+    with pytest.raises(VoiceAudioInputError, match="chunk"):
+        _ = [chunk async for chunk in bounded_audio_chunks(
+            oversized(), max_chunk_bytes=4, max_total_bytes=8
+        )]
+
+    async def too_long():
+        yield b"1234"
+        yield b"5678"
+        yield b"9"
+
+    with pytest.raises(VoiceAudioInputError, match="stream"):
+        _ = [chunk async for chunk in bounded_audio_chunks(
+            too_long(), max_chunk_bytes=4, max_total_bytes=8
+        )]
+
+
+@pytest.mark.asyncio
+async def test_bounded_audio_stream_rejects_non_bytes_and_empty_chunks() -> None:
+    async def invalid():
+        yield b""
+
+    with pytest.raises(VoiceAudioInputError):
+        _ = [chunk async for chunk in bounded_audio_chunks(invalid())]
+
+
+@pytest.mark.asyncio
+async def test_bounded_audio_stream_forwards_valid_chunks_without_retaining_them() -> None:
+    chunks = [b"first", b"second"]
+
+    async def stream():
+        for chunk in chunks:
+            yield chunk
+
+    result = [chunk async for chunk in bounded_audio_chunks(stream())]
+    assert result == chunks
+
+
+def test_recognition_result_normalizes_language_and_rejects_malformed_code() -> None:
+    assert SpeechRecognitionResult(
+        text="hello", language_code=" EN-us "
+    ).language_code == "en-us"
+    with pytest.raises(ValueError, match="BCP 47"):
+        SpeechRecognitionResult(text="hello", language_code="en--us")
