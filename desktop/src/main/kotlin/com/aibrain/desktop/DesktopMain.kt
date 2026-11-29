@@ -931,7 +931,8 @@ private class DesktopWindow : JFrame("AIBrain") {
     ) {
         val choices = arrayOf(
             "Create draft workflow", "Manage a workflow", "Review a scheduled run",
-            "Create coordinator proposal", "Review agent proposals", "Manage trigger consents",
+            "Create coordinator proposal", "Review agent proposals",
+            "Create signed device trigger", "Manage trigger consents",
             "Refresh", "Close",
         )
         val selected = JOptionPane.showInputDialog(
@@ -1180,6 +1181,71 @@ private class DesktopWindow : JFrame("AIBrain") {
                         SwingUtilities.invokeLater { showError(failure) }
                     }
                 }.apply { isDaemon = true; start() }
+            }
+            "Create signed device trigger" -> {
+                val preferences = java.util.prefs.Preferences.userNodeForPackage(DesktopWindow::class.java)
+                val deviceId = preferences.get("device_id", null)
+                if (deviceId.isNullOrBlank()) {
+                    showError(IllegalStateException("Enroll this desktop device before creating a trigger"))
+                    return
+                }
+                val workflowId = JOptionPane.showInputDialog(this, "Already-active workflow ID")?.trim().orEmpty()
+                if (workflowId.isEmpty()) return
+                val scope = JOptionPane.showInputDialog(this, "Trigger scope", "device.event")?.trim().orEmpty()
+                if (!scope.matches(Regex("[a-z][a-z0-9_.:-]{1,95}"))) {
+                    showError(IllegalArgumentException("Trigger scope is invalid")); return
+                }
+                val phraseField = JPasswordField()
+                if (JOptionPane.showConfirmDialog(
+                    this, phraseField, "Unlock enrolled device identity (16+ characters)",
+                    JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE,
+                ) != JOptionPane.OK_OPTION) return
+                val phrase = phraseField.password
+                if (phrase.size < 16) {
+                    phrase.fill(0.toChar())
+                    showError(IllegalArgumentException("Device identity passphrase must contain at least 16 characters"))
+                    return
+                }
+                val identityPath = Path.of(System.getProperty("user.home"), ".aibrain", "device-identity.enc")
+                val vault = DesktopDeviceIdentityVault(identityPath)
+                val requestEpoch = sessionEpoch
+                Thread {
+                    var identity: DesktopDeviceIdentityVault.Identity? = null
+                    try {
+                        identity = vault.load(phrase)
+                        val ownerId = client.accountProfile(currentToken)["id"]?.jsonPrimitive?.content
+                            ?: error("Account identity is unavailable")
+                        val consent = client.createDeviceAutomationTriggerConsent(
+                            currentToken, deviceId, workflowId, scope,
+                        )
+                        val consentId = consent["id"]?.jsonPrimitive?.content
+                            ?: error("Trigger consent response is incomplete")
+                        val event = client.submitSignedDeviceAutomationTriggerEvent(
+                            currentToken, ownerId, deviceId, consentId, scope, identity,
+                            buildJsonObject { put("source", "owner_manual") },
+                        )
+                        SwingUtilities.invokeLater {
+                            if (isCurrentSession(currentToken, requestEpoch)) {
+                                val proposalId = event["review_proposal_id"]?.jsonPrimitive?.content
+                                status.text = if (proposalId != null)
+                                    "Signed trigger accepted; run proposal awaits owner review"
+                                else "Signed trigger accepted; no proposal was created"
+                                JOptionPane.showMessageDialog(
+                                    this,
+                                    if (proposalId != null) "Run proposal $proposalId is waiting for review."
+                                    else "Event accepted. Confirm the workflow is active and consent is bound correctly.",
+                                )
+                            }
+                        }
+                    } catch (failure: Throwable) {
+                        SwingUtilities.invokeLater {
+                            if (isCurrentSession(currentToken, requestEpoch)) showError(failure)
+                        }
+                    } finally {
+                        phrase.fill(0.toChar())
+                        identity?.destroy()
+                    }
+                }.apply { isDaemon = true; name = "aibrain-device-trigger"; start() }
             }
             "Manage trigger consents" -> {
                 Thread {
