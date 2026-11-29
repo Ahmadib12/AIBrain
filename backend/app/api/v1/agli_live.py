@@ -263,6 +263,8 @@ def _recovery_close(error: Exception) -> tuple[int, str]:
         return 4410, "AGLI_RECOVERY:COORDINATION_UNAVAILABLE"
     if "lease" in detail or "renewal" in detail or "fencing" in detail:
         return 4411, "AGLI_RECOVERY:LEASE_EXPIRED"
+    if any(term in detail for term in ("not found", "forbidden", "not authorized")):
+        return 4404, "Live session unavailable"
     if any(term in detail for term in ("revok", "consent", "not active", "expired", "session is closed", "session unavailable")):
         return 4412, "AGLI_RECOVERY:SESSION_ENDED"
     if "peer" in detail or "delivery" in detail:
@@ -364,8 +366,9 @@ async def live_translation_stream(websocket: WebSocket, session_id: UUID) -> Non
     try:
         attachment = await state.agli_live_transport_async.attach_transport(user["id"], session_id)
         connection_token = attachment.connection_token
-    except LiveTranslationError:
-        await websocket.close(code=4404, reason="Live session unavailable")
+    except LiveTranslationError as error:
+        code, reason = _recovery_close(error)
+        await websocket.close(code=code, reason=reason)
         return
 
     await websocket.accept()
