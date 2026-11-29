@@ -60,7 +60,6 @@ fun LiveTranslationScreen(
     var targetLanguage by remember { mutableStateOf("fr") }
     var sessionId by remember { mutableStateOf("") }
     var invitationToken by remember { mutableStateOf("") }
-    var sessionOwner by remember { mutableStateOf(false) }
     var joinedSession by remember { mutableStateOf(false) }
     var audioConsent by remember { mutableStateOf(false) }
     var cloudConsent by remember { mutableStateOf(false) }
@@ -263,7 +262,6 @@ fun LiveTranslationScreen(
                         )
                         sessionId = response.session.session_id
                         invitationToken = response.invitation_token
-                        sessionOwner = true
                         joinedSession = true
                         status = "Session created. Share the session ID and one-time invitation token, then connect after the other participant joins."
                     } catch (error: Exception) {
@@ -373,7 +371,6 @@ fun LiveTranslationScreen(
                 val id = sessionId
                 sessionId = ""
                 invitationToken = ""
-                sessionOwner = false
                 joinedSession = false
                 scope.launch {
                     try {
