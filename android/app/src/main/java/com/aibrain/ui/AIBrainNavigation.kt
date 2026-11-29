@@ -726,6 +726,8 @@ private fun AccountScreen(
     var pendingRevoke by remember { mutableStateOf<String?>(null) }
     var showClearHistoryDialog by remember { mutableStateOf(false) }
     var passkeyPassword by remember { mutableStateOf("") }
+    var passkeys by remember { mutableStateOf(listOf<Map<String, kotlinx.serialization.json.JsonElement>>()) }
+    var pendingPasskeyRevoke by remember { mutableStateOf<String?>(null) }
     var registeringPasskey by remember { mutableStateOf(false) }
     var passkeyNotice by remember { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(false) }
@@ -746,6 +748,7 @@ private fun AccountScreen(
                 profile = repository.accountProfile()
                 sessions = repository.sessions()
                 events = repository.sessionSecurityEvents()
+                passkeys = repository.passkeys()
                 error = null
             } catch (failure: Exception) {
                 if (failure is CancellationException) throw failure
@@ -766,6 +769,7 @@ private fun AccountScreen(
                 repository.revokeSession(sessionRef)
                 sessions = repository.sessions()
                 events = repository.sessionSecurityEvents()
+                passkeys = repository.passkeys()
                 error = null
             } catch (failure: Exception) {
                 if (failure is CancellationException) throw failure
@@ -780,7 +784,45 @@ private fun AccountScreen(
         }
     }
 
+    fun revokePasskey(credentialRecordId: String) {
+        scope.launch {
+            try {
+                repository.revokePasskey(credentialRecordId)
+                passkeys = repository.passkeys()
+                passkeyNotice = "Passkey revoked"
+                error = null
+            } catch (failure: Exception) {
+                if (failure is CancellationException) throw failure
+                if (repository.handleUnauthorizedIfNeeded(failure)) {
+                    onUnauthorized()
+                } else {
+                    error = "Could not revoke that passkey"
+                }
+            } finally {
+                pendingPasskeyRevoke = null
+            }
+        }
+    }
+
     LaunchedEffect(Unit) { refresh() }
+
+    if (pendingPasskeyRevoke != null) {
+        AlertDialog(
+            onDismissRequest = { pendingPasskeyRevoke = null },
+            title = { Text("Revoke this passkey?") },
+            text = { Text("This passkey will no longer be accepted for sign-in. Make sure you have another sign-in method.") },
+            confirmButton = {
+                TextButton(onClick = { pendingPasskeyRevoke?.let(::revokePasskey) }) {
+                    Text("Revoke passkey")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingPasskeyRevoke = null }) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
 
     if (showClearHistoryDialog) {
         AlertDialog(
@@ -865,6 +907,25 @@ private fun AccountScreen(
                 Text(if (registeringPasskey) "Waiting for passkey..." else "Register passkey")
             }
             passkeyNotice?.let { Text(it) }
+            Text("Registered passkeys")
+            passkeys.forEach { passkey ->
+                val revokedAt = displayValue(passkey, "revoked_at")
+                Card(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                    Column(modifier = Modifier.padding(8.dp)) {
+                        Text(displayValue(passkey, "name"))
+                        Text("Device: ${displayValue(passkey, "device_type")}")
+                        Text("Created: ${displayValue(passkey, "created_at")}")
+                        Text(if (revokedAt == "null" || revokedAt == "Not available") "Status: Active" else "Status: Revoked")
+                        if (revokedAt == "null" || revokedAt == "Not available") {
+                            TextButton(onClick = {
+                                pendingPasskeyRevoke = displayValue(passkey, "id")
+                            }) {
+                                Text("Revoke passkey")
+                            }
+                        }
+                    }
+                }
+            }
         }
         Button(enabled = !loading, onClick = ::refresh) {
             Text(if (loading) "Refreshing..." else "Refresh sessions and security events")
