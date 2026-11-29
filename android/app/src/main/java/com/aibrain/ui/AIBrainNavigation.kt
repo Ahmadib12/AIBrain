@@ -275,7 +275,7 @@ private fun ConversationScreen(
     var message by remember { mutableStateOf(repository.sessionStore.draft()) }
     var responseText by remember { mutableStateOf("") }
     var lastResponseText by remember { mutableStateOf("") }
-    var history by remember { mutableStateOf(repository.conversationHistory()) }
+    val history by repository.conversationHistoryState.collectAsState()
     var responseProvider by remember { mutableStateOf<String?>(null) }
     var responseModel by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -398,7 +398,7 @@ private fun ConversationScreen(
                     streamJob = scope.launch {
                         var streamCompleted = false
                         try {
-                            history = repository.appendConversationTurn("user", submitted)
+                            repository.appendConversationTurn("user", submitted)
                             message = ""
                             repository.sessionStore.clearDraft()
                             repository.chatStream(submitted, null, null)
@@ -418,7 +418,7 @@ private fun ConversationScreen(
                                 }
                             if (streamCompleted && responseText.isNotBlank()) {
                                 lastResponseText = responseText
-                                history = repository.appendConversationTurn("assistant", responseText)
+                                repository.appendConversationTurn("assistant", responseText)
                                 responseText = ""
                             }
                         } catch (failure: Exception) {
