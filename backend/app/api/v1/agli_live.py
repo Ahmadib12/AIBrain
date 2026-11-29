@@ -460,14 +460,17 @@ async def live_translation_stream(websocket: WebSocket, session_id: UUID) -> Non
                         await cancellation.unregister_task(session_id, cancellation_task)
 
         async def send_loop():
+            peer_connected = attachment.peer_connected
+            last_ping_at = asyncio.get_running_loop().time()
             while True:
                 try:
                     event = await state.agli_live_transport_async.receive_event(
-                        user["id"], session_id, connection_token, timeout=30.0
+                        user["id"], session_id, connection_token, timeout=2.0
                     )
                 except asyncio.TimeoutError:
                     try:
-                        await state.agli_live_lifecycle.get(user["id"], session_id)
+                        snapshot = await state.agli_live_lifecycle.get(user["id"], session_id)
+                        runtime = await state.agli_live_lifecycle.runtime(user["id"], session_id)
                     except LiveTranslationError:
                         await websocket.close(code=4404, reason="Live session expired or closed")
                         return
@@ -479,8 +482,36 @@ async def live_translation_stream(websocket: WebSocket, session_id: UUID) -> Non
                     if current_owner.get("id") != user.get("id"):
                         await websocket.close(code=4401, reason="Authentication expired")
                         return
-                    sequence = await state.agli_live_transport_async.next_server_sequence(user["id"], session_id, connection_token)
-                    await websocket.send_json({"type": "session.ping", "event_sequence": sequence})
+
+                    # A crashed worker cannot send a disconnect event. The
+                    # shared participant lease is authoritative, so poll the
+                    # lifecycle snapshot and notify the surviving peer when
+                    # that lease expires (or when the participant reconnects).
+                    peer_now_connected = (
+                        snapshot.target_participant_connected
+                        if runtime.role.value == "source"
+                        else snapshot.source_participant_connected
+                    )
+                    if peer_now_connected != peer_connected:
+                        peer_connected = peer_now_connected
+                        sequence = await state.agli_live_transport_async.next_server_sequence(
+                            user["id"], session_id, connection_token
+                        )
+                        await websocket.send_json({
+                            "type": "peer.connected" if peer_connected else "peer.disconnected",
+                            "event_sequence": sequence,
+                        })
+
+                    now = asyncio.get_running_loop().time()
+                    if now - last_ping_at >= 15.0:
+                        sequence = await state.agli_live_transport_async.next_server_sequence(
+                            user["id"], session_id, connection_token
+                        )
+                        await websocket.send_json({
+                            "type": "session.ping",
+                            "event_sequence": sequence,
+                        })
+                        last_ping_at = now
                     continue
                 sequence = event.get("event_sequence")
                 if not isinstance(sequence, int) or isinstance(sequence, bool) or sequence < 1:
