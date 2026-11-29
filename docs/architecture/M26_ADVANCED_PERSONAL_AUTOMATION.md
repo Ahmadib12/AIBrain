@@ -234,3 +234,26 @@ erasure review, and dedicated acceptance verification remain open.
 - This boundary does not claim generic webhook authenticity, OAuth credentials
   as webhook signatures, or event dispatch. Accepted events remain non-executing
   records pending later workflow review/dispatch integration.
+
+
+### M26E — device encryption-key and envelope lifecycle foundation
+
+- Added migration 61 with per-device X25519 public-key registrations and immutable
+  per-collection/per-epoch encrypted key envelopes.
+- A device's X25519 public key is accepted only when its registration payload is
+  signed by that same active device's enrolled Ed25519 signing key. The server
+  stores public keys only; private keys never enter AIBrain.
+- Device-bound authenticated APIs expose active public keys, envelope upload,
+  and envelope retrieval. Envelope uploads are bounded, base64-validated,
+  SHA-256 checked, immutable, and tied to active sender/recipient devices.
+- Envelopes are bound to the recipient's current encryption-key version. After
+  key replacement, envelopes addressed to an older key version are no longer
+  returned; the owner must provision a new epoch envelope.
+- Revoked devices cannot retrieve envelopes or sync state because every read
+  checks active device status. Device revocation therefore blocks future server
+  access, but cannot erase ciphertext or keys already copied to a device.
+- This is a server-side protocol foundation, not completed client-side E2EE:
+  Android/Desktop key generation, secure OS keystores, X25519 envelope encryption
+  and decryption, collection data-key rotation, backup/recovery, and conflict
+  resolution UI remain to be implemented. A lost private key cannot be recovered
+  by the server.
