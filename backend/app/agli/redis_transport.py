@@ -22,6 +22,9 @@ from backend.app.agli.live_sessions import LiveTranslationError
 
 _PROVISION_SESSION = """
 if redis.call('EXISTS', KEYS[1]) == 1 then return {'exists'} end
+local now_parts = redis.call('TIME')
+local now_ms = (tonumber(now_parts[1]) * 1000) + math.floor(tonumber(now_parts[2]) / 1000)
+if tonumber(ARGV[#ARGV]) <= now_ms then return {'expired'} end
 for index = 1, #ARGV - 1, 2 do
   redis.call('HSET', KEYS[1], ARGV[index], ARGV[index + 1])
 end
@@ -218,6 +221,7 @@ class RedisAGLILeaseStore:
         messages = {
             "missing": "Live translation session was not found",
             "inactive": "Live translation session is not active",
+            "closed": "Live translation session is not active",
             "expired": "Live translation session has expired",
             "forbidden": "Participant is not authorized for this session",
             "consent": "Participant audio consent is required",
@@ -259,6 +263,9 @@ class RedisAGLILeaseStore:
         # Internal authorization material must never escape the lifecycle store.
         state.pop("invitation_digest", None)
         state.pop("owner_key", None)
+        for key in tuple(state):
+            if key.endswith(":lease_token"):
+                state.pop(key, None)
         return state
 
     async def provision_session(
