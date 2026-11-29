@@ -21,6 +21,17 @@ jobs:
       - name: Gradle unit tests
         working-directory: android
         run: ./gradlew testDebugUnitTest
+      - name: Assemble debug APK
+        working-directory: android
+        run: ./gradlew assembleDebug --stacktrace --info
+      - name: Upload debug APK
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: aibrain-debug-apk
+          path: android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Upload Android test reports
         if: always()
         uses: actions/upload-artifact@v4
