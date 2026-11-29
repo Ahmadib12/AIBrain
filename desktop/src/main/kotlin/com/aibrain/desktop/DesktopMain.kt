@@ -931,7 +931,7 @@ private class DesktopWindow : JFrame("AIBrain") {
     ) {
         val choices = arrayOf(
             "Create draft workflow", "Manage a workflow", "Review a scheduled run",
-            "Create coordinator proposal", "Review agent proposals",
+            "Refresh workflow execution status", "Create coordinator proposal", "Review agent proposals",
             "Create signed device trigger", "Manage trigger consents",
             "Refresh", "Close",
         )
@@ -1086,6 +1086,42 @@ private class DesktopWindow : JFrame("AIBrain") {
                             }
                         } else {
                             SwingUtilities.invokeLater { status.text = "Scheduled run rejected" }
+                        }
+                    } catch (failure: Throwable) {
+                        SwingUtilities.invokeLater { showError(failure) }
+                    }
+                }.apply { isDaemon = true; start() }
+            }
+            "Refresh workflow execution status" -> {
+                val accepted = runs.filter { it["status"]?.jsonPrimitive?.contentOrNull == "accepted" }
+                if (accepted.isEmpty()) {
+                    JOptionPane.showMessageDialog(this, "No accepted workflow runs are available to refresh.")
+                    return
+                }
+                val rows = accepted.map { item ->
+                    "${item["workflow_id"]?.jsonPrimitive?.contentOrNull} · ${item["id"]?.jsonPrimitive?.contentOrNull}"
+                }
+                val selectedRow = JOptionPane.showInputDialog(
+                    this, "Select an accepted workflow run", "Refresh execution status",
+                    JOptionPane.QUESTION_MESSAGE, null, rows.toTypedArray(), rows.first(),
+                ) as? String ?: return
+                val runId = selectedRow.substringAfter("·").trim()
+                Thread {
+                    try {
+                        client.refreshAutomationRun(currentToken, runId)
+                        val steps = client.automationRunSteps(currentToken, runId)["items"]?.jsonArray
+                            ?.map { it.jsonObject }.orEmpty()
+                        val summary = steps.joinToString("\n") { step ->
+                            "${step["node_id"]?.jsonPrimitive?.contentOrNull} · ${step["status"]?.jsonPrimitive?.contentOrNull}"
+                        }
+                        SwingUtilities.invokeLater {
+                            if (isCurrentSession(currentToken, sessionEpoch)) {
+                                JOptionPane.showMessageDialog(
+                                    this,
+                                    "Workflow state refreshed from the authoritative tool-request ledger:\n$summary",
+                                )
+                                status.text = "Workflow execution status refreshed"
+                            }
                         }
                     } catch (failure: Throwable) {
                         SwingUtilities.invokeLater { showError(failure) }
