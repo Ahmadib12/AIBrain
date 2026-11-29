@@ -1,5 +1,25 @@
 from backend.app.config import Settings, get_settings
 from backend.app.agli.engine_registry import LanguageEngineRegistry
+from backend.app.agli.contracts import (
+    EngineCapabilityProfile,
+    EngineCapabilityState,
+    EngineExecutionLocation,
+)
+from backend.app.agli.provider_adapter import ProviderTranslationEngine
+from backend.app.agli.schemas import LanguageCapability
+from backend.app.agli.live_sessions import (
+    LiveTranslationSessionManager,
+    LiveTranslationTransportCoordinator,
+    InMemoryAsyncLiveTranslationLifecycleAdapter,
+    InMemoryAsyncLiveTranslationTransportAdapter,
+)
+from backend.app.agli.redis_transport import (
+    RedisAGLILeaseStore,
+    RedisAGLICancellationHub,
+    RedisLiveTranslationLifecycleAdapter,
+    RedisAsyncLiveTranslationTransportAdapter,
+)
+from backend.app.agli.call_bridge import CallAudioBridgeRegistry
 from backend.app.auth.webauthn_service import WebAuthnService
 from backend.app.persistence.database import Database
 from backend.app.persistence.devices import DeviceRepository
@@ -73,6 +93,51 @@ class AppState:
             )
         # Runtime engines are registered only by trusted server composition.
         self.agli_engines = LanguageEngineRegistry()
+        self.agli_live_sessions = LiveTranslationSessionManager()
+        self.agli_live_lifecycle = InMemoryAsyncLiveTranslationLifecycleAdapter(
+            self.agli_live_sessions
+        )
+        self.agli_live_transport: LiveTranslationTransportCoordinator = self.agli_live_sessions
+        self.agli_live_transport_async = InMemoryAsyncLiveTranslationTransportAdapter(
+            self.agli_live_transport
+        )
+        # Preserve the process-local adapters as the clean baseline so an
+        # AppState reused across lifespan restarts never retains a closed
+        # Redis transport or lifecycle adapter.
+        self._agli_live_memory_lifecycle = self.agli_live_lifecycle
+        self._agli_live_memory_transport_async = self.agli_live_transport_async
+        self.agli_cancellation = None
+        self._agli_live_redis = None
+        self.agli_call_bridges = CallAudioBridgeRegistry()
+        self.provider_router = build_provider_router(settings)
+        # Register one explicit AGLI translation engine per configured, non-mock
+        # provider. The adapter never uses the router's fallback mechanism.
+        for provider in self.provider_router.registry.enabled():
+            if provider.id == "mock" or not provider.models:
+                continue
+            model_id = provider.models[0]
+            engine_id = f"agli-{provider.id}"
+            execution_location = (
+                EngineExecutionLocation.LOCAL
+                if provider.id == "local"
+                else EngineExecutionLocation.CLOUD
+            )
+            self.agli_engines.register(
+                EngineCapabilityProfile(
+                    engine_id=engine_id,
+                    engine_version=model_id,
+                    capability=LanguageCapability.TEXT_TRANSLATION,
+                    state=EngineCapabilityState.AVAILABLE,
+                    execution_location=execution_location,
+                    supported_languages=("en", "es", "fr", "ar"),
+                ),
+                ProviderTranslationEngine(
+                    engine_id=engine_id,
+                    engine_version=model_id,
+                    provider=provider,
+                    model_id=model_id,
+                ),
+            )
         self.devices = DeviceRepository(self.database)
         self.device_security_events = DeviceSecurityEventRepository(self.database)
         self.session_security_events = SessionSecurityEventRepository(self.database)
@@ -115,7 +180,7 @@ class AppState:
         self.agent_roles = AgentRoleRegistry()
         self.multi_agent_coordinator = MultiAgentCoordinator(
             self.database,
-            build_provider_router(settings),
+            self.provider_router,
             self.agent_roles,
         )
         self.integration_connections = IntegrationConnectionRepository(self.database)
@@ -162,6 +227,66 @@ class AppState:
             tool_requests=self.tool_requests,
             settings=settings,
         )
+
+    async def startup(self, settings: Settings | None = None) -> None:
+        """Initialize configured Redis AGLI coordination and verify availability."""
+        if getattr(self, "_agli_live_started", False):
+            return
+        self._agli_live_started = True
+        if settings is None:
+            settings = get_settings()
+        if settings.agli_live_backend != "redis":
+            return
+        client = None
+        try:
+            from redis.asyncio import Redis
+
+            client = Redis.from_url(
+                settings.agli_live_redis_url.get_secret_value(),
+                decode_responses=True,
+                socket_connect_timeout=settings.agli_live_redis_timeout_seconds,
+                socket_timeout=settings.agli_live_redis_timeout_seconds,
+                health_check_interval=30,
+            )
+            await client.ping()
+            store = RedisAGLILeaseStore(
+                client,
+                key_prefix=settings.agli_live_redis_key_prefix,
+                participant_hmac_key=settings.agli_live_redis_hmac_key.get_secret_value().encode("utf-8"),
+                max_owner_sessions=settings.agli_live_max_owner_sessions,
+                max_global_sessions=settings.agli_live_max_global_sessions,
+            )
+            lifecycle = RedisLiveTranslationLifecycleAdapter(store)
+            transport = RedisAsyncLiveTranslationTransportAdapter(store, lifecycle)
+            cancellation = RedisAGLICancellationHub(store)
+        except Exception:
+            if client is not None:
+                await client.aclose()
+            self._agli_live_started = False
+            raise
+        self._agli_live_redis = client
+        self.agli_live_lifecycle = lifecycle
+        self.agli_live_transport_async = transport
+        self.agli_cancellation = cancellation
+
+    async def shutdown(self) -> None:
+        """Close AGLI transports before releasing their shared Redis client."""
+        client = self._agli_live_redis
+        self._agli_live_redis = None
+        self.agli_cancellation = None
+        try:
+            close_transport = getattr(self.agli_live_transport_async, "close", None)
+            if close_transport is not None:
+                await close_transport()
+        finally:
+            if client is not None:
+                await client.aclose()
+            # Restore the in-memory baseline after closing the Redis-backed
+            # adapters. A later lifespan startup can safely select Redis again.
+            self.agli_live_lifecycle = self._agli_live_memory_lifecycle
+            self.agli_live_transport_async = self._agli_live_memory_transport_async
+            self.agli_cancellation = None
+            self._agli_live_started = False
 
     def close(self) -> None:
         redis_client = self._security_recovery_abuse_redis

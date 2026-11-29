@@ -358,6 +358,65 @@ class AIBrainRepository(
         }
     }
 
+    suspend fun agliCallBridges(): List<kotlinx.serialization.json.JsonObject> {
+        return authenticated { token -> api.agliCallBridges(authorization(token)) }
+    }
+
+    suspend fun agliEngines(): List<AGLIEngineProfile> {
+        return authenticated { token -> api.agliEngines(authorization(token)) }
+    }
+
+    suspend fun createLiveTranslation(
+        request: LiveTranslationCreateRequest,
+    ): LiveTranslationCreateResponse {
+        require(request.explicit_audio_consent) { "Explicit microphone consent is required" }
+        return authenticated { token ->
+            api.createLiveTranslation(authorization(token), request)
+        }
+    }
+
+    suspend fun joinLiveTranslation(
+        sessionId: String,
+        invitationToken: String,
+        explicitAudioConsent: Boolean,
+        explicitCloudProcessingConsent: Boolean = false,
+    ): LiveTranslationSession {
+        require(sessionId.isNotBlank() && invitationToken.length >= 32)
+        require(explicitAudioConsent) { "Explicit microphone consent is required" }
+        return authenticated { token ->
+            api.joinLiveTranslation(
+                authorization(token),
+                sessionId,
+                LiveTranslationJoinRequest(
+                    invitationToken,
+                    explicitAudioConsent,
+                    explicitCloudProcessingConsent,
+                ),
+            )
+        }
+    }
+
+    suspend fun liveTranslationSession(sessionId: String): LiveTranslationSession {
+        require(sessionId.isNotBlank())
+        return authenticated { token ->
+            api.liveTranslationSession(authorization(token), sessionId)
+        }
+    }
+
+    suspend fun leaveLiveTranslation(sessionId: String): LiveTranslationSession {
+        require(sessionId.isNotBlank())
+        return authenticated { token ->
+            api.leaveLiveTranslation(authorization(token), sessionId)
+        }
+    }
+
+    suspend fun closeLiveTranslation(sessionId: String): LiveTranslationSession {
+        require(sessionId.isNotBlank())
+        return authenticated { token ->
+            api.closeLiveTranslation(authorization(token), sessionId)
+        }
+    }
+
     suspend fun voiceProviders(): List<VoiceProviderCapability> {
         return authenticated { token -> api.voiceProviders(authorization(token)) }
     }

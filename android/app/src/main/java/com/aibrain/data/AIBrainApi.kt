@@ -75,6 +75,47 @@ interface AIBrainApi {
         @Query("limit") limit: Int = 50,
     ): List<Map<String, JsonElement>>
 
+    @GET("/api/v1/agli/call-bridges")
+    suspend fun agliCallBridges(
+        @Header("Authorization") authorization: String,
+    ): List<JsonObject>
+
+    @GET("/api/v1/agli/engines")
+    suspend fun agliEngines(
+        @Header("Authorization") authorization: String,
+    ): List<AGLIEngineProfile>
+
+    @POST("/api/v1/agli/live-sessions")
+    suspend fun createLiveTranslation(
+        @Header("Authorization") authorization: String,
+        @Body request: LiveTranslationCreateRequest,
+    ): LiveTranslationCreateResponse
+
+    @POST("/api/v1/agli/live-sessions/{sessionId}/join")
+    suspend fun joinLiveTranslation(
+        @Header("Authorization") authorization: String,
+        @Path("sessionId") sessionId: String,
+        @Body request: LiveTranslationJoinRequest,
+    ): LiveTranslationSession
+
+    @GET("/api/v1/agli/live-sessions/{sessionId}")
+    suspend fun liveTranslationSession(
+        @Header("Authorization") authorization: String,
+        @Path("sessionId") sessionId: String,
+    ): LiveTranslationSession
+
+    @DELETE("/api/v1/agli/live-sessions/{sessionId}/leave")
+    suspend fun leaveLiveTranslation(
+        @Header("Authorization") authorization: String,
+        @Path("sessionId") sessionId: String,
+    ): LiveTranslationSession
+
+    @DELETE("/api/v1/agli/live-sessions/{sessionId}")
+    suspend fun closeLiveTranslation(
+        @Header("Authorization") authorization: String,
+        @Path("sessionId") sessionId: String,
+    ): LiveTranslationSession
+
     @GET("/api/v1/voice/providers")
     suspend fun voiceProviders(
         @Header("Authorization") authorization: String,

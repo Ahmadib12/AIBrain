@@ -237,6 +237,7 @@ data class VoiceProviderCapability(
     val text_to_speech: Boolean = false,
     val streaming_input: Boolean = false,
     val streaming_output: Boolean = false,
+    val local_processing: Boolean = false,
     val supported_languages: List<String> = emptyList(),
     val supported_audio_formats: List<String> = emptyList(),
     val supported_output_audio_formats: List<String> = emptyList(),
@@ -257,4 +258,56 @@ data class VoiceSessionResponse(
     val mode: String,
     val language_code: String,
     val use_memory: Boolean = false,
+)
+
+
+@Serializable
+data class AGLIEngineProfile(
+    val engine_id: String,
+    val engine_version: String,
+    val capability: String,
+    val state: String,
+    val execution_location: String,
+    val supported_languages: List<String> = emptyList(),
+)
+
+@Serializable
+data class LiveTranslationCreateRequest(
+    val source_language: String,
+    val target_language: String,
+    val translation_engine_id: String,
+    val source_speech_provider_id: String,
+    val target_speech_provider_id: String,
+    val source_synthesis_provider_id: String,
+    val target_synthesis_provider_id: String,
+    val explicit_audio_consent: Boolean,
+    val max_duration_seconds: Int = 300,
+    val data_classification: String = "confidential",
+    val processing_preference: String = "local_only",
+    val explicit_cloud_processing_consent: Boolean = false,
+)
+
+@Serializable
+data class LiveTranslationJoinRequest(
+    val invitation_token: String,
+    val explicit_audio_consent: Boolean,
+    val explicit_cloud_processing_consent: Boolean = false,
+)
+
+@Serializable
+data class LiveTranslationSession(
+    val session_id: String,
+    val status: String,
+    val source_language: String,
+    val target_language: String,
+    val source_participant_connected: Boolean,
+    val target_participant_connected: Boolean,
+    val created_at: String,
+    val expires_at: String,
+)
+
+@Serializable
+data class LiveTranslationCreateResponse(
+    val session: LiveTranslationSession,
+    val invitation_token: String,
 )
