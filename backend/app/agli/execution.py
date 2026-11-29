@@ -69,11 +69,14 @@ class LanguageEngineExecutor:
         classification: DataClassification,
         source_language: str | None = None,
         target_language: str | None = None,
+        engine_id: str | None = None,
     ) -> tuple[EngineCapabilityProfile, object]:
         allowed = self._allowed_locations(preference, classification)
         candidates: list[tuple[EngineCapabilityProfile, object]] = []
         for profile in self._registry.list_profiles():
             if profile.capability != capability or profile.state not in self._RUNTIME_STATES:
+                continue
+            if engine_id is not None and profile.engine_id != engine_id:
                 continue
             if profile.execution_location not in allowed:
                 continue
@@ -145,13 +148,16 @@ class LanguageEngineExecutor:
             result, profile, LanguageDetectionResult
         )
 
-    async def translate(self, request: TranslationRequest) -> TranslationResult:
+    async def translate(
+        self, request: TranslationRequest, *, engine_id: str | None = None
+    ) -> TranslationResult:
         profile, engine = self._select(
             LanguageCapability.TEXT_TRANSLATION,
             preference=request.processing_preference,
             classification=request.data_classification,
             source_language=request.source_language,
             target_language=request.target_language,
+            engine_id=engine_id,
         )
         try:
             result = await engine.translate(request)
