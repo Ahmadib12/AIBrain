@@ -132,7 +132,13 @@ class VoiceTransport(
                             event["transcript"]?.jsonObject?.get("text")?.jsonPrimitive?.content?.let(onTranscript)
                             event["response"]?.jsonObject?.get("content")?.jsonPrimitive?.content?.let(onResponse)
                         }
-                        "error" -> onError("The voice turn was rejected by the server")
+                        "error" -> {
+                            stopped.set(true)
+                            stopCapture()
+                            stopPlayback()
+                            onError("The voice turn was rejected by the server")
+                            onComplete()
+                        }
                         "turn.end" -> {
                             stopCapture()
                             stopPlayback()
