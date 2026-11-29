@@ -32,6 +32,28 @@ def test_list_models_is_public_metadata_only(client: TestClient,
     assert not {"api_key", "credential", "secret"} & mock.keys()
 
 
+def test_user_provider_catalog_requires_authenticated_session(client: TestClient) -> None:
+    response = client.get("/api/v1/providers/catalog")
+    assert response.status_code == 401
+    assert response.json()["error"]["code"] == "UNAUTHORIZED"
+
+
+def test_user_provider_catalog_exposes_only_enabled_safe_choices(
+    client: TestClient,
+    auth_headers: dict[str, str],
+) -> None:
+    response = client.get("/api/v1/providers/catalog", headers=auth_headers)
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert "providers" in payload
+    mock = next(item for item in payload["providers"] if item["id"] == "mock")
+    assert mock["name"] == "Mock"
+    assert mock["models"] == ["mock-chat-v1"]
+    assert set(mock) == {"id", "name", "models", "capabilities"}
+    assert not {"api_key", "credential", "secret", "base_url", "enabled"} & set(mock)
+
+
 def test_provider_status(client: TestClient,
     operator_headers: dict[str, str]) -> None:
     response = client.get("/api/v1/providers/status", headers=operator_headers)
