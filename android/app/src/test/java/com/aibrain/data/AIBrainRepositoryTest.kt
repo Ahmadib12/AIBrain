@@ -107,6 +107,7 @@ class AIBrainRepositoryTest {
         assertThrows(AIBrainRepository.StreamProtocolException::class.java) {
             runBlocking { repository.chatStream("Hi", null, null).toList() }
         }
+        Unit
     }
 
     @Test

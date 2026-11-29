@@ -28,7 +28,8 @@ class MainActivityLifecycleTest {
 
         sessionStore.saveToken("test-session")
         composeRule.activityRule.scenario.recreate()
-        composeRule.onNodeWithText("Conversation").assertExists()
+        composeRule.onNodeWithText("Chat").assertExists()
+        assertTrue(SessionStore(composeRule.activity).token() == "test-session")
 
         sessionStore.clear()
         composeRule.activityRule.scenario.recreate()

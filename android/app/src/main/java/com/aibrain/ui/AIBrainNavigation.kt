@@ -21,6 +21,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -30,6 +31,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
@@ -66,6 +70,7 @@ fun AIBrainNavigation(
     val currentRoute = backStackEntry?.destination?.route
     var loggedIn by remember { mutableStateOf(repository.sessionStore.token() != null) }
     var loginNotice by remember { mutableStateOf<String?>(null) }
+    var logoutNotice by remember { mutableStateOf<String?>(null) }
     val passkeySignIn: (suspend (String, Activity) -> Unit)? =
         passkeyAuthenticator?.let { authenticator ->
             { email, activity ->
@@ -84,6 +89,21 @@ fun AIBrainNavigation(
             launchSingleTop = true
         }
     }
+
+    LaunchedEffect(loggedIn, currentRoute) {
+        if (loggedIn && currentRoute == "login") {
+            nav.navigate("conversation") {
+                popUpTo("login") { inclusive = true }
+                launchSingleTop = true
+            }
+        } else if (!loggedIn && currentRoute != null && currentRoute != "login") {
+            nav.navigate("login") {
+                popUpTo(0) { inclusive = true }
+                launchSingleTop = true
+            }
+        }
+    }
+
     Column(modifier = Modifier.fillMaxSize()) {
         NavHost(
             navController = nav,
@@ -107,6 +127,7 @@ fun AIBrainNavigation(
             composable("conversation") {
                 ConversationScreen(
                     repository = repository,
+                    notice = logoutNotice,
                     onUnauthorized = ::navigateToLogin,
                     onLogout = {
                         scope.launch {
@@ -118,7 +139,8 @@ fun AIBrainNavigation(
                                 if (repository.sessionStore.token() == null) {
                                     remoteFailure = true
                                 } else {
-                                    loginNotice = "Could not securely clear the local session"
+                                    logoutNotice =
+                                        "Local session could not be cleared; you are still signed in."
                                 }
                             } finally {
                                 if (repository.sessionStore.token() == null) {
@@ -127,6 +149,7 @@ fun AIBrainNavigation(
                                     } else {
                                         null
                                     }
+                                    logoutNotice = null
                                     navigateToLogin()
                                 }
                             }
@@ -242,6 +265,7 @@ private fun LoginScreen(
 @Composable
 private fun ConversationScreen(
     repository: AIBrainRepository,
+    notice: String?,
     onUnauthorized: () -> Unit,
     onLogout: () -> Unit,
 ) {
@@ -255,6 +279,7 @@ private fun ConversationScreen(
     val online by repository.online.collectAsState()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val voice = remember(context) { VoiceController(context) }
     var listening by remember { mutableStateOf(false) }
     val microphonePermission = rememberLauncherForActivityResult(
@@ -271,8 +296,16 @@ private fun ConversationScreen(
     voice.onError = { error = it }
     voice.onListeningChanged = { listening = it }
 
-    DisposableEffect(Unit) {
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                voice.stopListening()
+                voice.stopSpeaking()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
             streamJob?.cancel()
             voice.release()
         }
@@ -281,6 +314,7 @@ private fun ConversationScreen(
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
         Text(if (online) "Online" else "Offline")
         Text("Chat")
+        notice?.let { Text(it) }
         Row(modifier = Modifier.fillMaxWidth()) {
             Button(onClick = onLogout) { Text("Logout") }
             Button(
