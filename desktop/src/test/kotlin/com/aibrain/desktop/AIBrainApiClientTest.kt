@@ -133,6 +133,7 @@ data: {"content":"world","provider_id":"mock","model_id":"mock-v1","done":true,"
             if (exchange.requestMethod == "POST") {
                 val body = exchange.requestBody.readBytes().toString(StandardCharsets.UTF_8)
                 assertTrue(body.contains("\"request\":\"Research and summarize\""))
+                assertTrue(body.contains("\"role_id\":\"researcher\""))
                 calls += "create"
                 val response = """{"id":"$planId","status":"proposed","subtasks":[{"title":"Research","role_id":"researcher","status":"pending"}]}"""
                 exchange.sendResponseHeaders(201, response.toByteArray().size.toLong())
