@@ -260,9 +260,10 @@ class AIBrainRepositoryTest {
 
         assertEquals("planned", plan.status)
         assertEquals("approved", candidate.status)
-        assertEquals("/api/v1/multi-agent/plans", server.takeRequest().path)
+        val planHttpRequest = server.takeRequest()
+        assertEquals("/api/v1/multi-agent/plans", planHttpRequest.path)
         val planRequest = Json.parseToJsonElement(
-            server.takeRequest().body.readUtf8(),
+            planHttpRequest.body.readUtf8(),
         ).jsonObject
         assertEquals("Research the topic", planRequest["request"]?.jsonPrimitive?.content)
         val resolution = server.takeRequest()
