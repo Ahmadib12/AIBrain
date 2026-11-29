@@ -146,6 +146,10 @@ consent is rejected by the database uniqueness constraint.
   of silently overwriting newer state.
 - Sync history is append-only. Revoked devices cannot read or write their
   synchronized state.
+- Android API/repository operations now expose graph workflow creation/read,
+  run preparation, step inspection, per-step authorization requests, trigger
+  consent/event submission, and opaque sync read/write. This is transport support,
+  not a completed user-facing automation screen or encryption implementation.
 - Conflict merging remains an explicit client/owner decision; the server never
   merges opaque ciphertext. The device enrollment subsystem already provides
   proof-of-possession, key rotation, and lost-device recovery for device signing
