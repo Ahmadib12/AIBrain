@@ -17,7 +17,12 @@ from uuid import UUID
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
-from backend.app.agli.live_sessions import LiveTranslationError
+from backend.app.agli.live_sessions import (
+    LiveParticipantRole, LiveTranslationCreate, LiveTranslationError,
+    LiveTranslationJoin, LiveTranslationRuntime, LiveTranslationSnapshot,
+    LiveTranslationStatus,
+)
+from backend.app.agli.contracts import ProcessingPreference
 
 
 
@@ -458,6 +463,110 @@ class RedisAGLILeaseStore:
         if self._text(result[0]) != "ok":
             self._raise_status(self._text(result[0]))
         return int(result[1])
+
+
+class RedisLiveTranslationLifecycleAdapter:
+    """Async Redis lifecycle adapter; not yet wired into synchronous route composition."""
+
+    def __init__(self, store: RedisAGLILeaseStore) -> None:
+        self._store = store
+
+    @staticmethod
+    def _snapshot(state: dict[str, str], session_id: UUID) -> LiveTranslationSnapshot:
+        from datetime import datetime, timezone
+
+        def as_datetime(field: str):
+            return datetime.fromtimestamp(int(state[field]) / 1000, tz=timezone.utc)
+
+        return LiveTranslationSnapshot(
+            session_id=session_id,
+            status=LiveTranslationStatus(state["status"]),
+            source_language=state["source_language"],
+            target_language=state["target_language"],
+            source_participant_connected=False,
+            target_participant_connected=False,
+            created_at=as_datetime("created_at_ms"),
+            expires_at=as_datetime("expires_at_ms"),
+        )
+
+    async def create(self, owner_id: str, request: LiveTranslationCreate):
+        import secrets
+        from datetime import datetime, timezone
+
+        session_id = uuid4()
+        invitation = secrets.token_urlsafe(32)
+        now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+        expires_ms = now_ms + request.max_duration_seconds * 1000
+        await self._store.provision_session(
+            session_id=session_id, owner_id=owner_id,
+            source_language=request.source_language,
+            target_language=request.target_language,
+            translation_engine_id=request.translation_engine_id,
+            source_speech_provider_id=request.source_speech_provider_id,
+            target_speech_provider_id=request.target_speech_provider_id,
+            source_synthesis_provider_id=request.source_synthesis_provider_id,
+            target_synthesis_provider_id=request.target_synthesis_provider_id,
+            data_classification=request.data_classification.value,
+            processing_preference=request.processing_preference.value,
+            requires_cloud_consent=request.processing_preference == ProcessingPreference.CLOUD_ALLOWED,
+            explicit_audio_consent=request.explicit_audio_consent,
+            explicit_cloud_processing_consent=request.explicit_cloud_processing_consent,
+            invitation_token=invitation, created_at_ms=now_ms,
+            expires_at_ms=expires_ms,
+        )
+        state = await self._store.read_session(session_id, owner_id)
+        return self._snapshot(state, session_id), invitation
+
+    async def join(self, user_id: str, session_id: UUID, request: LiveTranslationJoin):
+        from datetime import datetime, timezone
+
+        await self._store.redeem_invitation(
+            session_id=session_id, participant_id=user_id,
+            invitation_token=request.invitation_token,
+            explicit_audio_consent=request.explicit_audio_consent,
+            explicit_cloud_processing_consent=request.explicit_cloud_processing_consent,
+            consented_at_ms=int(datetime.now(timezone.utc).timestamp() * 1000),
+        )
+        return await self.get(user_id, session_id)
+
+    async def get(self, user_id: str, session_id: UUID) -> LiveTranslationSnapshot:
+        state = await self._store.read_session(session_id, user_id)
+        return self._snapshot(state, session_id)
+
+    async def runtime(self, user_id: str, session_id: UUID) -> LiveTranslationRuntime:
+        state = await self._store.read_session(session_id, user_id)
+        prefix = self._store._participant_field_prefix(user_id)
+        role = LiveParticipantRole(state.get(f"{prefix}:role", ""))
+        if state.get(f"{prefix}:audio_consent") != "1":
+            raise LiveTranslationError("Participant audio consent is required")
+        if state.get("requires_cloud_consent") == "1" and state.get(f"{prefix}:cloud_consent") != "1":
+            raise LiveTranslationError("Participant cloud-processing consent is required")
+        source_side = role == LiveParticipantRole.SOURCE
+        return LiveTranslationRuntime(
+            role=role,
+            source_language=state["source_language"] if source_side else state["target_language"],
+            target_language=state["target_language"] if source_side else state["source_language"],
+            translation_engine_id=state["translation_engine_id"],
+            speech_provider_id=state["source_speech_provider_id"] if source_side else state["target_speech_provider_id"],
+            synthesis_provider_id=state["target_synthesis_provider_id"] if source_side else state["source_synthesis_provider_id"],
+            data_classification=state["data_classification"],
+            processing_preference=ProcessingPreference(state["processing_preference"]),
+        )
+
+    async def close(self, user_id: str, session_id: UUID) -> LiveTranslationSnapshot:
+        before = await self.get(user_id, session_id)
+        await self._store.transition_session(session_id=session_id, actor_id=user_id, action="owner_close")
+        return before.model_copy(update={"status": LiveTranslationStatus.CLOSED})
+
+    async def leave(self, user_id: str, session_id: UUID) -> LiveTranslationSnapshot:
+        before = await self.get(user_id, session_id)
+        await self._store.transition_session(session_id=session_id, actor_id=user_id, action="participant_leave")
+        return before.model_copy(update={"status": LiveTranslationStatus.CLOSED})
+
+    async def revoke_owner(self, owner_id: str) -> int:
+        raise LiveTranslationError(
+            "Redis owner-wide revocation is unavailable until the shared owner index is implemented"
+        )
 
     async def allocate_server_sequence(
         self, lease: RedisLease, *, terminal: bool = False
