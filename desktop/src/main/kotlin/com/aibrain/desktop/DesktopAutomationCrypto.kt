@@ -73,7 +73,7 @@ object DesktopAutomationCrypto {
         require(input.get().toInt() == VERSION && input.long == expectedEpoch)
         val nonce = ByteArray(NONCE_BYTES).also(input::get)
         val encrypted = ByteArray(input.remaining()).also(input::get)
-        val aad = "aibrain.automation.sync.v1:$ownerId:$collection:$expectedEpoch".toByteArray(StandardCharsets.UTF_8)
+        val aad = "{\\"collection\\":\\"$collection\\",\\"encryption_epoch\\":$expectedEpoch,\\"owner_id\\":\\"$ownerId\\",\\"version\\":$VERSION}".toByteArray(StandardCharsets.UTF_8)
         val key = hkdf(collectionKey, MessageDigest.getInstance("SHA-256").digest(aad), "aibrain.automation.sync.payload.v1")
         return try {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
