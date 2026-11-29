@@ -21,6 +21,8 @@ class OpenAISpeechToTextProvider:
         api_key: str,
         base_url: str = "https://api.openai.com/v1",
         model: str = "gpt-4o-mini-transcribe",
+        tts_model: str = "gpt-4o-mini-tts",
+        tts_voice: str = "alloy",
         timeout_seconds: float = 30.0,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
@@ -31,6 +33,8 @@ class OpenAISpeechToTextProvider:
         self._api_key = api_key
         self._base_url = base_url.rstrip("/")
         self._model = model
+        self._tts_model = tts_model
+        self._tts_voice = tts_voice
         self._timeout_seconds = timeout_seconds
         self._transport = transport
 
@@ -86,3 +90,34 @@ class OpenAISpeechToTextProvider:
         finally:
             # Do not retain microphone audio in adapter state after this call.
             pcm.clear()
+
+    async def synthesize(
+        self,
+        text: str,
+        *,
+        language_code: str,
+    ):
+        del language_code
+        if not text.strip() or len(text) > 8_000:
+            raise ValueError("Speech output text is outside supported bounds")
+        timeout = httpx.Timeout(self._timeout_seconds)
+        async with httpx.AsyncClient(
+            timeout=timeout,
+            follow_redirects=False,
+            transport=self._transport,
+        ) as client:
+            async with client.stream(
+                "POST",
+                self._base_url + "/audio/speech",
+                headers={"Authorization": "Bearer " + self._api_key},
+                json={
+                    "model": self._tts_model,
+                    "voice": self._tts_voice,
+                    "input": text,
+                    "response_format": "pcm",
+                },
+            ) as response:
+                response.raise_for_status()
+                async for chunk in response.aiter_bytes(8_192):
+                    if chunk:
+                        yield chunk
