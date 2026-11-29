@@ -29,7 +29,7 @@ class DesktopAutomationCollectionKeyStore(private val file: Path) {
         validate(ownerId, collection, epoch)
         require(key.size == 32 && passphrase.size >= 16)
         val records = if (Files.exists(file)) load(ownerId, passphrase).toMutableMap() else mutableMapOf()
-        records["$collection:$epoch"] = key.copyOf()
+        records.put("$collection:$epoch", key.copyOf())?.fill(0)
         try { persist(ownerId, records, passphrase) }
         finally { records.values.forEach { it.fill(0) } }
     }
