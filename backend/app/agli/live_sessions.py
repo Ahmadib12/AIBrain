@@ -322,12 +322,16 @@ class LiveTranslationSessionManager:
             return participant, peer
 
     def next_server_sequence(self, user_id: str, session_id: UUID) -> int:
-        """Allocate the next ordered outbound event/audio sequence for a participant."""
+        """Allocate the next ordered outbound event/audio sequence for a participant.
+
+        Terminal session notifications must remain sequenceable after consent revocation
+        has closed the session and marked its transports disconnected.
+        """
         with self._lock:
-            session = self._active(session_id)
-            participant = session.participants.get(user_id)
-            if participant is None or not participant.connected:
-                raise LiveTranslationError("Participant is not connected")
+            session = self._sessions.get(session_id)
+            participant = session.participants.get(user_id) if session is not None else None
+            if participant is None:
+                raise LiveTranslationError("Live translation session was not found")
             participant.last_server_sequence += 1
             return participant.last_server_sequence
 
