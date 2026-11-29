@@ -559,3 +559,23 @@ async def test_redis_websocket_peer_connection_owns_lease_and_subscription():
     assert store.subscription.closed is True
     assert store.subscription.acknowledged == ["event-id"]
     assert store.published == [("participant-b", {"type": "utterance.end"})]
+
+
+@pytest.mark.asyncio
+async def test_shared_utterance_quota_is_atomic_and_fenced(redis_store):
+    redis, store, session_id, participant, field = redis_store
+    lease = await store.acquire(session_id, participant, "quota-token")
+    assert await store.begin_utterance(lease, limit=2) == 1
+    assert await store.begin_utterance(lease, limit=2) == 2
+    with pytest.raises(LiveTranslationError, match="quota is exhausted"):
+        await store.begin_utterance(lease, limit=2)
+    await redis.hset(
+        store._state_key(session_id),
+        mapping={
+            f"{field}:lease_token": "replacement-token",
+            f"{field}:lease_until_ms": "4102444800000",
+        },
+    )
+    with pytest.raises(LiveTranslationError, match="stale"):
+        await store.begin_utterance(lease, limit=3)
+    assert await redis.hget(store._state_key(session_id), f"{field}:utterances") == "2"
