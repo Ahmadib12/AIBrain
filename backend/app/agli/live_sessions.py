@@ -47,6 +47,7 @@ class LiveTranslationCreate(BaseModel):
     max_duration_seconds: int = Field(default=300, ge=30, le=900)
     data_classification: DataClassification = DataClassification.CONFIDENTIAL
     processing_preference: ProcessingPreference = ProcessingPreference.LOCAL_ONLY
+    explicit_cloud_processing_consent: bool = False
 
     @field_validator("source_language", "target_language")
     @classmethod
