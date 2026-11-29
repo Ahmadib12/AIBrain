@@ -108,3 +108,10 @@ class VoiceProviderCapabilities(BaseModel):
         if not normalized or any(char not in "abcdefghijklmnopqrstuvwxyz0123456789-_" for char in normalized):
             raise ValueError("Invalid voice provider identifier")
         return normalized
+    @field_validator("supported_audio_formats")
+    @classmethod
+    def validate_audio_formats(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        allowed = {"pcm_s16le_16000_mono"}
+        if len(set(value)) != len(value) or any(item not in allowed for item in value):
+            raise ValueError("Unsupported or duplicate voice audio format")
+        return value
