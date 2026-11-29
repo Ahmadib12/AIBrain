@@ -468,7 +468,7 @@ private fun ConversationScreen(
         Row(modifier = Modifier.fillMaxWidth()) {
             Button(onClick = onLogout) { Text("Logout") }
             Button(
-                enabled = !sending && (listening || voiceTransport != null || selectedVoiceProviderId != null),
+                enabled = !sending && (listening || (voiceTransport == null && selectedVoiceProviderId != null)),
                 onClick = {
                     if (voiceTransport != null) {
                         voiceTransport?.stop()
