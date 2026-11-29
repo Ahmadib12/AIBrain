@@ -91,6 +91,21 @@ class CallAudioBridgeRegistry:
             raise ValueError("Call audio bridge is already registered")
         if len(self._bridges) >= self._max_bridges:
             raise ValueError("Call audio bridge capacity is exhausted")
+        if not profile.supports_bidirectional_audio:
+            raise ValueError("Live translation requires bidirectional call audio")
+        if (
+            profile.transport == CallAudioTransport.CARRIER_MANAGED
+            and not profile.requires_carrier_or_oem_authorization
+        ):
+            raise ValueError("Carrier-managed audio requires explicit carrier or OEM authorization")
+        if (
+            profile.transport == CallAudioTransport.APPROVED_PLATFORM_DIALER
+            and not (
+                profile.requires_default_dialer_role
+                or profile.requires_managed_device_policy
+            )
+        ):
+            raise ValueError("Platform dialer audio requires an approved OS role or managed-device policy")
         if not all(callable(getattr(bridge, method, None)) for method in ("open", "send", "close")):
             raise TypeError("Call audio bridge does not implement the required contract")
         self._profiles[profile.bridge_id] = profile
