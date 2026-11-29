@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from backend.app.concurrency import require_ai_capacity
 from backend.app.auth.operator import require_provider_operator
+from backend.app.api.v1.auth import get_current_user
 
 from backend.app.config import get_settings
 from backend.app.providers.errors import (
@@ -79,6 +80,7 @@ async def list_models(
 @router.post("/chat/stream")
 async def chat_stream(
     request: ChatRequest,
+    _user: dict = Depends(get_current_user),
     _capacity: None = Depends(require_ai_capacity, scope='request'),
 ) -> StreamingResponse:
     provider = (
@@ -171,6 +173,7 @@ async def check_provider_health(
 @router.post("/chat", response_model=ChatResponse)
 async def chat(
     request: ChatRequest,
+    _user: dict = Depends(get_current_user),
     _capacity: None = Depends(require_ai_capacity, scope='request'),
 ) -> ChatResponse:
     try:
