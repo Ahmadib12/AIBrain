@@ -800,6 +800,7 @@ private fun AccountScreen(
                     error = "Could not revoke that passkey"
                 }
             } finally {
+                passkeyPassword = ""
                 pendingPasskeyRevoke = null
             }
         }
@@ -809,7 +810,10 @@ private fun AccountScreen(
 
     if (pendingPasskeyRevoke != null) {
         AlertDialog(
-            onDismissRequest = { pendingPasskeyRevoke = null },
+            onDismissRequest = {
+                pendingPasskeyRevoke = null
+                passkeyPassword = ""
+            },
             title = { Text("Revoke this passkey?") },
             text = {
                 Column {
@@ -831,7 +835,10 @@ private fun AccountScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { pendingPasskeyRevoke = null }) {
+                TextButton(onClick = {
+                    pendingPasskeyRevoke = null
+                    passkeyPassword = ""
+                }) {
                     Text("Cancel")
                 }
             },
@@ -952,7 +959,8 @@ private fun AccountScreen(
             item { Text("Passkeys") }
             items(passkeys, key = { displayValue(it, "id") }) { passkey ->
                 val recordId = displayValue(passkey, "id")
-                val revoked = displayValue(passkey, "revoked_at") == "null"
+                val revokedAt = displayValue(passkey, "revoked_at")
+                val revoked = revokedAt != "null" && revokedAt != "Not available"
                 Card(modifier = Modifier.fillMaxWidth().padding(8.dp)) {
                     Column(modifier = Modifier.padding(12.dp)) {
                         Text(displayValue(passkey, "name"))
