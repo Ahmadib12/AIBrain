@@ -399,14 +399,19 @@ class AdvancedAutomationRepository:
 
     def create_agent_proposal(self, owner_id: str, *, name: str, description: str,
                               trigger_type: str, trigger: dict, graph: dict[str, Any],
-                              planner_label: str) -> dict:
+                              planner_label: str,
+                              source_provenance: dict[str, Any] | None = None) -> dict:
         normalized = validate_action_graph(graph)
         if not isinstance(planner_label, str) or not 1 <= len(planner_label) <= 128:
             raise ValueError("Planner label is invalid")
         proposal_id = str(uuid.uuid4())
         now = _now()
+        if source_provenance is not None:
+            if not isinstance(source_provenance, dict) or len(_json(source_provenance).encode("utf-8")) > 8192:
+                raise ValueError("Planner provenance is invalid or too large")
         payload = {"name": name, "description": description, "trigger_type": trigger_type,
-                   "trigger": trigger, "graph": normalized, "planner_label": planner_label}
+                   "trigger": trigger, "graph": normalized, "planner_label": planner_label,
+                   "source_provenance": source_provenance}
         # Validate and normalize schedule data before the proposal can be reviewed.
         if trigger_type not in {"interval", "once"} or not isinstance(trigger, dict):
             raise ValueError("Unsupported proposal trigger")
@@ -436,6 +441,37 @@ class AdvancedAutomationRepository:
                 (proposal_id, owner_id, _json(payload), now),
             )
         return self.get_agent_proposal(owner_id, proposal_id)
+
+    def create_coordinator_proposal(self, owner_id: str, coordinator, *,
+                                    plan_id: str, name: str, description: str,
+                                    trigger_type: str, trigger: dict,
+                                    graph: dict[str, Any]) -> dict:
+        """Convert an owner-owned coordinator plan into a review-only proposal.
+
+        The coordinator plan is fetched server-side under the authenticated owner.
+        The supplied graph is a bounded mapping into tool contracts, not executable
+        coordinator output; it still requires independent owner review.
+        """
+        if not isinstance(plan_id, str) or not 1 <= len(plan_id) <= 128:
+            raise ValueError("Coordinator plan ID is invalid")
+        plan = coordinator.get_plan(owner_id, plan_id)
+        if plan.get("status") not in {"proposed", "completed"}:
+            raise ValueError("Coordinator plan is not eligible for proposal conversion")
+        canonical_plan = _json(plan)
+        provenance = {
+            "source": "aibrain.multi_agent_coordinator",
+            "plan_id": plan_id,
+            "plan_status": plan["status"],
+            "plan_sha256": hashlib.sha256(canonical_plan.encode("utf-8")).hexdigest(),
+            "subtask_ids": [item["id"] for item in plan.get("subtasks", [])],
+            "authenticated_owner_scope": True,
+        }
+        return self.create_agent_proposal(
+            owner_id, name=name, description=description,
+            trigger_type=trigger_type, trigger=trigger, graph=graph,
+            planner_label="aibrain-multi-agent-coordinator",
+            source_provenance=provenance,
+        )
 
     def get_agent_proposal(self, owner_id: str, proposal_id: str) -> dict:
         row = self.database.connect().execute(
