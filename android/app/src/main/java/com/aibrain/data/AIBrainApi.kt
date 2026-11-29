@@ -285,6 +285,12 @@ interface AIBrainApi {
         @Path("workflowId") workflowId: String,
     ): JsonObject
 
+    @POST("/api/v1/automation/runs/{runId}/refresh")
+    suspend fun refreshAutomationRun(
+        @Header("Authorization") authorization: String,
+        @Path("runId") runId: String,
+    ): JsonObject
+
     @POST("/api/v1/automation/runs/{runId}/prepare")
     suspend fun prepareAutomationRun(
         @Header("Authorization") authorization: String,
