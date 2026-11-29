@@ -394,6 +394,21 @@ class AIBrainApiClient(baseUrl: String) {
         return request("GET", "/api/v1/automation/sync/recovery-backups/$version", token = token)
     }
 
+    fun restoreAutomationKeyRecoveryBackup(
+        token: String, ownerId: String, backupVersion: Long, recoveryPassphrase: CharArray,
+    ): List<DesktopAutomationCrypto.CollectionKeyRecord> {
+        val backup = automationKeyRecoveryBackup(token, backupVersion)
+        fun field(name: String) = backup[name]?.jsonPrimitive?.content
+            ?: error("Recovery backup response is incomplete")
+        return try {
+            DesktopAutomationCrypto.decryptRecoveryArchive(
+                ownerId, recoveryPassphrase,
+                field("salt_b64"), field("nonce_b64"),
+                field("ciphertext_b64"), field("ciphertext_sha256"),
+            )
+        } finally { recoveryPassphrase.fill(0.toChar()) }
+    }
+
     fun syncEncryptedAutomationCollection(
         token: String, deviceId: String, ownerId: String, collection: String,
         baseVersion: Long, epoch: Long, collectionKey: ByteArray, plaintext: ByteArray,
