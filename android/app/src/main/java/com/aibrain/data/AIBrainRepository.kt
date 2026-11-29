@@ -755,6 +755,31 @@ class AIBrainRepository(
      * collection key and next epoch. Call only after distributing envelopes
      * for that epoch to all active registered devices and confirming readiness.
      */
+    suspend fun initializeEncryptedAutomationCollection(
+        ownerId: String,
+        deviceId: String,
+        collection: String,
+        plaintext: ByteArray,
+        collectionKey: ByteArray,
+        activeDevicePublicKeys: Map<String, String>,
+        recoveryPassphrase: CharArray,
+    ): kotlinx.serialization.json.JsonObject {
+        require(collectionKey.size == 32 && recoveryPassphrase.size >= 16)
+        try {
+            backupMergedAutomationCollectionKey(
+                ownerId, deviceId, collection, 1, collectionKey, recoveryPassphrase,
+            )
+        } finally { recoveryPassphrase.fill(0.toChar()) }
+        return try {
+            provisionAutomationCollectionEpoch(
+                ownerId, deviceId, collection, 1, collectionKey, activeDevicePublicKeys,
+            )
+            encryptAndSyncAutomationState(
+                ownerId, deviceId, collection, 0, 1, collectionKey, plaintext,
+            )
+        } finally { plaintext.fill(0) }
+    }
+
     /**
      * Explicitly migrates a legacy epoch-0 record after the owner has
      * independently recovered/decrypted its plaintext. Never guesses that
