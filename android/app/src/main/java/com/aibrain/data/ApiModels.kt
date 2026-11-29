@@ -314,6 +314,15 @@ data class LiveTranslationCreateResponse(
 
 
 @Serializable
+data class AutomationActivationRequest(val confirmed: Boolean)
+
+@Serializable
+data class AutomationReviewRequest(
+    val decision: String,
+    val reason: String = "",
+)
+
+@Serializable
 data class AutomationGraphWorkflowRequest(
     val name: String,
     val description: String = "",
