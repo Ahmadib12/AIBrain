@@ -280,7 +280,7 @@ class LiveTranslationSessionManager:
             if session is not None and user_id in session.participants:
                 session.participants[user_id].connected = False
 
-    def publish_to_peer(self, user_id: str, session_id: UUID, event: dict) -> None:
+    async def publish_to_peer(self, user_id: str, session_id: UUID, event: dict) -> None:
         with self._lock:
             session = self._active(session_id)
             participant = session.participants.get(user_id)
@@ -289,10 +289,11 @@ class LiveTranslationSessionManager:
             peer = next((p for uid, p in session.participants.items() if uid != user_id), None)
             if peer is None or not peer.connected:
                 raise LiveTranslationError("The other participant is not connected")
-            try:
-                peer.outbound.put_nowait(event)
-            except asyncio.QueueFull:
-                raise LiveTranslationError("Peer delivery queue is full") from None
+            queue = peer.outbound
+        try:
+            await asyncio.wait_for(queue.put(event), timeout=5.0)
+        except asyncio.TimeoutError:
+            raise LiveTranslationError("Peer delivery queue remained full") from None
 
     def close(self, user_id: str, session_id: UUID) -> LiveTranslationSnapshot:
         with self._lock:
