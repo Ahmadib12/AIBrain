@@ -11,6 +11,8 @@ from __future__ import annotations
 import hashlib
 import hmac
 import re
+import asyncio
+from contextlib import suppress
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -92,7 +94,9 @@ if redis.call('HGET', KEYS[1], actor .. ':participant') ~= '1' then return {'for
 if ARGV[2] == 'owner' and redis.call('HGET', KEYS[1], 'owner_key') ~= actor then return {'forbidden'} end
 if ARGV[2] == 'owner' and ARGV[3] ~= 'owner_close' and ARGV[3] ~= 'owner_revoke' then return {'forbidden'} end
 redis.call('HSET', KEYS[1], 'status', 'closed', 'closed_at_ms', tostring(now_ms), 'close_reason', ARGV[3], 'invitation_digest', '')
-return {'ok'}
+local generation = redis.call('HINCRBY', KEYS[1], 'cancellation_generation', 1)
+redis.call('PUBLISH', ARGV[4], tostring(generation))
+return {'ok', tostring(generation)}
 """
 
 _ACQUIRE = """
@@ -244,6 +248,9 @@ class RedisAGLILeaseStore:
         if not 1 <= max_global_sessions <= 10_000:
             raise ValueError("AGLI global session quota is outside supported bounds")
         self._max_global_sessions = max_global_sessions
+
+    def _cancellation_channel(self, session_id: UUID) -> str:
+        return f"{self._prefix}:cancel:{session_id}"
 
     def _global_index_key(self) -> str:
         return f"{self._prefix}:global:sessions"
@@ -534,6 +541,7 @@ class RedisAGLILeaseStore:
             actor,
             "owner" if action in {"owner_close", "owner_revoke"} else "participant",
             action,
+            self._cancellation_channel(session_id),
         )
         status = self._text(result[0])
         if status != "ok":
@@ -596,6 +604,80 @@ class RedisAGLILeaseStore:
             self._raise_status(self._text(result[0]))
         return int(result[1])
 
+
+
+class RedisAGLICancellationHub:
+    """Worker-local task registry driven by durable Redis terminal state.
+
+    Pub/Sub carries only a wake-up generation. The session hash remains the
+    source of truth, so missed notifications are detected on subscription.
+    """
+
+    def __init__(self, store: RedisAGLILeaseStore) -> None:
+        self._store = store
+        self._tasks: dict[UUID, set[asyncio.Task]] = {}
+        self._lock = asyncio.Lock()
+
+    async def register_current_task(self, session_id: UUID) -> asyncio.Task:
+        task = asyncio.current_task()
+        if task is None:
+            raise LiveTranslationError("An asynchronous provider task is required")
+        async with self._lock:
+            self._tasks.setdefault(session_id, set()).add(task)
+        return task
+
+    async def unregister_task(self, session_id: UUID, task: asyncio.Task) -> None:
+        async with self._lock:
+            tasks = self._tasks.get(session_id)
+            if tasks is not None:
+                tasks.discard(task)
+                if not tasks:
+                    self._tasks.pop(session_id, None)
+
+    async def cancel_session_tasks(self, session_id: UUID) -> int:
+        current = asyncio.current_task()
+        async with self._lock:
+            tasks = tuple(self._tasks.get(session_id, ()))
+        cancelled = 0
+        for task in tasks:
+            if task is not current and not task.done():
+                task.cancel()
+                cancelled += 1
+        return cancelled
+
+    async def watch_session(self, session_id: UUID, stop: asyncio.Event) -> None:
+        """Watch terminal transitions while this worker hosts session tasks."""
+        pubsub = self._store._redis.pubsub()
+        channel = self._store._cancellation_channel(session_id)
+        try:
+            await pubsub.subscribe(channel)
+            while not stop.is_set():
+                status = await self._store._redis.hget(
+                    self._store._state_key(session_id), "status"
+                )
+                if status is None or self._store._text(status) != "active":
+                    await self.cancel_session_tasks(session_id)
+                    return
+                message = await pubsub.get_message(
+                    ignore_subscribe_messages=True, timeout=1.0
+                )
+                if message is not None:
+                    status = await self._store._redis.hget(
+                        self._store._state_key(session_id), "status"
+                    )
+                    if status is None or self._store._text(status) != "active":
+                        await self.cancel_session_tasks(session_id)
+                        return
+        except RedisError:
+            await self.cancel_session_tasks(session_id)
+            raise LiveTranslationError(
+                "AGLI cancellation coordination is unavailable"
+            ) from None
+        finally:
+            with suppress(Exception):
+                await pubsub.unsubscribe(channel)
+            with suppress(Exception):
+                await pubsub.aclose()
 
 class RedisLiveTranslationLifecycleAdapter(AsyncLiveTranslationLifecycleStore):
     """Async Redis lifecycle adapter; not yet selected by AppState composition."""
