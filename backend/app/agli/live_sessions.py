@@ -248,6 +248,7 @@ class AsyncLiveTranslationTransportCoordinator(Protocol):
     async def next_server_sequence(self, user_id: str, session_id: UUID, connection_token: str) -> int: ...
     async def receive_event(self, user_id: str, session_id: UUID, connection_token: str, timeout: float) -> dict: ...
     async def acknowledge_event(self, user_id: str, session_id: UUID, connection_token: str, event_id: str) -> None: ...
+    async def wait_for_failure(self, user_id: str, session_id: UUID, connection_token: str) -> None: ...
 
 
 class InMemoryAsyncLiveTranslationTransportAdapter:
@@ -286,6 +287,10 @@ class InMemoryAsyncLiveTranslationTransportAdapter:
     async def acknowledge_event(self, user_id: str, session_id: UUID, connection_token: str, event_id: str) -> None:
         # Local queues do not require an acknowledgement handshake.
         return None
+
+    async def wait_for_failure(self, user_id: str, session_id: UUID, connection_token: str) -> None:
+        # The process-local adapter has no background lease-renewal failure mode.
+        await asyncio.Future()
 
 
 class AsyncLiveTranslationLifecycleStore(Protocol):
