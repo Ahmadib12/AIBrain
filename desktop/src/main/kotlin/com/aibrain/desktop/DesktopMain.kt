@@ -421,7 +421,7 @@ private class DesktopWindow : JFrame("AIBrain") {
         list.selectionMode = ListSelectionModel.SINGLE_SELECTION
         val summary = JTextArea(
             "Personal memory consent: " + consentStatus +
-            "\nAssistant retrieval: " + if (enabled) "enabled" else "disabled" +
+            "\nAssistant retrieval: " + (if (enabled) "enabled" else "disabled") +
             "\nRetention: " + retention + " days" +
             "\nRecords stored: " + rows.size +
             "\n\nConsent is account-scoped. You can revoke it, change retention, export your records, or erase them."
