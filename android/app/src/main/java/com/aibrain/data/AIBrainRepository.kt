@@ -941,31 +941,6 @@ class AIBrainRepository(
         collectionKey: ByteArray,
         activeDevicePublicKeys: Map<String, String>,
         recoveryPassphrase: CharArray,
-    ): kotlinx.serialization.json.JsonObject {
-        require(collectionKey.size == 32 && recoveryPassphrase.size >= 16)
-        try {
-            backupMergedAutomationCollectionKey(
-                ownerId, deviceId, collection, 1, collectionKey, recoveryPassphrase,
-            )
-        } finally { recoveryPassphrase.fill(0.toChar()) }
-        return try {
-            provisionAutomationCollectionEpoch(
-                ownerId, deviceId, collection, 1, collectionKey, activeDevicePublicKeys,
-            )
-            encryptAndSyncAutomationState(
-                ownerId, deviceId, collection, 0, 1, collectionKey, plaintext,
-            )
-        } finally { plaintext.fill(0) }
-    }
-
-    suspend fun initializeEncryptedAutomationCollectionWithVault(
-        ownerId: String,
-        deviceId: String,
-        collection: String,
-        plaintext: ByteArray,
-        collectionKey: ByteArray,
-        activeDevicePublicKeys: Map<String, String>,
-        recoveryPassphrase: CharArray,
         localKeyStore: AutomationCollectionKeyStore,
     ): kotlinx.serialization.json.JsonObject {
         require(collectionKey.size == 32 && recoveryPassphrase.size >= 16)
