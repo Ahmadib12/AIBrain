@@ -327,6 +327,7 @@ data class AutomationEncryptedSyncRequest(
     val device_id: String,
     val collection: String,
     val base_version: Long,
+    val encryption_epoch: Long,
     val ciphertext_b64: String,
     val ciphertext_sha256: String,
 )
