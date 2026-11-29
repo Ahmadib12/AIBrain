@@ -8,6 +8,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.InternalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -100,8 +101,8 @@ class AIBrainRepository(
             ?.invokeOnCompletion(onCancelling = true) { cause ->
                 if (cause is CancellationException) call.cancel()
             }
-        withContext(Dispatchers.IO) {
-            try {
+        try {
+            withContext(Dispatchers.IO) {
                 call.execute().use { response ->
                     if (!response.isSuccessful) {
                         if (response.code == 401) {
@@ -153,9 +154,12 @@ class AIBrainRepository(
                         throw StreamProtocolException("Streaming response ended before completion")
                     }
                 }
-            } finally {
-                cancellationHandler?.dispose()
             }
+        } catch (error: IOException) {
+            currentCoroutineContext().ensureActive()
+            throw error
+        } finally {
+            cancellationHandler?.dispose()
         }
     }
 
