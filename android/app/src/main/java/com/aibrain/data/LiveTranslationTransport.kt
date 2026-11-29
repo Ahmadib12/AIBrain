@@ -76,10 +76,11 @@ class LiveTranslationTransport(
             override fun onMessage(webSocket: WebSocket, text: String) {
                 val event = runCatching { JSONObject(text) }.getOrNull() ?: return
                 when (event.optString("type")) {
-                    "ready" -> {
+                    "ready", "participant.connected" -> {
                         ready = true
-                        onStatus("Connected — waiting for the other participant")
+                        onStatus("Connected — ready for live translation")
                     }
+                    "waiting" -> onStatus("Waiting for the other participant to connect…")
                     "utterance.translated" -> {
                         onTranslation(event.optString("translated_text"))
                         onStatus("Translated audio is being delivered")
