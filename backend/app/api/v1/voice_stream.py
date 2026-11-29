@@ -12,6 +12,7 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from backend.app.api.v1.dependencies import get_intelligence_core
 from backend.app.app_state import get_app_state
 from backend.app.voice.turns import VoiceTurnCoordinator, VoiceTurnError
+from backend.app.voice.contracts import VoiceSessionMode
 
 
 router = APIRouter(tags=["voice"])
@@ -100,6 +101,9 @@ async def stream_voice_turn(websocket: WebSocket, session_id: UUID) -> None:
         session = state.voice_sessions.get(owner["id"], session_id)
     except Exception:
         await websocket.close(code=4404, reason="Voice session unavailable")
+        return
+    if session.mode != VoiceSessionMode.PUSH_TO_TALK:
+        await websocket.close(code=4403, reason="This transport currently supports push-to-talk only")
         return
 
     await websocket.accept()
