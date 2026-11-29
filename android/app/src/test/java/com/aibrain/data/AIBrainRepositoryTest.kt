@@ -152,7 +152,7 @@ class AIBrainRepositoryTest {
     fun unauthorized_authenticated_request_clears_session() = runBlocking {
         server.enqueue(MockResponse().setResponseCode(401).setBody("""{"detail":"expired"}"""))
 
-        assertThrows(HttpException::class.java) {
+        assertThrows(AIBrainRepository.UnauthorizedException::class.java) {
             runBlocking { repository.plans() }
         }
         assertNull(storage.token())
