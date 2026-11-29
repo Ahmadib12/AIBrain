@@ -447,7 +447,7 @@ async def live_translation_stream(websocket: WebSocket, session_id: UUID) -> Non
                         close_audio = getattr(result.audio_chunks, "aclose", None)
                         if close_audio is not None:
                             await close_audio()
-                    state.agli_live_sessions.unregister_pipeline_task(
+                    state.agli_live_transport.unregister_pipeline_task(
                         user["id"], session_id, pipeline_task
                     )
 
@@ -474,7 +474,7 @@ async def live_translation_stream(websocket: WebSocket, session_id: UUID) -> Non
                     sequence = state.agli_live_transport.next_server_sequence(user["id"], session_id, connection_token)
                     await websocket.send_json({"type": "session.ping", "event_sequence": sequence})
                     continue
-                sequence = state.agli_live_transport.next_server_sequence(user["id"], session_id)
+                sequence = state.agli_live_transport.next_server_sequence(user["id"], session_id, connection_token)
                 if event.get("type") == "audio.chunk":
                     framed_audio = struct.pack(">Q", sequence) + event["bytes"]
                     await asyncio.wait_for(
