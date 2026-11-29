@@ -552,6 +552,62 @@ class AIBrainRepository(
         }
     }
 
+    suspend fun automationKeyRotationStatus(
+        collection: String,
+        epoch: Long,
+    ): kotlinx.serialization.json.JsonObject {
+        require(collection.matches(Regex("[a-z][a-z0-9_-]{1,63}")) && epoch > 0)
+        return authenticated { token ->
+            api.automationKeyRotationStatus(authorization(token), collection, epoch)
+        }
+    }
+
+    /**
+     * Re-encrypts an already-decrypted collection snapshot under a fresh
+     * collection key and next epoch. Call only after distributing envelopes
+     * for that epoch to all active registered devices and confirming readiness.
+     */
+    suspend fun rotateAutomationCollectionKey(
+        ownerId: String,
+        deviceId: String,
+        collection: String,
+        baseVersion: Long,
+        currentEpoch: Long,
+        oldCollectionKey: ByteArray,
+        newCollectionKey: ByteArray,
+        currentCiphertextBase64: String,
+        currentCiphertextSha256: String,
+    ): kotlinx.serialization.json.JsonObject {
+        require(currentEpoch > 0 && currentEpoch < Long.MAX_VALUE)
+        val plaintext = AutomationSyncPayloadCrypto.decrypt(
+            ciphertextBase64 = currentCiphertextBase64,
+            expectedSha256 = currentCiphertextSha256,
+            collectionKey = oldCollectionKey,
+            ownerId = ownerId,
+            deviceId = deviceId,
+            collection = collection,
+            expectedEpoch = currentEpoch,
+        )
+        try {
+            val nextEpoch = currentEpoch + 1
+            val readiness = automationKeyRotationStatus(collection, nextEpoch)
+            require(readiness["ready"]?.toString() == "true") {
+                "Key rotation is not ready: every active registered device needs the new epoch envelope"
+            }
+            return encryptAndSyncAutomationState(
+                ownerId = ownerId,
+                deviceId = deviceId,
+                collection = collection,
+                baseVersion = baseVersion,
+                encryptionEpoch = nextEpoch,
+                collectionKey = newCollectionKey,
+                plaintext = plaintext,
+            )
+        } finally {
+            plaintext.fill(0)
+        }
+    }
+
     suspend fun encryptAndSyncAutomationState(
         ownerId: String,
         deviceId: String,
