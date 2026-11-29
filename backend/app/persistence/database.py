@@ -4325,6 +4325,50 @@ created_at TEXT NOT NULL,
                     ON automation_sync_state(user_id,collection,encryption_epoch);
                 """
             ),
+            ,
+            (
+                63,
+                """
+                CREATE TABLE automation_key_recovery_backups (
+                    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    backup_version INTEGER NOT NULL CHECK(backup_version>=1),
+                    kdf_id TEXT NOT NULL CHECK(kdf_id='argon2id-v1'),
+                    salt_b64 TEXT NOT NULL,
+                    nonce_b64 TEXT NOT NULL,
+                    ciphertext_b64 TEXT NOT NULL,
+                    ciphertext_sha256 TEXT NOT NULL CHECK(length(ciphertext_sha256)=64),
+                    created_at TEXT NOT NULL,
+                    PRIMARY KEY(user_id,backup_version)
+                );
+                CREATE TRIGGER prevent_automation_key_backup_mutation
+                BEFORE UPDATE ON automation_key_recovery_backups
+                BEGIN SELECT RAISE(ABORT,'key recovery backups are immutable'); END;
+                CREATE TABLE automation_key_rotation_intents (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    collection TEXT NOT NULL,
+                    from_epoch INTEGER NOT NULL CHECK(from_epoch>=0),
+                    to_epoch INTEGER NOT NULL CHECK(to_epoch=from_epoch+1),
+                    started_by_device_id TEXT NOT NULL,
+                    device_snapshot_json TEXT NOT NULL CHECK(json_valid(device_snapshot_json)),
+                    state TEXT NOT NULL CHECK(state IN ('prepared','committed','abandoned')),
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    FOREIGN KEY(started_by_device_id,user_id)
+                      REFERENCES devices(id,user_id) ON DELETE CASCADE
+                );
+                CREATE UNIQUE INDEX idx_automation_rotation_one_prepared
+                    ON automation_key_rotation_intents(user_id,collection)
+                    WHERE state='prepared';
+                CREATE INDEX idx_automation_rotation_owner
+                    ON automation_key_rotation_intents(user_id,collection,created_at);
+                CREATE TRIGGER prevent_automation_rotation_identity_mutation
+                BEFORE UPDATE OF user_id,collection,from_epoch,to_epoch,started_by_device_id,
+                                 device_snapshot_json,created_at
+                ON automation_key_rotation_intents
+                BEGIN SELECT RAISE(ABORT,'rotation intent identity is immutable'); END;
+                """
+            ),
         )
 
         with self._lock:
