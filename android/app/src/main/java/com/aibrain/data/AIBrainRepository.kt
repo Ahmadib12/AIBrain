@@ -501,6 +501,27 @@ class AIBrainRepository(
         return authenticated { token -> api.automationEncryptionKeys(authorization(token)) }
     }
 
+    suspend fun encryptAndStoreAutomationKeyEnvelope(
+        ownerId: String,
+        senderDeviceId: String,
+        recipientDeviceId: String,
+        collection: String,
+        epoch: Long,
+        collectionKey: ByteArray,
+        recipientPublicKeyBase64: String,
+    ): kotlinx.serialization.json.JsonObject {
+        val encrypted = AutomationKeyEnvelopeCrypto.encryptForDevice(
+            collectionKey = collectionKey,
+            ownerId = ownerId,
+            senderDeviceId = senderDeviceId,
+            recipientDeviceId = recipientDeviceId,
+            collection = collection,
+            epoch = epoch,
+            recipientPublicKeyBase64 = recipientPublicKeyBase64,
+        )
+        return storeAutomationKeyEnvelope(encrypted.request)
+    }
+
     suspend fun storeAutomationKeyEnvelope(
         request: AutomationKeyEnvelopeRequest,
     ): kotlinx.serialization.json.JsonObject {
