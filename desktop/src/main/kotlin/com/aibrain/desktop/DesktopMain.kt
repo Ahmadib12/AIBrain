@@ -22,7 +22,7 @@ private class DesktopWindow : JFrame("AIBrain") {
     private val composer = JTextField()
     private val provider = JComboBox<String>()
     private val voiceProvider = JComboBox<String>()
-    private val voiceButton = JButton("Push to talk")
+    private val voiceButton = JButton("Push to talk").apply { isEnabled = false }
     private val status = JLabel("Not connected")
     private val vault = SecureTokenVault(Path.of(System.getProperty("user.home"), ".aibrain", "session.enc"))
     @Volatile private var api: AIBrainApiClient? = null
@@ -60,6 +60,8 @@ private class DesktopWindow : JFrame("AIBrain") {
                         status.text = "Session not revoked; local token remains encrypted"
                     }
                 }
+                voiceTransport?.cancel()
+                voiceTransport = null
                 dispose()
             }
         })
@@ -1005,6 +1007,9 @@ private class DesktopWindow : JFrame("AIBrain") {
     }
 
     private fun logout() {
+        voiceTransport?.cancel()
+        voiceTransport = null
+        voiceButton.isEnabled = false
         // Invalidate the local session immediately; network revocation must not block the UI.
         sessionEpoch++
         sending = false
