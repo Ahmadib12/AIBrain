@@ -11,7 +11,11 @@ from backend.app.agli.execution import (
     LanguageEngineExecutionError,
     LanguageEngineExecutor,
 )
-from backend.app.agli.live_sessions import AsyncLiveTranslationLifecycleStore, LiveTranslationError
+from backend.app.agli.live_sessions import (
+    AsyncLiveTranslationLifecycleStore,
+    InMemoryAsyncLiveTranslationLifecycleAdapter,
+    LiveTranslationError,
+)
 from backend.app.voice.providers import (
     SpeechRecognitionResult,
     VoiceAudioInputError,
@@ -44,7 +48,11 @@ class LiveTranslationCoordinator:
     ) -> None:
         if not 1 <= max_audio_seconds <= 120:
             raise ValueError("Utterance duration limit is outside supported bounds")
-        self._sessions = sessions
+        # Preserve direct construction by existing local callers while all
+        # coordinator internals use the async lifecycle contract.
+        if not asyncio.iscoroutinefunction(getattr(sessions, "runtime", None)):
+            sessions = InMemoryAsyncLiveTranslationLifecycleAdapter(sessions)
+        self._sessions: AsyncLiveTranslationLifecycleStore = sessions
         self._voice_providers = voice_providers
         self._executor = LanguageEngineExecutor(language_engines)
         self._max_audio_bytes = max_audio_seconds * 16_000 * 2
