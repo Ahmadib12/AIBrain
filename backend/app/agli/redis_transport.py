@@ -1,10 +1,11 @@
-"""Redis-backed AGLI lifecycle, owner quota, and transport coordination primitives.
+"""Redis-backed AGLI lifecycle, transport, cancellation and recovery state.
 
-The async lifecycle adapter is implemented but not selected by AppState. Redis
-stores session metadata, consent state, invitation digests, owner session
-indexes, leases, and sequence cursors. It never stores audio, transcripts,
-synthesized media, raw invitation tokens, or provider credentials. Cross-worker
-media delivery requires a separate ephemeral media relay.
+AppState composes these adapters when AGLI_LIVE_BACKEND=redis. Redis stores
+bounded session/consent metadata, invitation digests, owner indexes, leases,
+sequence cursors, encrypted peer identities, and transport recovery metadata.
+It never stores audio, transcripts, synthesized media, raw invitation tokens,
+or provider credentials. Peer media delivery uses transient acknowledged
+Pub/Sub and is not durable or replayable.
 """
 from __future__ import annotations
 
