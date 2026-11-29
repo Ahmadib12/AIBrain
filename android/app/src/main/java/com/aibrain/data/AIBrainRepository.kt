@@ -437,6 +437,78 @@ class AIBrainRepository(
         return authenticated { token -> api.providerCatalog(authorization(token)) }
     }
 
+    suspend fun createAutomationGraphWorkflow(
+        request: AutomationGraphWorkflowRequest,
+    ): kotlinx.serialization.json.JsonObject {
+        return authenticated { token ->
+            api.createAutomationGraphWorkflow(authorization(token), request)
+        }
+    }
+
+    suspend fun automationGraphWorkflow(
+        workflowId: String,
+    ): kotlinx.serialization.json.JsonObject {
+        require(workflowId.isNotBlank()) { "Workflow ID is required" }
+        return authenticated { token ->
+            api.automationGraphWorkflow(authorization(token), workflowId)
+        }
+    }
+
+    suspend fun prepareAutomationRun(runId: String): kotlinx.serialization.json.JsonObject {
+        require(runId.isNotBlank()) { "Run ID is required" }
+        return authenticated { token -> api.prepareAutomationRun(authorization(token), runId) }
+    }
+
+    suspend fun automationRunSteps(runId: String): kotlinx.serialization.json.JsonObject {
+        require(runId.isNotBlank()) { "Run ID is required" }
+        return authenticated { token -> api.automationRunSteps(authorization(token), runId) }
+    }
+
+    suspend fun requestAutomationStepAuthorization(
+        runId: String, nodeId: String,
+    ): kotlinx.serialization.json.JsonObject {
+        require(runId.isNotBlank() && nodeId.isNotBlank()) { "Run and step IDs are required" }
+        return authenticated { token ->
+            api.requestAutomationStepAuthorization(authorization(token), runId, nodeId)
+        }
+    }
+
+    suspend fun syncAutomationState(
+        request: AutomationEncryptedSyncRequest,
+    ): kotlinx.serialization.json.JsonObject {
+        require(request.device_id.isNotBlank() && request.collection.isNotBlank()) {
+            "Device and collection are required"
+        }
+        return authenticated { token -> api.syncAutomationState(authorization(token), request) }
+    }
+
+    suspend fun readAutomationState(
+        deviceId: String, collection: String,
+    ): kotlinx.serialization.json.JsonObject {
+        require(deviceId.isNotBlank() && collection.isNotBlank()) {
+            "Device and collection are required"
+        }
+        return authenticated { token ->
+            api.readAutomationState(authorization(token), deviceId, collection)
+        }
+    }
+
+    suspend fun createAutomationTriggerConsent(
+        request: AutomationTriggerConsentRequest,
+    ): kotlinx.serialization.json.JsonObject {
+        return authenticated { token ->
+            api.createAutomationTriggerConsent(authorization(token), request)
+        }
+    }
+
+    suspend fun submitAutomationTriggerEvent(
+        request: AutomationTriggerEventRequest,
+    ): kotlinx.serialization.json.JsonObject {
+        return authenticated { token ->
+            api.submitAutomationTriggerEvent(authorization(token), request)
+        }
+    }
+
     suspend fun accountProfile(): Map<String, kotlinx.serialization.json.JsonElement> {
         return authenticated { token -> api.me(authorization(token)) }
     }
