@@ -823,7 +823,6 @@ class AIBrainApiClient(baseUrl: String) {
             })
         }
         val body = buildJsonObject {
-            put("plan_id", planId)
             put("name", name.trim())
             put("description", description)
             put("trigger_type", "interval")
@@ -884,6 +883,7 @@ class AIBrainApiClient(baseUrl: String) {
             })
         }
         val body = buildJsonObject {
+            put("plan_id", planId)
             put("name", name.trim())
             put("description", description)
             put("trigger_type", "interval")
