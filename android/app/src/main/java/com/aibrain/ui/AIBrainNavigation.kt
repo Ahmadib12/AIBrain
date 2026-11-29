@@ -235,7 +235,7 @@ private fun LoginScreen(
             )
         }
         Button(
-            enabled = !submitting && email.isNotBlank() && if (creatingAccount) password.length >= 8 else password.isNotEmpty(),
+            enabled = !submitting && email.isNotBlank() && (if (creatingAccount) password.length >= 8 else password.isNotEmpty()),
             onClick = {
                 submitting = true
                 scope.launch {
@@ -442,10 +442,11 @@ private fun ConversationScreen(
                     streamJob = scope.launch {
                         var streamCompleted = false
                         try {
+                            val priorHistory = repository.conversationHistory()
                             repository.appendConversationTurn("user", submitted)
                             message = ""
                             repository.sessionStore.clearDraft()
-                            repository.chatStream(submitted, null, null)
+                            repository.chatStream(submitted, null, null, priorHistory)
                                 .catch { failure ->
                                     if (failure is CancellationException) throw failure
                                     if (repository.handleUnauthorizedIfNeeded(failure)) {
