@@ -50,7 +50,7 @@ def test_provider_health_check(client: TestClient,
     assert response.json()["availability"] == "available"
 
 
-def test_provider_chat(client: TestClient) -> None:
+def test_provider_chat(client: TestClient, auth_headers: dict[str, str]) -> None:
     response = client.post(
         "/api/v1/providers/chat",
         headers=auth_headers,
@@ -64,7 +64,7 @@ def test_provider_chat(client: TestClient) -> None:
     assert "api_key" not in body
 
 
-def test_provider_chat_unknown_provider(client: TestClient) -> None:
+def test_provider_chat_unknown_provider(client: TestClient, auth_headers: dict[str, str]) -> None:
     response = client.post(
         "/api/v1/providers/chat",
         headers=auth_headers,
@@ -78,7 +78,7 @@ def test_provider_chat_unknown_provider(client: TestClient) -> None:
     assert response.json()["error"]["code"] == "INVALID_PROVIDER_REQUEST"
 
 
-def test_provider_chat_invalid_model(client: TestClient) -> None:
+def test_provider_chat_invalid_model(client: TestClient, auth_headers: dict[str, str]) -> None:
     response = client.post(
         "/api/v1/providers/chat",
         headers=auth_headers,
