@@ -32,8 +32,8 @@ class AIBrainApiClient(baseUrl: String) {
     }
 
     fun voiceProviders(token: String): List<String> {
-        val response = request("GET", "/api/v1/voice/providers", token = token)
-        return response.jsonArray.mapNotNull { item ->
+        val response = requestArray("GET", "/api/v1/voice/providers", token)
+        return response.mapNotNull { item ->
             val capability = item.jsonObject
             val enabled = capability["speech_to_text"]?.jsonPrimitive?.booleanOrNull == true
             if (enabled) capability["provider_id"]?.jsonPrimitive?.content else null
