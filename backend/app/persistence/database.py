@@ -4312,6 +4312,19 @@ created_at TEXT NOT NULL,
                 BEGIN SELECT RAISE(ABORT,'key envelopes are immutable'); END;
                 """
             ),
+            (
+                62,
+                """
+                ALTER TABLE automation_sync_state
+                    ADD COLUMN encryption_epoch INTEGER NOT NULL DEFAULT 0
+                    CHECK(encryption_epoch >= 0);
+                ALTER TABLE automation_sync_events
+                    ADD COLUMN encryption_epoch INTEGER NOT NULL DEFAULT 0
+                    CHECK(encryption_epoch >= 0);
+                CREATE INDEX idx_automation_sync_state_epoch
+                    ON automation_sync_state(user_id,collection,encryption_epoch);
+                """
+            ),
         )
 
         with self._lock:
