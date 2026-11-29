@@ -317,7 +317,10 @@ async def live_translation_stream(websocket: WebSocket, session_id: UUID) -> Non
             "audio_format": _AUDIO_INPUT_FORMAT,
         }:
             raise LiveTranslationPipelineError("Invalid start frame")
-        await websocket.send_json({"type": "ready", "audio_format": _AUDIO_INPUT_FORMAT})
+        await websocket.send_json({
+            "type": "ready" if _peer.connected else "waiting",
+            "audio_format": _AUDIO_INPUT_FORMAT,
+        })
 
         coordinator = LiveTranslationCoordinator(
             sessions=state.agli_live_sessions,
