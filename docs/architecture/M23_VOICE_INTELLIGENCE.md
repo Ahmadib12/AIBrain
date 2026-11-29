@@ -21,7 +21,7 @@ Deliver provider-neutral, consent-first voice conversations for AIBrain across A
 
 - M23A: domain contracts, session lifecycle, consent and ownership invariants.
 - M23B: speech provider protocols and capability registry, including deterministic fakes.
-- M23C: authenticated voice session API and bounded streaming event transport.
+- M23C: authenticated voice session control API and bounded streaming event transport (control API is implemented; audio/event streaming remains outstanding).
 - M23D: speech-to-text and text-to-speech adapters (local-first interface; cloud adapters optional).
 - M23E: turn manager, interruption/cancellation, backpressure, and orchestration integration.
 - M23F: Android and desktop push-to-talk clients; continuous conversation only after platform acceptance.
@@ -57,5 +57,5 @@ The initial M23A slice introduces metadata-only Pydantic contracts and a process
 ## Status
 
 - Branch: feat/m23-voice-intelligence (based on feat/m22-desktop-client).
-- Implemented: metadata-only voice contracts and session lifecycle manager (M23A); provider-neutral STT/TTS protocols, capability registry, deterministic test adapters, transcript validation, and bounded audio-stream helper (M23B).
-- Not implemented yet: production STT/TTS engines, microphone capture, real-time transport, authenticated API routes, orchestration turn integration, UI, and device acceptance.
+- Implemented: metadata-only voice contracts and session lifecycle manager (M23A); provider-neutral STT/TTS protocols, capability registry, deterministic test adapters, transcript validation, and bounded audio-stream helper (M23B); authenticated create/get/close session API with owner isolation, explicit audio consent, memory-consent gate, and logout/account-revocation cleanup (M23C control plane).
+- Not implemented yet: production STT/TTS engines, microphone capture, real-time audio/event transport, orchestration turn integration, UI, and device acceptance.
