@@ -319,7 +319,7 @@ class AIBrainRepositoryTest {
         )
 
         val passkeys = repository.passkeys()
-        val revoked = repository.revokePasskey("passkey-1")
+        val revoked = repository.revokePasskey("passkey-1", "strong-password")
 
         assertEquals(1, passkeys.size)
         assertEquals("passkey-1", passkeys.single()["id"]?.toString()?.trim('"'))
@@ -331,6 +331,7 @@ class AIBrainRepositoryTest {
         assertEquals("DELETE", revokeRequest.method)
         assertEquals("/api/v1/auth/passkeys/passkey-1", revokeRequest.path)
         assertEquals("Bearer session-token", revokeRequest.getHeader("Authorization"))
+        assertTrue(revokeRequest.body.readUtf8().contains("\"password\":\"strong-password\""))
     }
 
     @Test
