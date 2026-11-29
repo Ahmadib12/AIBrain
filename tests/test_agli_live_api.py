@@ -160,12 +160,7 @@ def test_cloud_speech_provider_requires_public_classification_and_explicit_conse
         speech_to_text=FakeSpeechToTextProvider("Hello"),
         text_to_speech=FakeTextToSpeechProvider(),
     )
-    profile = next(
-        item
-        for item in state.agli_engines.list_profiles()
-        if item.capability == LanguageCapability.TEXT_TRANSLATION
-        and item.execution_location == EngineExecutionLocation.LOCAL
-    )
+    profile = _local_translation_profile(state)
     request = {
         "source_language": "en",
         "target_language": "fr",
