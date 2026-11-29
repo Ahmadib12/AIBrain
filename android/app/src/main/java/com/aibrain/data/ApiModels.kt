@@ -283,6 +283,7 @@ data class LiveTranslationCreateRequest(
     val max_duration_seconds: Int = 300,
     val data_classification: String = "confidential",
     val processing_preference: String = "local_only",
+    val explicit_cloud_processing_consent: Boolean = false,
 )
 
 @Serializable
