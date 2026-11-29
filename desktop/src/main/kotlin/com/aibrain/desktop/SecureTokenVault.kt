@@ -26,10 +26,12 @@ class SecureTokenVault(private val file: Path) {
         val key = derive(passphrase, salt)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(TAG_BITS, nonce))
-        val encrypted = cipher.doFinal(token.toByteArray(Charsets.UTF_8))
+        val plaintext = token.toByteArray(Charsets.UTF_8)
+        val encrypted = try { cipher.doFinal(plaintext) } finally { plaintext.fill(0) }
         val bytes = ByteBuffer.allocate(MAGIC.size + salt.size + nonce.size + encrypted.size)
             .put(MAGIC).put(salt).put(nonce).put(encrypted).array()
         Files.createDirectories(file.parent)
+        restrictPermissions(file.parent)
         val temporary = Files.createTempFile(file.parent, ".session-", ".tmp")
         try {
             Files.write(temporary, bytes)
@@ -42,7 +44,11 @@ class SecureTokenVault(private val file: Path) {
             restrictPermissions(file)
         } finally {
             Files.deleteIfExists(temporary)
+            plaintext.fill(0)
             encrypted.fill(0)
+            bytes.fill(0)
+            salt.fill(0)
+            nonce.fill(0)
         }
     }
 
@@ -67,6 +73,9 @@ class SecureTokenVault(private val file: Path) {
             throw IllegalArgumentException("Incorrect vault passphrase or modified session file", error)
         } finally {
             encrypted.fill(0)
+            bytes.fill(0)
+            salt.fill(0)
+            nonce.fill(0)
         }
     }
 
