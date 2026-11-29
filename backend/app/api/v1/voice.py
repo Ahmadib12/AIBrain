@@ -1,15 +1,24 @@
-"""Authenticated voice-session control plane; audio transport is not exposed here."""
+"""Authenticated voice-session control plane and provider discovery."""
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
 
 from backend.app.api.v1.auth import get_current_user
 from backend.app.app_state import get_app_state
-from backend.app.voice.contracts import VoiceSessionCreate, VoiceSessionSnapshot
+from backend.app.voice.contracts import VoiceProviderCapabilities, VoiceSessionCreate, VoiceSessionSnapshot
 from backend.app.voice.session import VoiceSessionError
 
 
 router = APIRouter(prefix="/voice", tags=["voice"])
+
+
+@router.get("/providers", response_model=list[VoiceProviderCapabilities])
+async def list_voice_providers(
+    user: dict = Depends(get_current_user),
+) -> list[VoiceProviderCapabilities]:
+    """List only explicitly registered server-side speech capabilities."""
+    del user  # Authentication is required; provider secrets/adapter objects are never returned.
+    return list(get_app_state().voice_providers.capabilities())
 
 
 @router.post("/sessions", response_model=VoiceSessionSnapshot, status_code=201)
