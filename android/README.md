@@ -63,12 +63,13 @@ Digital Twin, records, candidates, history, and sync under
   Missing, invalid, or expired sessions are rejected by the backend before
   provider execution. Provider inventory, health, and operational endpoints
   retain their separate provider-operator authorization policy.
-- Passkey sign-in uses Android Credential Manager and the backend's
-  challenge/verification flow; a token is stored only after server verification.
-  The flow has contract coverage but has not been exercised with a registered
-  passkey on a physical device. Account security exposes owner-scoped active
-  sessions, explicit revocation of other sessions, and recent session security
-  events. The current session must be ended through logout.
+- Account settings show the authenticated profile, owner-scoped active
+  sessions, recent security events, and explicit revocation of other sessions.
+  The current session must be ended through logout.
+- Passkey sign-in and enrollment use Android Credential Manager and the
+  backend's challenge/verification flow. Enrollment requires password
+  reauthentication; tokens are stored only after server verification. Neither
+  flow has yet been exercised with a registered passkey on a physical device.
 - Conversation history is stored locally in encrypted preferences, bounded to
   the most recent 100 turns with a 16,000-character per-turn storage limit.
   It is not synchronized to the backend and is erased on logout or when the
