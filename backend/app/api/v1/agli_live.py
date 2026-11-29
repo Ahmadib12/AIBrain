@@ -348,10 +348,8 @@ async def live_translation_stream(websocket: WebSocket, session_id: UUID) -> Non
         return
 
     try:
-        participant, _peer = state.agli_live_sessions.attach(user["id"], session_id)
-        connection_token = participant.connection_token
-        if not connection_token:
-            raise LiveTranslationError("Transport attachment could not be established")
+        attachment = state.agli_live_sessions.attach_transport(user["id"], session_id)
+        connection_token = attachment.connection_token
     except LiveTranslationError:
         await websocket.close(code=4404, reason="Live session unavailable")
         return
@@ -373,12 +371,12 @@ async def live_translation_stream(websocket: WebSocket, session_id: UUID) -> Non
             raise LiveTranslationPipelineError("Invalid start frame")
         ready_sequence = state.agli_live_sessions.next_server_sequence(user["id"], session_id, connection_token)
         await websocket.send_json({
-            "type": "ready" if _peer.connected else "waiting",
+            "type": "ready" if attachment.peer_connected else "waiting",
             "audio_format": _AUDIO_INPUT_FORMAT,
             "protocol_version": 1,
             "event_sequence": ready_sequence,
-            "next_client_sequence": participant.last_client_sequence + 1,
-            "next_server_event_sequence": participant.last_server_sequence + 1,
+            "next_client_sequence": attachment.next_client_sequence,
+            "next_server_event_sequence": attachment.next_server_event_sequence,
         })
 
         coordinator = LiveTranslationCoordinator(
@@ -456,7 +454,7 @@ async def live_translation_stream(websocket: WebSocket, session_id: UUID) -> Non
         async def send_loop():
             while True:
                 try:
-                    event = await asyncio.wait_for(participant.outbound.get(), timeout=30.0)
+                    event = await state.agli_live_sessions.receive_event(\n                        user["id"], session_id, connection_token, timeout=30.0\n                    )
                 except asyncio.TimeoutError:
                     try:
                         state.agli_live_sessions.get(user["id"], session_id)
@@ -519,4 +517,4 @@ async def live_translation_stream(websocket: WebSocket, session_id: UUID) -> Non
         except RuntimeError:
             pass
     finally:
-        state.agli_live_sessions.detach(user["id"], session_id, connection_token)
+        state.agli_live_sessions.detach_transport(user["id"], session_id, connection_token)
