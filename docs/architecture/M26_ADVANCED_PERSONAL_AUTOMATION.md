@@ -540,6 +540,15 @@ An owner can now explicitly execute a workflow step only after the step has a no
 - State-changing and consequential workflow dispatch remain disabled. Read-only execution remains inside the existing gateway and tool contract lifecycle.
 - Regression cases cover direct fenced execution and expired-lease reclamation without dispatch.
 
+## M26B follow-through — crash-safe execution attempts
+
+- Workflow execution attempts are durable records associated with the owner, run, immutable step, tool request, stable idempotency key, worker incarnation and fencing token.
+- Starting, completing or recovering an attempt requires the active lease and matching worker/token. Attempt identity and authorization bindings are immutable.
+- Worker termination conservatively preserves `outcome_unknown` for uncertain operations. Recovery never retries or dispatches and never converts disappearance into a provider failure.
+- Recovery reconciles attempts only from the authoritative tool-request ledger: completed, failed or outcome-unknown states advance only according to the ledger. Cancelled runs cannot be revived.
+- Concurrent recovery scans use conditional transitions and stale fencing rejection. Recovery scans are bounded and account deletion erases attempt records.
+- State-changing dispatch, compensation and automatic retry remain disabled.
+
 ## M26 follow-through — trigger proposals and local collection-key custody
 
 - Trigger consent can now be explicitly bound to one owner-activated workflow. The consent record is owner-scoped and source-specific; a paused or archived workflow does not receive new run proposals.

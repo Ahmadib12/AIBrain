@@ -376,6 +376,7 @@ class IdentityRepository:
                 "automation_trigger_run_links",
                 "automation_sync_events",
                 "automation_trigger_events",
+                "automation_execution_attempts",
                 "automation_run_steps",
                 "automation_runs",
                 "automation_events",

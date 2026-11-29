@@ -4494,6 +4494,60 @@ created_at TEXT NOT NULL,
                 BEGIN SELECT RAISE(ABORT,'automation execution lease identity is immutable'); END;
                 """
             ),
+            (
+                68,
+                """
+                CREATE TABLE automation_execution_attempts (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    run_id TEXT NOT NULL,
+                    node_id TEXT NOT NULL,
+                    tool_request_id TEXT NOT NULL,
+                    worker_id TEXT NOT NULL,
+                    fencing_token INTEGER NOT NULL CHECK(fencing_token >= 1),
+                    status TEXT NOT NULL CHECK(status IN
+                        ('running','completed','failed','outcome_unknown','cancelled')),
+                    idempotency_key TEXT NOT NULL,
+                    claimed_at TEXT NOT NULL,
+                    finished_at TEXT,
+                    error_code TEXT,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE(run_id,node_id,worker_id,fencing_token),
+                    UNIQUE(tool_request_id),
+                    FOREIGN KEY(user_id,run_id) REFERENCES automation_runs(user_id,id) ON DELETE CASCADE,
+                    FOREIGN KEY(run_id,node_id) REFERENCES automation_run_steps(run_id,node_id) ON DELETE CASCADE,
+                    CHECK ((status IN ('completed','failed','outcome_unknown','cancelled') AND finished_at IS NOT NULL)
+                        OR (status='running' AND finished_at IS NULL))
+                );
+                CREATE INDEX idx_automation_execution_attempt_status
+                    ON automation_execution_attempts(status,claimed_at);
+                CREATE INDEX idx_automation_execution_attempt_owner_run
+                    ON automation_execution_attempts(user_id,run_id,claimed_at);
+                CREATE TRIGGER validate_automation_execution_attempt
+                BEFORE INSERT ON automation_execution_attempts
+                WHEN NOT EXISTS (
+                    SELECT 1 FROM automation_run_steps s
+                    JOIN automation_step_execution_leases l
+                      ON l.user_id=s.user_id AND l.run_id=s.run_id AND l.node_id=s.node_id
+                    JOIN tool_requests r ON r.id=NEW.tool_request_id AND r.user_id=s.user_id
+                    WHERE s.user_id=NEW.user_id AND s.run_id=NEW.run_id
+                      AND s.node_id=NEW.node_id
+                      AND l.worker_id=NEW.worker_id AND l.fencing_token=NEW.fencing_token
+                      AND l.lease_until IS NOT NULL
+                      AND s.tool_request_id=NEW.tool_request_id
+                      AND r.status IN ('approved','executing','completed','failed','outcome_unknown')
+                )
+                BEGIN SELECT RAISE(ABORT,'workflow execution attempt violates lease or authorization'); END;
+                CREATE TRIGGER prevent_automation_execution_attempt_identity_mutation
+                BEFORE UPDATE OF id,user_id,run_id,node_id,tool_request_id,worker_id,
+                    fencing_token,idempotency_key,claimed_at ON automation_execution_attempts
+                BEGIN SELECT RAISE(ABORT,'workflow execution attempt identity is immutable'); END;
+                CREATE TRIGGER prevent_automation_execution_attempt_delete
+                BEFORE DELETE ON automation_execution_attempts
+                WHEN EXISTS (SELECT 1 FROM users u WHERE u.id=OLD.user_id AND u.deleted_at IS NULL)
+                BEGIN SELECT RAISE(ABORT,'workflow execution attempts may only be erased with account deletion'); END;
+                """
+            ),
             ),
         )
 

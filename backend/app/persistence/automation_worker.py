@@ -141,6 +141,11 @@ class AutomationStepLeaseRecoveryWorker:
                     self.repository.reconcile_expired_step_execution_leases,
                     limit=100,
                 )
+                await asyncio.to_thread(
+                    self.repository.reconcile_workflow_execution_attempts,
+                    None,
+                    limit=100,
+                )
             except asyncio.CancelledError:
                 raise
             except Exception:

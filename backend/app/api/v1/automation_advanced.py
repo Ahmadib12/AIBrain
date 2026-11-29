@@ -241,6 +241,10 @@ async def execute_read_only_workflow_step(
         if not lease["acquired"]:
             raise PermissionError("Workflow step is already leased by another execution worker")
         fencing_token = lease["fencing_token"]
+        attempt = _repo().begin_workflow_execution_attempt(
+            user["id"], run_id, node_id, step["tool_request_id"],
+            worker_id, fencing_token,
+        )
         try:
             _repo().renew_step_execution_lease(
                 user["id"], run_id, node_id, worker_id, fencing_token,
@@ -252,14 +256,34 @@ async def execute_read_only_workflow_step(
                 "worker_id": worker_id,
                 "fencing_token": fencing_token,
             }
-            result = _get_tool_gateway().execute(
-                {"id": request["id"], "user_id": user["id"]},
-                user_id=user["id"],
-                execution_fence=execution_fence,
-            )
+            try:
+                result = _get_tool_gateway().execute(
+                    {"id": request["id"], "user_id": user["id"]},
+                    user_id=user["id"],
+                    execution_fence={
+                        "run_id": execution_fence["run_id"],
+                        "node_id": execution_fence["node_id"],
+                        "worker_id": execution_fence["worker_id"],
+                        "fencing_token": execution_fence["fencing_token"],
+                    },
+                )
+            except (LookupError, PermissionError, ValueError):
+                current = state.tool_requests.get(user["id"], step["tool_request_id"])
+                outcome = "failed" if current["status"] == "failed" else "outcome_unknown"
+                _repo().fail_workflow_execution_attempt(
+                    user["id"], run_id, node_id, attempt["id"],
+                    worker_id, fencing_token, outcome=outcome,
+                    error_code="workflow_gateway_execution_failed",
+                )
+                raise
             _repo().renew_step_execution_lease(
                 user["id"], run_id, node_id, worker_id, fencing_token,
                 lease_seconds=60,
+            )
+            _repo().complete_workflow_execution_attempt(
+                user["id"], run_id, node_id, attempt["id"],
+                worker_id, fencing_token,
+                tool_requests=state.tool_requests,
             )
             refreshed = _repo().refresh_run_progress(user["id"], run_id, state.tool_requests)
         finally:

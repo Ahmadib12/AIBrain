@@ -586,3 +586,114 @@ def test_workflow_tool_claim_rejects_reclaimed_fencing_generation(
     ).fetchone()[0]
     assert attempt_count == 0
 
+
+def test_workflow_attempt_survives_worker_termination_as_outcome_unknown(client, auth_headers):
+    state = get_app_state()
+    owner_id = state.identity.resolve_token(
+        auth_headers["Authorization"].removeprefix("Bearer ")
+    )["id"]
+    created = state.automation_advanced.create_graph_workflow(
+        owner_id,
+        name="Crash recovery fixture",
+        description="Worker termination cannot be treated as failed",
+        trigger_type="interval",
+        trigger={"interval_seconds": 3600},
+        graph={"version": 1, "nodes": [{
+            "id": "crash-step",
+            "tool_id": "echo",
+            "arguments": {"text": "may or may not have executed"},
+        }]},
+    )
+    workflow_id = created["workflow"]["id"]
+    activated = state.automations.activate(owner_id, workflow_id, confirmed=True)
+    due = datetime.fromisoformat(activated["next_run_at"]) + timedelta(seconds=1)
+    state.automations.enqueue_due(now=due)
+    run = state.automations.list_runs(owner_id)[0]
+    state.automations.review_run(owner_id, run["id"], decision="accept")
+    state.automation_advanced.prepare_run(owner_id, run["id"])
+    authorized = client.post(
+        f"/api/v1/automation/runs/{run['id']}/steps/crash-step/authorization-request",
+        headers=auth_headers,
+    )
+    assert authorized.status_code == 201
+    step = state.automation_advanced.get_run_steps(owner_id, run["id"])["items"][0]
+    start = datetime.now(timezone.utc)
+    lease = state.automation_advanced.acquire_step_execution_lease(
+        owner_id, run["id"], "crash-step", "crashed-worker",
+        lease_seconds=30, now=start,
+    )
+    attempt = state.automation_advanced.begin_workflow_execution_attempt(
+        owner_id, run["id"], "crash-step", step["tool_request_id"],
+        "crashed-worker", lease["fencing_token"], now=start,
+    )
+    duplicate = state.automation_advanced.begin_workflow_execution_attempt(
+        owner_id, run["id"], "crash-step", step["tool_request_id"],
+        "crashed-worker", lease["fencing_token"], now=start,
+    )
+    assert duplicate["id"] == attempt["id"]
+    recovered = state.automation_advanced.reconcile_workflow_execution_attempts(
+        state.tool_requests,
+        limit=100,
+        now=start + timedelta(seconds=31),
+    )
+    assert recovered == 1
+    persisted = state.database.connect().execute(
+        "SELECT status,error_code FROM automation_execution_attempts WHERE id=?",
+        (attempt["id"],),
+    ).fetchone()
+    assert persisted["status"] == "outcome_unknown"
+    assert persisted["error_code"] == "recovery_outcome_unknown"
+
+
+def test_workflow_attempt_rejects_stale_fencing_and_duplicate_recovery(client, auth_headers):
+    state = get_app_state()
+    owner_id = state.identity.resolve_token(
+        auth_headers["Authorization"].removeprefix("Bearer ")
+    )["id"]
+    created = state.automation_advanced.create_graph_workflow(
+        owner_id,
+        name="Stale attempt fixture",
+        description="Stale fencing cannot complete a workflow attempt",
+        trigger_type="interval",
+        trigger={"interval_seconds": 3600},
+        graph={"version": 1, "nodes": [{
+            "id": "stale-step",
+            "tool_id": "echo",
+            "arguments": {"text": "safe result"},
+        }]},
+    )
+    workflow_id = created["workflow"]["id"]
+    activated = state.automations.activate(owner_id, workflow_id, confirmed=True)
+    due = datetime.fromisoformat(activated["next_run_at"]) + timedelta(seconds=1)
+    state.automations.enqueue_due(now=due)
+    run = state.automations.list_runs(owner_id)[0]
+    state.automations.review_run(owner_id, run["id"], decision="accept")
+    state.automation_advanced.prepare_run(owner_id, run["id"])
+    authorized = client.post(
+        f"/api/v1/automation/runs/{run['id']}/steps/stale-step/authorization-request",
+        headers=auth_headers,
+    )
+    assert authorized.status_code == 201
+    step = state.automation_advanced.get_run_steps(owner_id, run["id"])["items"][0]
+    start = datetime.now(timezone.utc)
+    first = state.automation_advanced.acquire_step_execution_lease(
+        owner_id, run["id"], "stale-step", "worker-a",
+        lease_seconds=30, now=start,
+    )
+    attempt = state.automation_advanced.begin_workflow_execution_attempt(
+        owner_id, run["id"], "stale-step", step["tool_request_id"],
+        "worker-a", first["fencing_token"], now=start,
+    )
+    reclaimed = state.automation_advanced.acquire_step_execution_lease(
+        owner_id, run["id"], "stale-step", "worker-b",
+        lease_seconds=30, now=start + timedelta(seconds=31),
+    )
+    assert reclaimed["fencing_token"] == first["fencing_token"] + 1
+    with pytest.raises(PermissionError, match="stale"):
+        state.automation_advanced.complete_workflow_execution_attempt(
+            owner_id, run["id"], "stale-step", attempt["id"],
+            "worker-a", first["fencing_token"],
+            now=start + timedelta(seconds=32),
+            tool_requests=state.tool_requests,
+        )
+

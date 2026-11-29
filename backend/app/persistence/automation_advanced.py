@@ -537,6 +537,338 @@ class AdvancedAutomationRepository:
                              "fencing_token": fencing_token}, run_id)
         return {"released": True, "fencing_token": fencing_token}
 
+    def _validate_execution_attempt_context(
+        self, owner_id: str, run_id: str, node_id: str,
+        worker_id: str, fencing_token: int, *,
+        now: datetime | None = None,
+        tool_requests=None,
+    ) -> dict:
+        if isinstance(fencing_token, bool) or not isinstance(fencing_token, int) or fencing_token < 1:
+            raise ValueError("A positive fencing token is required")
+        instant = now or datetime.now(timezone.utc)
+        if instant.tzinfo is None or instant.utcoffset() is None:
+            raise ValueError("Execution clock must be timezone-aware")
+        instant = instant.astimezone(timezone.utc)
+        row = self.database.connect().execute(
+            """SELECT s.status AS step_status,s.tool_request_id,s.idempotency_key,
+                      r.status AS run_status,r.workflow_id,l.worker_id,l.fencing_token,l.lease_until
+               FROM automation_run_steps s
+               JOIN automation_runs r ON r.id=s.run_id AND r.user_id=s.user_id
+               JOIN automation_step_execution_leases l
+                 ON l.user_id=s.user_id AND l.run_id=s.run_id AND l.node_id=s.node_id
+               WHERE s.user_id=? AND s.run_id=? AND s.node_id=?""",
+            (owner_id, run_id, node_id),
+        ).fetchone()
+        if row is None:
+            raise LookupError("Automation execution context not found")
+        if row["run_status"] != "accepted":
+            raise PermissionError("Workflow run is no longer accepted")
+        if row["worker_id"] != worker_id or row["fencing_token"] != fencing_token:
+            raise PermissionError("Execution worker or fencing token is stale")
+        lease_until = row["lease_until"]
+        if lease_until is None or datetime.fromisoformat(lease_until) <= instant:
+            raise PermissionError("Execution lease is expired")
+        if not row["tool_request_id"]:
+            raise PermissionError("Workflow step has no authorized tool request")
+        request = tool_requests.get(owner_id, row["tool_request_id"]) if tool_requests is not None else None
+        return {**dict(row), "lease_now": instant, "tool_request": request}
+
+    def begin_workflow_execution_attempt(
+        self, owner_id: str, run_id: str, node_id: str,
+        tool_request_id: str, worker_id: str, fencing_token: int,
+        *, now: datetime | None = None,
+    ) -> dict:
+        """Create a workflow-attempt record atomically under an active lease."""
+        context = self._validate_execution_attempt_context(
+            owner_id, run_id, node_id, worker_id, fencing_token, now=now,
+        )
+        if context["tool_request_id"] != tool_request_id:
+            raise PermissionError("Tool request does not match the workflow step")
+        if context["step_status"] != "ready":
+            raise PermissionError("Workflow step is not ready")
+        with self.database.transaction(immediate=True):
+            request = self.database.connect().execute(
+                "SELECT id,status FROM tool_requests WHERE id=? AND user_id=?",
+                (tool_request_id, owner_id),
+            ).fetchone()
+            if request is None:
+                raise LookupError("Authorized tool request not found")
+            if request["status"] not in {"approved", "executing"}:
+                raise PermissionError("Tool request is not authorized for execution")
+            existing = self.database.connect().execute(
+                """SELECT id,status,worker_id,fencing_token,claimed_at,finished_at,
+                          error_code,updated_at
+                   FROM automation_execution_attempts
+                   WHERE user_id=? AND run_id=? AND node_id=?""",
+                (owner_id, run_id, node_id),
+            ).fetchone()
+            if existing is not None:
+                if (existing["status"] == "running"
+                        and existing["worker_id"] == worker_id
+                        and existing["fencing_token"] == fencing_token):
+                    return dict(existing)
+                raise PermissionError("A workflow execution attempt already exists")
+            now_text = context["lease_now"].isoformat()
+            attempt_id = str(uuid.uuid4())
+            self.database.connect().execute(
+                """INSERT INTO automation_execution_attempts
+                   (id,user_id,run_id,node_id,tool_request_id,worker_id,
+                    fencing_token,status,idempotency_key,claimed_at,finished_at,
+                    error_code,updated_at)
+                   VALUES (?,?,?,?,?,?,?, 'running',?,?,NULL,NULL,?)""",
+                (attempt_id, owner_id, run_id, node_id, tool_request_id,
+                 worker_id, fencing_token, context["idempotency_key"],
+                 now_text, now_text),
+            )
+            self.database.connect().execute(
+                """UPDATE automation_run_steps SET status='running',updated_at=?
+                   WHERE user_id=? AND run_id=? AND node_id=? AND status='ready'""",
+                (now_text, owner_id, run_id, node_id),
+            )
+            self._event(
+                owner_id, context["workflow_id"], "step.execution_attempt_started",
+                {"node_id": node_id, "attempt_id": attempt_id,
+                 "worker_id": worker_id, "fencing_token": fencing_token,
+                 "tool_request_id": tool_request_id,
+                 "idempotency_key": context["idempotency_key"]},
+                run_id,
+            )
+        row = self.database.connect().execute(
+            "SELECT * FROM automation_execution_attempts WHERE id=? AND user_id=?",
+            (attempt_id, owner_id),
+        ).fetchone()
+        return dict(row)
+
+    def complete_workflow_execution_attempt(
+        self, owner_id: str, run_id: str, node_id: str,
+        attempt_id: str, worker_id: str, fencing_token: int,
+        *, now: datetime | None = None, tool_requests=None,
+    ) -> dict:
+        context = self._validate_execution_attempt_context(
+            owner_id, run_id, node_id, worker_id, fencing_token,
+            now=now, tool_requests=tool_requests,
+        )
+        with self.database.transaction(immediate=True):
+            attempt = self.database.connect().execute(
+                """SELECT id,status,tool_request_id FROM automation_execution_attempts
+                   WHERE id=? AND user_id=? AND run_id=? AND node_id=?""",
+                (attempt_id, owner_id, run_id, node_id),
+            ).fetchone()
+            if attempt is None:
+                raise LookupError("Workflow execution attempt not found")
+            if attempt["status"] != "running":
+                raise PermissionError("Workflow execution attempt is not running")
+            request = self.database.connect().execute(
+                "SELECT status FROM tool_requests WHERE id=? AND user_id=?",
+                (attempt["tool_request_id"], owner_id),
+            ).fetchone()
+            if request is None or request["status"] != "completed":
+                raise PermissionError("Authoritative tool request is not completed")
+            now_text = context["lease_now"].isoformat()
+            updated = self.database.connect().execute(
+                """UPDATE automation_execution_attempts SET status='completed',
+                   finished_at=?,updated_at=?,error_code=NULL
+                   WHERE id=? AND user_id=? AND run_id=? AND node_id=? AND status='running'
+                     AND worker_id=? AND fencing_token=?""",
+                (now_text, now_text, attempt_id, owner_id, run_id, node_id,
+                 worker_id, fencing_token),
+            )
+            if updated.rowcount != 1:
+                raise PermissionError("Workflow execution attempt fencing rejected completion")
+            self.database.connect().execute(
+                """UPDATE automation_run_steps SET status='completed',updated_at=?
+                   WHERE user_id=? AND run_id=? AND node_id=? AND status='running'""",
+                (now_text, owner_id, run_id, node_id),
+            )
+            self._event(
+                owner_id, context["workflow_id"], "step.execution_attempt_completed",
+                {"node_id": node_id, "attempt_id": attempt_id,
+                 "worker_id": worker_id, "fencing_token": fencing_token},
+                run_id,
+            )
+        return dict(self.database.connect().execute(
+            "SELECT * FROM automation_execution_attempts WHERE id=?",
+            (attempt_id,),
+        ).fetchone())
+
+    def fail_workflow_execution_attempt(
+        self, owner_id: str, run_id: str, node_id: str,
+        attempt_id: str, worker_id: str, fencing_token: int,
+        *, outcome: str = "outcome_unknown", error_code: str | None = None,
+        now: datetime | None = None,
+    ) -> dict:
+        if outcome not in {"failed", "outcome_unknown", "cancelled"}:
+            raise ValueError("Unsupported workflow attempt outcome")
+        if error_code is not None and (
+            not isinstance(error_code, str) or not error_code
+            or len(error_code) > 64
+        ):
+            raise ValueError("Execution attempt error code is invalid")
+        context = self._validate_execution_attempt_context(
+            owner_id, run_id, node_id, worker_id, fencing_token, now=now,
+        )
+        with self.database.transaction(immediate=True):
+            attempt = self.database.connect().execute(
+                """SELECT id,status,tool_request_id FROM automation_execution_attempts
+                   WHERE id=? AND user_id=? AND run_id=? AND node_id=? AND status='running'
+                     AND worker_id=? AND fencing_token=?""",
+                (attempt_id, owner_id, run_id, node_id, worker_id, fencing_token),
+            ).fetchone()
+            if attempt is None:
+                raise PermissionError("Workflow execution attempt is no longer active")
+            request = self.database.connect().execute(
+                "SELECT status FROM tool_requests WHERE id=? AND user_id=?",
+                (attempt["tool_request_id"], owner_id),
+            ).fetchone()
+            if request is None:
+                raise LookupError("Authorized tool request not found")
+            if outcome == "cancelled" and context["run_status"] == "accepted":
+                raise PermissionError("Cancelled attempts require a cancelled workflow run")
+            if outcome == "failed" and request["status"] not in {"failed", "outcome_unknown"}:
+                raise PermissionError("Authoritative tool request is not failed")
+            if outcome == "outcome_unknown" and request["status"] != "outcome_unknown":
+                raise PermissionError("Authoritative tool request is not outcome-unknown")
+            now_text = context["lease_now"].isoformat()
+            step_status = "cancelled" if outcome == "cancelled" else (
+                "failed" if outcome == "failed" else "outcome_unknown"
+            )
+            updated = self.database.connect().execute(
+                """UPDATE automation_execution_attempts
+                   SET status=?,finished_at=?,updated_at=?,error_code=?
+                   WHERE id=? AND user_id=? AND run_id=? AND node_id=? AND status='running'
+                     AND worker_id=? AND fencing_token=?""",
+                (outcome, now_text, now_text,
+                 error_code or f"workflow_attempt_{outcome}",
+                 attempt_id, owner_id, run_id, node_id,
+                 worker_id, fencing_token),
+            )
+            if updated.rowcount != 1:
+                raise PermissionError("Workflow execution attempt fencing rejected transition")
+            self.database.connect().execute(
+                """UPDATE automation_run_steps SET status=?,updated_at=?
+                   WHERE user_id=? AND run_id=? AND node_id=? AND status='running'""",
+                (step_status, now_text, owner_id, run_id, node_id),
+            )
+            self._event(
+                owner_id, context["workflow_id"], "step.execution_attempt_recovered",
+                {"node_id": node_id, "attempt_id": attempt_id,
+                 "outcome": outcome, "error_code": error_code,
+                 "worker_id": worker_id, "fencing_token": fencing_token},
+                run_id,
+            )
+        return dict(self.database.connect().execute(
+            "SELECT * FROM automation_execution_attempts WHERE id=?",
+            (attempt_id,),
+        ).fetchone())
+
+    def reconcile_workflow_execution_attempts(
+        self, tool_requests, *, limit: int = 100,
+        now: datetime | None = None,
+    ) -> int:
+        """Reconcile running workflow attempts from expired leases and ledger state."""
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 500:
+            raise ValueError("Workflow recovery limit must be between 1 and 500")
+        instant = now or datetime.now(timezone.utc)
+        if instant.tzinfo is None or instant.utcoffset() is None:
+            raise ValueError("Recovery clock must be timezone-aware")
+        now_text = instant.astimezone(timezone.utc).isoformat()
+        rows = self.database.connect().execute(
+            """SELECT a.id,a.user_id,a.run_id,a.node_id,a.tool_request_id,
+                      a.worker_id,a.fencing_token,r.status AS run_status,
+                      w.status AS tool_status,l.lease_until
+               FROM automation_execution_attempts a
+               JOIN automation_runs r ON r.id=a.run_id AND r.user_id=a.user_id
+               JOIN tool_requests w ON w.id=a.tool_request_id AND w.user_id=a.user_id
+               LEFT JOIN automation_step_execution_leases l
+                 ON l.user_id=a.user_id AND l.run_id=a.run_id AND l.node_id=a.node_id
+               WHERE a.status='running'
+               ORDER BY a.claimed_at,a.id LIMIT ?""",
+            (limit,),
+        ).fetchall()
+        recovered = 0
+        for row in rows:
+            try:
+                lease_expired = (
+                    row["lease_until"] is None
+                    or datetime.fromisoformat(row["lease_until"]) <= instant
+                )
+                if row["run_status"] == "cancelled":
+                    outcome = "cancelled"
+                    error_code = "workflow_run_cancelled"
+                elif row["tool_status"] == "completed":
+                    outcome = "completed"
+                    error_code = None
+                elif row["tool_status"] == "failed":
+                    outcome = "failed"
+                    error_code = "tool_request_failed"
+                elif row["tool_status"] in {"outcome_unknown", "executing", "approved"}:
+                    if not lease_expired:
+                        continue
+                    outcome = "outcome_unknown"
+                    error_code = "recovery_outcome_unknown"
+                else:
+                    continue
+                with self.database.transaction(immediate=True):
+                    lease = self.database.connect().execute(
+                        """SELECT worker_id,fencing_token,lease_until
+                           FROM automation_step_execution_leases
+                           WHERE user_id=? AND run_id=? AND node_id=?""",
+                        (row["user_id"], row["run_id"], row["node_id"]),
+                    ).fetchone()
+                    if lease is None:
+                        continue
+                    if (lease["worker_id"] != row["worker_id"]
+                            or lease["fencing_token"] != row["fencing_token"]):
+                        continue
+                    if row["run_status"] == "cancelled":
+                        pass
+                    elif outcome == "completed":
+                        pass
+                    elif not lease_expired:
+                        continue
+                    attempt = self.database.connect().execute(
+                        """UPDATE automation_execution_attempts
+                           SET status=?,finished_at=?,updated_at=?,error_code=?
+                           WHERE id=? AND user_id=? AND run_id=? AND node_id=? AND status='running'
+                             AND worker_id=? AND fencing_token=?""",
+                        (outcome, now_text, now_text, error_code,
+                         row["id"], row["user_id"], row["run_id"], row["node_id"],
+                         row["worker_id"], row["fencing_token"]),
+                    )
+                    if attempt.rowcount != 1:
+                        continue
+                    step_status = {
+                        "completed": "completed",
+                        "failed": "failed",
+                        "outcome_unknown": "outcome_unknown",
+                        "cancelled": "cancelled",
+                    }[outcome]
+                    self.database.connect().execute(
+                        """UPDATE automation_run_steps SET status=?,updated_at=?
+                           WHERE user_id=? AND run_id=? AND node_id=? AND status='running'""",
+                        (step_status, now_text, row["user_id"], row["run_id"], row["node_id"]),
+                    )
+                    run = self.database.connect().execute(
+                        "SELECT workflow_id FROM automation_runs WHERE id=? AND user_id=?",
+                        (row["run_id"], row["user_id"]),
+                    ).fetchone()
+                    if run is not None:
+                        self._event(
+                            row["user_id"], run["workflow_id"],
+                            "step.execution_attempt_recovered",
+                            {"node_id": row["node_id"], "attempt_id": row["id"],
+                             "outcome": outcome, "error_code": error_code,
+                             "worker_id": row["worker_id"],
+                             "fencing_token": row["fencing_token"],
+                             "lease_expired": lease_expired,
+                             "tool_request_status": row["tool_status"]},
+                            row["run_id"],
+                        )
+                    recovered += 1
+            except (LookupError, PermissionError, ValueError):
+                continue
+        return recovered
+
     def reconcile_expired_step_execution_leases(self, *, limit: int = 100,
                                                 now: datetime | None = None) -> int:
         """Clear expired step leases without dispatching or changing outcomes."""
