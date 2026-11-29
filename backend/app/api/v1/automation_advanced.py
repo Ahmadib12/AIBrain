@@ -1,7 +1,7 @@
 from typing import Literal
 import sqlite3
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.app.api.v1.auth import get_current_user
@@ -251,6 +251,15 @@ async def create_coordinator_agent_proposal(
         raise HTTPException(status_code=409, detail=str(exc)) from None
 
 
+@router.get("/agent-proposals")
+async def list_agent_proposals(
+    status: Literal["pending_owner_review", "approved", "rejected"] | None = None,
+    limit: int = Query(default=100, ge=1, le=100),
+    user: dict = Depends(get_current_user),
+) -> dict:
+    return _repo().list_agent_proposals(user["id"], status=status, limit=limit)
+
+
 @router.get("/agent-proposals/{proposal_id}")
 async def get_agent_proposal(proposal_id: str,
                              user: dict = Depends(get_current_user)) -> dict:
@@ -273,6 +282,15 @@ async def review_agent_proposal(proposal_id: str, request: AgentProposalReviewRe
         raise HTTPException(status_code=403, detail=str(exc)) from None
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from None
+
+
+@router.get("/trigger-consents")
+async def list_trigger_consents(
+    status: Literal["active", "revoked"] | None = None,
+    limit: int = Query(default=100, ge=1, le=100),
+    user: dict = Depends(get_current_user),
+) -> dict:
+    return _repo().list_trigger_consents(user["id"], status=status, limit=limit)
 
 
 @router.post("/trigger-consents", status_code=201)
