@@ -445,6 +445,10 @@ class AdvancedAutomationRepository:
                                       scope: str, source_event_id: str,
                                       provenance: dict, signed_event: dict) -> dict:
         """Internal adapter hook; requires a configured cryptographic source verifier."""
+        if not isinstance(provenance, dict) or len(_json(provenance).encode()) > 4096:
+            raise ValueError("Trigger provenance is invalid")
+        if not isinstance(source_event_id, str) or not 20 <= len(source_event_id) <= 128:
+            raise ValueError("Source event ID is invalid")
         if self.trigger_event_verifier is None:
             raise PermissionError("No trusted trigger-source verifier is configured")
         if not self.trigger_event_verifier(
@@ -453,10 +457,6 @@ class AdvancedAutomationRepository:
             signed_event=signed_event,
         ):
             raise PermissionError("Trigger source authenticity verification failed")
-        if not isinstance(provenance, dict) or len(_json(provenance).encode()) > 4096:
-            raise ValueError("Trigger provenance is invalid")
-        if not isinstance(source_event_id, str) or not 1 <= len(source_event_id) <= 200:
-            raise ValueError("Source event ID is invalid")
         now = _now()
         with self.database.transaction(immediate=True):
             consent = self.database.connect().execute(
