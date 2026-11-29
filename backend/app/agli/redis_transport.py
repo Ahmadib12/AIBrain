@@ -237,6 +237,6 @@ class RedisAGLILeaseStore:
             lease.fencing_token,
             "1" if terminal else "0",
         )
-        if result[0] != "ok":
-            self._raise_status(result[0])
+        if self._text(result[0]) != "ok":
+            self._raise_status(self._text(result[0]))
         return int(result[1])
