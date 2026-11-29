@@ -569,6 +569,31 @@ def test_owner_passkey_revocation_is_scoped_and_returns_safe_metadata(
     assert "sensitive-credential-id" not in response.text
 
 
+def test_owner_passkey_revocation_requires_password_reauthentication(
+    client,
+    monkeypatch,
+):
+    token = register_and_login(client)
+    state = get_app_state()
+    called = False
+
+    def unexpected_revoke(user_id, record_id):
+        nonlocal called
+        called = True
+        raise AssertionError("Passkey must not be revoked without password reauthentication")
+
+    monkeypatch.setattr(state.webauthn, "revoke_credential", unexpected_revoke)
+    response = client.delete(
+        f"/api/v1/auth/passkeys/{uuid.uuid4()}",
+        headers=headers(token),
+        json={"password": "incorrect-password"},
+    )
+
+    assert response.status_code == 401
+    assert response.json()["error"]["code"] == "REAUTHENTICATION_REQUIRED"
+    assert called is False
+
+
 def test_owner_passkey_revocation_returns_not_found_for_unknown_record(
     client,
     monkeypatch,
