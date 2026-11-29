@@ -373,9 +373,11 @@ class IdentityRepository:
             # Delete children first so their immutability guards see the tombstone
             # and no FK cascade is asked to erase records outside this lifecycle.
             for table in (
+                "automation_trigger_run_links",
                 "automation_sync_events",
                 "automation_trigger_events",
                 "automation_run_steps",
+                "automation_runs",
                 "automation_events",
                 "automation_workflow_graphs",
                 "automation_key_envelope_versions",
