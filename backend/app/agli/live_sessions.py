@@ -15,6 +15,7 @@ from datetime import datetime, timedelta, timezone
 from enum import Enum
 from threading import RLock
 from time import monotonic
+from typing import Protocol
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -153,6 +154,37 @@ class _LiveSession:
     deadline: float
     status: LiveTranslationStatus
     participants: dict[str, _Participant]
+
+
+class LiveTranslationLifecycleStore(Protocol):
+    """Authoritative lifecycle boundary for AGLI live sessions.
+
+    Implementations own creation, invitation redemption, participant consent,
+    session status, expiry, and owner revocation. Transport queues, connection
+    handles, and asyncio provider tasks deliberately remain outside this
+    interface: they are worker-local resources and require a separate
+    cross-worker transport coordinator.
+    """
+
+    def create(
+        self, owner_id: str, request: LiveTranslationCreate
+    ) -> tuple[LiveTranslationSnapshot, str]: ...
+
+    def join(
+        self, user_id: str, session_id: UUID, request: LiveTranslationJoin
+    ) -> LiveTranslationSnapshot: ...
+
+    def get(self, user_id: str, session_id: UUID) -> LiveTranslationSnapshot: ...
+
+    def runtime(
+        self, user_id: str, session_id: UUID
+    ) -> LiveTranslationRuntime: ...
+
+    def close(self, user_id: str, session_id: UUID) -> LiveTranslationSnapshot: ...
+
+    def leave(self, user_id: str, session_id: UUID) -> LiveTranslationSnapshot: ...
+
+    def revoke_owner(self, owner_id: str) -> int: ...
 
 
 class LiveTranslationSessionManager:
