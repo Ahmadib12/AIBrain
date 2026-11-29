@@ -539,6 +539,6 @@ All of this remains M26. Do not start M27 until the remaining implementation and
 ## Updated M26 remaining implementation boundaries
 
 - The typed workflow system still does not own a lease/fencing-controlled dispatch worker. Each step can create a normal gateway authorization request and the reconciliation worker projects its ledger state, but the generic tool gateway intentionally does not dispatch arbitrary state-changing tools. Provider-enforced workflow idempotency propagation and compensation remain blocked on the trusted runner/dispatcher lifecycle.
-- Calendar and integration trigger providers remain fail-closed until provider-specific signed-event verifiers are implemented and registered. Android's signed device-event path is available; desktop device-trigger authoring/signing parity remains to be completed.
+- Calendar and integration trigger providers remain fail-closed until provider-specific signed-event verifiers are implemented and registered. Android and desktop now support enrolled-device signed event submission and explicit consent revocation.
 - Recovery phrase creation/confirmation/export UX and background binding of encrypted sync to actual AIBrain collections remain product work.
 - No tests, builds, CI, emulator or cross-device acceptance checks have been run. Verification remains deferred by explicit project direction.
