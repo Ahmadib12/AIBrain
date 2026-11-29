@@ -552,6 +552,44 @@ class AIBrainRepository(
         }
     }
 
+    /**
+     * Provisions the same new collection key to every supplied active device
+     * using recipient-specific ephemeral X25519 envelopes, then asks the
+     * server to confirm complete epoch coverage. Include the sender's own
+     * registered public key so its key is also wrapped and version-bound.
+     */
+    suspend fun provisionAutomationCollectionEpoch(
+        ownerId: String,
+        senderDeviceId: String,
+        collection: String,
+        epoch: Long,
+        collectionKey: ByteArray,
+        activeDevicePublicKeys: Map<String, String>,
+    ): kotlinx.serialization.json.JsonObject {
+        require(ownerId.isNotBlank() && senderDeviceId.isNotBlank())
+        require(collection.matches(Regex("[a-z][a-z0-9_-]{1,63}")) && epoch > 0)
+        require(collectionKey.size == 32 && activeDevicePublicKeys.isNotEmpty())
+        require(senderDeviceId in activeDevicePublicKeys) {
+            "The sender's own registered public key must be included"
+        }
+        activeDevicePublicKeys.toSortedMap().forEach { (recipientId, publicKey) ->
+            encryptAndStoreAutomationKeyEnvelope(
+                ownerId = ownerId,
+                senderDeviceId = senderDeviceId,
+                recipientDeviceId = recipientId,
+                collection = collection,
+                epoch = epoch,
+                collectionKey = collectionKey,
+                recipientPublicKeyBase64 = publicKey,
+            )
+        }
+        val readiness = automationKeyRotationStatus(collection, epoch)
+        require(readiness["ready"]?.toString() == "true") {
+            "Not all active registered devices have a current-version envelope"
+        }
+        return readiness
+    }
+
     suspend fun automationKeyRotationStatus(
         collection: String,
         epoch: Long,
