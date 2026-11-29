@@ -31,6 +31,61 @@ class AIBrainApiClient(baseUrl: String) {
             ?.takeIf { it.isNotBlank() } ?: error("Login response did not contain a session token")
     }
 
+    fun agliEngines(token: String): List<JsonObject> =
+        requestArray("GET", "/api/v1/agli/engines", token).map { it.jsonObject }
+
+    fun createLiveTranslation(
+        token: String,
+        sourceLanguage: String,
+        targetLanguage: String,
+        engineId: String,
+        speechProviderId: String,
+        dataClassification: String = "confidential",
+        processingPreference: String = "local_only",
+    ): JsonObject {
+        require(sourceLanguage.isNotBlank() && targetLanguage.isNotBlank())
+        require(engineId.matches(Regex("[a-z0-9_.-]{1,100}")))
+        require(speechProviderId.matches(Regex("[a-z0-9_-]{1,100}")))
+        val body = buildJsonObject {
+            put("source_language", sourceLanguage)
+            put("target_language", targetLanguage)
+            put("translation_engine_id", engineId)
+            put("source_speech_provider_id", speechProviderId)
+            put("target_speech_provider_id", speechProviderId)
+            put("source_synthesis_provider_id", speechProviderId)
+            put("target_synthesis_provider_id", speechProviderId)
+            put("explicit_audio_consent", true)
+            put("max_duration_seconds", 300)
+            put("data_classification", dataClassification)
+            put("processing_preference", processingPreference)
+        }
+        return request("POST", "/api/v1/agli/live-sessions", body, token)
+    }
+
+    fun joinLiveTranslation(
+        token: String,
+        sessionId: String,
+        invitationToken: String,
+    ): JsonObject {
+        require(sessionId.matches(Regex("[0-9a-fA-F-]{36}")))
+        require(invitationToken.length in 32..128)
+        val body = buildJsonObject {
+            put("invitation_token", invitationToken)
+            put("explicit_audio_consent", true)
+        }
+        return request("POST", "/api/v1/agli/live-sessions/$sessionId/join", body, token)
+    }
+
+    fun liveTranslationSession(token: String, sessionId: String): JsonObject {
+        require(sessionId.matches(Regex("[0-9a-fA-F-]{36}")))
+        return request("GET", "/api/v1/agli/live-sessions/$sessionId", token = token)
+    }
+
+    fun closeLiveTranslation(token: String, sessionId: String): JsonObject {
+        require(sessionId.matches(Regex("[0-9a-fA-F-]{36}")))
+        return request("DELETE", "/api/v1/agli/live-sessions/$sessionId", token = token)
+    }
+
     fun voiceOutputProviders(token: String): Set<String> {
         return requestArray("GET", "/api/v1/voice/providers", token).mapNotNull { item ->
             val capability = item.jsonObject
