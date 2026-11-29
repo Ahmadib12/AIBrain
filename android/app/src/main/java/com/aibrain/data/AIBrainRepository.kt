@@ -712,10 +712,14 @@ class AIBrainRepository(
         provisionAutomationCollectionEpoch(
             ownerId, deviceId, collection, 1, newCollectionKey, activeDevicePublicKeys,
         )
-        return encryptAndSyncAutomationState(
-            ownerId, deviceId, collection, legacyBaseVersion, 1,
-            newCollectionKey, plaintext,
-        ).also { plaintext.fill(0) }
+        return try {
+            encryptAndSyncAutomationState(
+                ownerId, deviceId, collection, legacyBaseVersion, 1,
+                newCollectionKey, plaintext,
+            )
+        } finally {
+            plaintext.fill(0)
+        }
     }
 
     suspend fun rotateAutomationCollectionKey(
