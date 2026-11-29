@@ -1,0 +1,177 @@
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, ConfigDict, Field
+
+from backend.app.api.v1.auth import get_current_user
+from backend.app.app_state import get_app_state
+
+router = APIRouter(prefix="/automation", tags=["automation-advanced"])
+
+
+class GraphWorkflowRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=120)
+    description: str = Field(default="", max_length=1000)
+    trigger_type: Literal["interval", "once"]
+    trigger: dict = Field(max_length=10)
+    graph: dict = Field(max_length=2)
+
+
+class AgentProposalRequest(GraphWorkflowRequest):
+    planner_id: str = Field(min_length=1, max_length=128)
+
+
+class AgentProposalReviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    decision: Literal["approve", "reject"]
+    confirmed: bool = False
+
+
+class TriggerConsentRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source_type: Literal["device", "calendar", "memory", "integration"]
+    source_id: str = Field(min_length=1, max_length=128)
+    scopes: list[str] = Field(min_length=1, max_length=20)
+    consent_version: str = Field(min_length=1, max_length=64)
+
+
+class EncryptedSyncRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    device_id: str = Field(min_length=1, max_length=64)
+    collection: str = Field(min_length=2, max_length=64)
+    base_version: int = Field(ge=0)
+    ciphertext_b64: str = Field(min_length=32, max_length=350000)
+    ciphertext_sha256: str = Field(min_length=64, max_length=64)
+
+
+def _repo():
+    return get_app_state().automation_advanced
+
+
+@router.post("/graphs/workflows", status_code=201)
+async def create_graph_workflow(request: GraphWorkflowRequest,
+                                user: dict = Depends(get_current_user)) -> dict:
+    try:
+        return _repo().create_graph_workflow(
+            user["id"], name=request.name, description=request.description,
+            trigger_type=request.trigger_type, trigger=request.trigger, graph=request.graph,
+        )
+    except (ValueError, LookupError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+
+
+@router.get("/graphs/workflows/{workflow_id}")
+async def get_graph_workflow(workflow_id: str,
+                             user: dict = Depends(get_current_user)) -> dict:
+    try:
+        return _repo().get_graph(user["id"], workflow_id)
+    except LookupError:
+        raise HTTPException(status_code=404, detail="Typed action graph not found") from None
+
+
+@router.post("/runs/{run_id}/prepare")
+async def prepare_run(run_id: str, user: dict = Depends(get_current_user)) -> dict:
+    try:
+        return _repo().prepare_run(user["id"], run_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from None
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from None
+
+
+@router.get("/runs/{run_id}/steps")
+async def get_run_steps(run_id: str, user: dict = Depends(get_current_user)) -> dict:
+    try:
+        return _repo().get_run_steps(user["id"], run_id)
+    except LookupError:
+        raise HTTPException(status_code=404, detail="Automation run not found") from None
+
+
+@router.post("/agent-proposals", status_code=201)
+async def create_agent_proposal(request: AgentProposalRequest,
+                                user: dict = Depends(get_current_user)) -> dict:
+    try:
+        return _repo().create_agent_proposal(
+            user["id"], name=request.name, description=request.description,
+            trigger_type=request.trigger_type, trigger=request.trigger,
+            graph=request.graph, planner_id=request.planner_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+
+
+@router.get("/agent-proposals/{proposal_id}")
+async def get_agent_proposal(proposal_id: str,
+                             user: dict = Depends(get_current_user)) -> dict:
+    try:
+        return _repo().get_agent_proposal(user["id"], proposal_id)
+    except LookupError:
+        raise HTTPException(status_code=404, detail="Agent workflow proposal not found") from None
+
+
+@router.post("/agent-proposals/{proposal_id}/review")
+async def review_agent_proposal(proposal_id: str, request: AgentProposalReviewRequest,
+                               user: dict = Depends(get_current_user)) -> dict:
+    try:
+        return _repo().review_agent_proposal(
+            user["id"], proposal_id, decision=request.decision, confirmed=request.confirmed,
+        )
+    except LookupError:
+        raise HTTPException(status_code=404, detail="Agent workflow proposal not found") from None
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+
+
+@router.post("/trigger-consents", status_code=201)
+async def grant_trigger_consent(request: TriggerConsentRequest,
+                                user: dict = Depends(get_current_user)) -> dict:
+    try:
+        return _repo().grant_trigger_consent(
+            user["id"], source_type=request.source_type, source_id=request.source_id,
+            scopes=request.scopes, consent_version=request.consent_version,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+
+
+@router.post("/trigger-consents/{consent_id}/revoke")
+async def revoke_trigger_consent(consent_id: str,
+                                 user: dict = Depends(get_current_user)) -> dict:
+    try:
+        return _repo().revoke_trigger_consent(user["id"], consent_id)
+    except LookupError:
+        raise HTTPException(status_code=404, detail="Trigger consent not found") from None
+
+
+@router.put("/sync")
+async def sync_encrypted_automation_state(request: EncryptedSyncRequest,
+                                          user: dict = Depends(get_current_user)) -> dict:
+    # A bearer session is not sufficient to impersonate another enrolled device.
+    if user.get("device_id") != request.device_id:
+        raise HTTPException(status_code=403, detail="A device-bound session is required")
+    try:
+        return _repo().sync_encrypted_state(
+            user["id"], device_id=request.device_id, collection=request.collection,
+            base_version=request.base_version, ciphertext_b64=request.ciphertext_b64,
+            ciphertext_sha256=request.ciphertext_sha256,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+
+
+@router.get("/sync/{device_id}/{collection}")
+async def read_encrypted_automation_state(device_id: str, collection: str,
+                                          user: dict = Depends(get_current_user)) -> dict:
+    if user.get("device_id") != device_id:
+        raise HTTPException(status_code=403, detail="A device-bound session is required")
+    try:
+        return _repo().read_encrypted_state(
+            user["id"], device_id=device_id, collection=collection,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from None
