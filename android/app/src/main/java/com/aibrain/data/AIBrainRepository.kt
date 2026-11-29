@@ -74,12 +74,17 @@ class AIBrainRepository(
 
     fun authorization(token: String): String = "Bearer $token"
 
-    suspend fun chat(message: String, model: String?, provider: String?): ChatResponse {
+    suspend fun chat(
+        message: String,
+        model: String?,
+        provider: String?,
+        history: List<ConversationTurn> = conversationHistory(),
+    ): ChatResponse {
         return authenticated { token ->
             api.chat(
                 authorization(token),
                 ChatRequest(
-                    messages = listOf(ChatMessage("user", message)),
+                    messages = buildConversationMessages(history, message),
                     model = model,
                     provider = provider,
                     allow_fallback = true,
@@ -89,7 +94,12 @@ class AIBrainRepository(
     }
 
     @OptIn(InternalCoroutinesApi::class)
-    fun chatStream(message: String, model: String?, provider: String?): Flow<ChatStreamEvent> = channelFlow {
+    fun chatStream(
+        message: String,
+        model: String?,
+        provider: String?,
+        history: List<ConversationTurn> = conversationHistory(),
+    ): Flow<ChatStreamEvent> = channelFlow {
         val token = sessionStore.token()
         if (token == null) {
             close(UnauthorizedException())
@@ -100,7 +110,7 @@ class AIBrainRepository(
             return@channelFlow
         }
         val payload = ChatRequest(
-            messages = listOf(ChatMessage("user", message)),
+            messages = buildConversationMessages(history, message),
             model = model,
             provider = provider,
             allow_fallback = true,
@@ -178,6 +188,16 @@ class AIBrainRepository(
         } finally {
             cancellationHandler?.dispose()
         }
+    }
+
+    private fun buildConversationMessages(
+        history: List<ConversationTurn>,
+        message: String,
+    ): List<ChatMessage> {
+        val context = history.takeLast(MAX_CONTEXT_TURNS)
+            .filter { it.role == "user" || it.role == "assistant" }
+            .map { ChatMessage(it.role, it.content) }
+        return context + ChatMessage("user", message)
     }
 
     fun conversationHistory(): List<ConversationTurn> {
@@ -374,6 +394,7 @@ class AIBrainRepository(
 
     companion object {
         private const val MAX_LOCAL_CONVERSATION_TURNS = 40
+        private const val MAX_CONTEXT_TURNS = 12
         private const val MAX_LOCAL_TURN_CHARS = 4_000
     }
     class StreamHttpException(val statusCode: Int) :
