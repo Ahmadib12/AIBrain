@@ -136,7 +136,12 @@ class LiveTranslationCoordinator:
                             chunk = await asyncio.wait_for(iterator.__anext__(), timeout=30.0)
                         except StopAsyncIteration:
                             break
-                        self._sessions.get(user_id, session_id)
+                        # Re-check authoritative lifecycle state before
+                        # releasing each generated audio chunk. This must be
+                        # awaited for Redis-backed sessions; otherwise a
+                        # coroutine is created but consent/revocation is never
+                        # observed.
+                        await self._sessions.get(user_id, session_id)
                         yield chunk
                 finally:
                     close = getattr(iterator, "aclose", None)
