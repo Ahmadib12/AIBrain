@@ -188,6 +188,49 @@ class LiveTranslationLifecycleStore(Protocol):
     def revoke_owner(self, owner_id: str) -> int: ...
 
 
+
+@dataclass(frozen=True)
+class LiveTransportAttachment:
+    """Opaque lease metadata; deliberately excludes worker-local queue handles."""
+
+    user_id: str
+    session_id: UUID
+    connection_token: str
+    peer_connected: bool
+    next_client_sequence: int
+    next_server_event_sequence: int
+
+
+class LiveTranslationTransportCoordinator(Protocol):
+    """WebSocket transport contract, independent of the lifecycle store."""
+
+    def attach_transport(self, user_id: str, session_id: UUID) -> LiveTransportAttachment: ...
+
+    def detach_transport(self, user_id: str, session_id: UUID, connection_token: str) -> None: ...
+
+    def accept_client_sequence(
+        self, user_id: str, session_id: UUID, sequence: int, connection_token: str
+    ) -> int: ...
+
+    def begin_utterance(self, user_id: str, session_id: UUID, connection_token: str) -> None: ...
+
+    def register_pipeline_task(
+        self, user_id: str, session_id: UUID, connection_token: str
+    ) -> asyncio.Task: ...
+
+    def unregister_pipeline_task(
+        self, user_id: str, session_id: UUID, task: asyncio.Task
+    ) -> None: ...
+
+    async def publish_to_peer(
+        self, user_id: str, session_id: UUID, event: dict, connection_token: str
+    ) -> None: ...
+
+    async def receive_event(
+        self, user_id: str, session_id: UUID, connection_token: str, timeout: float
+    ) -> dict: ...
+
+
 class LiveTranslationSessionManager:
     """Two-party, invitation-based session registry with bounded resources."""
 
@@ -356,6 +399,41 @@ class LiveTranslationSessionManager:
                     participant.connection_token = None
                     raise LiveTranslationError("Participant notification queue is full") from None
             return participant, peer
+
+
+    def attach_transport(self, user_id: str, session_id: UUID) -> LiveTransportAttachment:
+        participant, peer = self.attach(user_id, session_id)
+        token = participant.connection_token
+        if token is None:
+            self.detach(user_id, session_id)
+            raise LiveTranslationError("Transport attachment could not be established")
+        return LiveTransportAttachment(
+            user_id=user_id,
+            session_id=session_id,
+            connection_token=token,
+            peer_connected=peer.connected,
+            next_client_sequence=participant.last_client_sequence + 1,
+            next_server_event_sequence=participant.last_server_sequence + 1,
+        )
+
+    async def receive_event(
+        self, user_id: str, session_id: UUID, connection_token: str, timeout: float
+    ) -> dict:
+        if not isinstance(timeout, (int, float)) or timeout <= 0 or timeout > 60:
+            raise LiveTranslationError("Invalid transport receive timeout")
+        with self._lock:
+            session = self._sessions.get(session_id)
+            participant = session.participants.get(user_id) if session else None
+            if participant is None or not self._owns_connection(participant, connection_token):
+                raise LiveTranslationError("Transport attachment is stale")
+            queue = participant.outbound
+        event = await asyncio.wait_for(queue.get(), timeout=timeout)
+        with self._lock:
+            session = self._sessions.get(session_id)
+            participant = session.participants.get(user_id) if session else None
+            if participant is None or not self._owns_connection(participant, connection_token):
+                raise LiveTranslationError("Transport attachment is stale")
+        return event
 
     def next_server_sequence(self, user_id: str, session_id: UUID, connection_token: str | None = None) -> int:
         """Allocate the next ordered outbound event/audio sequence for a participant.
