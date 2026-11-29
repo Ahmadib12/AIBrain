@@ -298,3 +298,31 @@ erasure review, and dedicated acceptance verification remain open.
   authenticated envelope encryption/decryption, collection key lifecycle,
   rotation/re-encryption, backup/recovery, and conflict resolution remain open.
 - No build or tests were run, consistent with the deferred verification phase.
+
+
+### M26E — Client-side encrypted key envelopes
+
+- Added X25519 shared-secret derivation on Android. The device private scalar is
+  decrypted from its Keystore-wrapped record only for the operation and is
+  zeroed afterward; malformed or unavailable identity state fails closed.
+- Added per-recipient envelope encryption using a fresh ephemeral X25519 key pair,
+  HKDF-SHA256 context derivation, and AES-256-GCM authenticated encryption.
+- Envelope associated data binds owner, sender device, recipient device,
+  collection, epoch, and format version. AAD mismatch or ciphertext tampering
+  causes authenticated decryption to fail.
+- The opaque envelope format contains a version byte, ephemeral public key,
+  random GCM nonce, and authenticated ciphertext. The client computes SHA-256
+  over the exact envelope bytes for the existing server integrity contract.
+- Android repository composition now encrypts a collection key for a selected
+  recipient public key and submits the opaque envelope through the device-bound
+  API. The receiving client can decrypt using its local X25519 identity and the
+  sender device ID returned with the envelope record.
+- This is key-envelope crypto, not yet collection-data encryption. The sync
+  ciphertext format still needs explicit epoch binding and a separate
+  authenticated data-encryption implementation. Sender-device attribution at
+  envelope creation is authenticated by the device-bound API session; the
+  opaque envelope itself is not independently signed.
+- Key generation/rotation lifecycle, secure recovery and backup, revocation
+  handling for already-copied keys, multi-device conflict UX, desktop parity,
+  and end-to-end acceptance verification remain outstanding. No builds/tests
+  were run because verification is deferred.
