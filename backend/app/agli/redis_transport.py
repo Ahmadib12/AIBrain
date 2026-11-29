@@ -64,6 +64,8 @@ redis.call('HSET', KEYS[1],
   prefix .. ':audio_consent_at_ms', tostring(now_ms),
   prefix .. ':cloud_consent', ARGV[4],
   prefix .. ':cloud_consent_at_ms', ARGV[5],
+  prefix .. ':transport_state', 'pending',
+  prefix .. ':transport_recovery_generation', '0',
   'identity:' .. prefix, ARGV[6])
 return {'ok'}
 """
