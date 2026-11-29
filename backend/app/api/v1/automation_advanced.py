@@ -80,6 +80,19 @@ async def prepare_run(run_id: str, user: dict = Depends(get_current_user)) -> di
         raise HTTPException(status_code=403, detail=str(exc)) from None
 
 
+
+@router.post("/runs/{run_id}/cancel")
+async def cancel_run(run_id: str, user: dict = Depends(get_current_user)) -> dict:
+    try:
+        return _repo().cancel_run(user["id"], run_id)
+    except LookupError:
+        raise HTTPException(status_code=404, detail="Automation run not found") from None
+    except PermissionError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+
+
 @router.get("/runs/{run_id}/steps")
 async def get_run_steps(run_id: str, user: dict = Depends(get_current_user)) -> dict:
     try:
