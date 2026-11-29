@@ -371,7 +371,6 @@ fun LiveTranslationScreen(
                 connected = false
                 speaking = false
                 val id = sessionId
-                val owner = sessionOwner
                 sessionId = ""
                 invitationToken = ""
                 sessionOwner = false
