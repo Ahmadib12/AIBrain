@@ -81,6 +81,9 @@ class LiveTranslationTransport(
             override fun onMessage(webSocket: WebSocket, text: String) {
                 val event = runCatching { JSONObject(text) }.getOrNull() ?: return
                 val type = event.optString("type")
+                if ((type == "ready" || type == "waiting") && event.has("event_sequence")) {
+                    serverSequence.set(event.optLong("event_sequence", 1L))
+                }
                 if (event.has("event_sequence")) {
                     val received = event.optLong("event_sequence", -1L)
                     if (received != serverSequence.getAndIncrement()) {
