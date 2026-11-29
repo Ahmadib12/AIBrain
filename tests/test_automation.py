@@ -407,6 +407,61 @@ def test_explicit_read_only_workflow_execution_uses_and_releases_lease(client, a
     assert lease["lease_until"] is None
 
 
+def test_workflow_cancellation_is_serialized_against_active_execution_lease(client, auth_headers):
+    state = get_app_state()
+    owner_id = state.identity.resolve_token(
+        auth_headers["Authorization"].removeprefix("Bearer ")
+    )["id"]
+    created = state.automation_advanced.create_graph_workflow(
+        owner_id,
+        name="Lease cancellation race",
+        description="Cancellation must not conceal an actively leased step",
+        trigger_type="interval",
+        trigger={"interval_seconds": 3600},
+        graph={
+            "version": 1,
+            "nodes": [{
+                "id": "cancel-step",
+                "tool_id": "echo",
+                "arguments": {"text": "lease protected"},
+                "depends_on": [],
+            }],
+        },
+    )
+    workflow_id = created["workflow"]["id"]
+    activated = state.automations.activate(owner_id, workflow_id, confirmed=True)
+    due = datetime.fromisoformat(activated["next_run_at"]) + timedelta(seconds=1)
+    assert state.automations.enqueue_due(now=due) == 1
+    run = state.automations.list_runs(owner_id)[0]
+    state.automations.review_run(owner_id, run["id"], decision="accept")
+    state.automation_advanced.prepare_run(owner_id, run["id"])
+    with state.database.transaction(immediate=True):
+        state.database.connect().execute(
+            """UPDATE automation_run_steps
+               SET status='ready',tool_request_id='approved-cancel-fixture'
+               WHERE user_id=? AND run_id=? AND node_id='cancel-step'""",
+            (owner_id, run["id"]),
+        )
+
+    now = datetime.now(timezone.utc)
+    lease = state.automation_advanced.acquire_step_execution_lease(
+        owner_id, run["id"], "cancel-step", "cancel-race-worker",
+        lease_seconds=60, now=now,
+    )
+    assert lease["acquired"] is True
+
+    with pytest.raises(PermissionError, match="execution lease is active"):
+        state.automation_advanced.cancel_run(owner_id, run["id"])
+
+    state.automation_advanced.release_step_execution_lease(
+        owner_id, run["id"], "cancel-step", "cancel-race-worker",
+        lease["fencing_token"],
+    )
+    cancelled = state.automation_advanced.cancel_run(owner_id, run["id"])
+    assert cancelled["run_status"] == "cancelled"
+    assert cancelled["items"][0]["status"] == "cancelled"
+
+
 def test_expired_workflow_execution_lease_is_reclaimed_without_dispatch(client, auth_headers):
     state = get_app_state()
     owner_id = state.identity.resolve_token(
