@@ -1007,6 +1007,14 @@ class AdvancedAutomationRepository:
                 (str(uuid.uuid4()), owner_id, device_id, collection, version,
                  ciphertext_sha256, now, encryption_epoch),
             )
+            if encryption_epoch == current_epoch + 1:
+                self.database.connect().execute(
+                    """UPDATE automation_key_rotation_intents
+                       SET state='committed',updated_at=?
+                       WHERE user_id=? AND collection=? AND from_epoch=?
+                         AND to_epoch=? AND state='prepared'""",
+                    (now, owner_id, collection, current_epoch, encryption_epoch),
+                )
         return {"status": "synchronized", "version": version,
                 "encryption_epoch": encryption_epoch,
                 "ciphertext_sha256": ciphertext_sha256, "server_can_decrypt": False}
