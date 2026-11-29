@@ -97,11 +97,29 @@ class AIBrainApiClient(baseUrl: String) {
             if (!provider.isNullOrBlank()) put("provider", provider)
         }
 
-    fun createMultiAgentPlan(token: String, requestText: String): JsonObject {
+    fun multiAgentRoles(token: String): List<JsonObject> =
+        requestArray("GET", "/api/v1/multi-agent/roles", token).map { it.jsonObject }
+
+    fun createMultiAgentPlan(
+        token: String,
+        requestText: String,
+        subtasks: List<Triple<String, String, String>>,
+    ): JsonObject {
         require(requestText.isNotBlank() && requestText.length <= 4_000)
+        require(subtasks.size in 2..32) { "A multi-agent plan needs at least two subtasks" }
         val body = buildJsonObject {
             put("request", requestText)
-            put("max_concurrency", 4)
+            put("max_concurrency", minOf(4, subtasks.size))
+            put("subtasks", buildJsonArray {
+                subtasks.forEach { (roleId, title, goal) ->
+                    add(buildJsonObject {
+                        put("role_id", roleId)
+                        put("title", title)
+                        put("goal", goal)
+                        put("dependencies", buildJsonArray { })
+                    })
+                }
+            })
         }
         return request("POST", "/api/v1/multi-agent/plans", body, token)
     }
