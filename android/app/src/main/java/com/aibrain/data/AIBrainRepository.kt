@@ -1174,11 +1174,12 @@ class AIBrainRepository(
     ): kotlinx.serialization.json.JsonObject {
         var collectionKey: ByteArray? = null
         try {
-            collectionKey = keyStore.get(ownerId, collection, encryptionEpoch)
+            val loadedKey = keyStore.get(ownerId, collection, encryptionEpoch)
                 ?: throw IllegalStateException("No local key exists for this collection epoch")
+            collectionKey = loadedKey
             return encryptAndSyncAutomationState(
                 ownerId, deviceId, collection, baseVersion,
-                encryptionEpoch, collectionKey, plaintext,
+                encryptionEpoch, loadedKey, plaintext,
             )
         } finally {
             collectionKey?.fill(0)
@@ -1203,10 +1204,11 @@ class AIBrainRepository(
             ?: throw IllegalStateException("Remote ciphertext digest is missing")
         var key: ByteArray? = null
         try {
-            key = keyStore.get(ownerId, collection, epoch)
+            val loadedKey = keyStore.get(ownerId, collection, epoch)
                 ?: throw IllegalStateException("No local key exists for the remote collection epoch")
+            key = loadedKey
             val plaintext = decryptAutomationSyncState(
-                ciphertext, digest, ownerId, deviceId, collection, epoch, key,
+                ciphertext, digest, ownerId, deviceId, collection, epoch, loadedKey,
             )
             AutomationSyncConflictSnapshot(version, epoch, plaintext)
         } finally { key?.fill(0) }
