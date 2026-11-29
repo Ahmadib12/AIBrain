@@ -490,6 +490,15 @@ class AIBrainRepository(
         }
     }
 
+    suspend fun executeAutomationStep(
+        runId: String, nodeId: String,
+    ): kotlinx.serialization.json.JsonObject {
+        require(runId.isNotBlank() && nodeId.isNotBlank())
+        return authenticated { token ->
+            api.executeAutomationStep(authorization(token), runId, nodeId)
+        }
+    }
+
     suspend fun refreshAutomationRun(runId: String): kotlinx.serialization.json.JsonObject {
         require(runId.isNotBlank()) { "Run ID is required" }
         return authenticated { token -> api.refreshAutomationRun(authorization(token), runId) }
