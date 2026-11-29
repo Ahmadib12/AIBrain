@@ -113,7 +113,7 @@ async def create_step_authorization_request(
                 "tool_status": request["status"], "reused": True,
                 "dispatch_started": False,
             }
-        if step["status"] != "awaiting_authorization":
+        if step["status"] not in {"awaiting_authorization", "ready"}:
             raise PermissionError("Step is not eligible for a new authorization request")
         status_by_node = {item["node_id"]: item["status"] for item in steps["items"]}
         if any(status_by_node.get(dependency) != "completed"
@@ -147,6 +147,16 @@ async def create_step_authorization_request(
         raise HTTPException(status_code=409, detail=str(exc)) from None
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
+
+
+@router.post("/runs/{run_id}/refresh")
+async def refresh_run_progress(run_id: str, user: dict = Depends(get_current_user)) -> dict:
+    """Reconcile workflow step states from the existing tool execution ledger."""
+    state = get_app_state()
+    try:
+        return _repo().refresh_run_progress(user["id"], run_id, state.tool_requests)
+    except LookupError:
+        raise HTTPException(status_code=404, detail="Automation run not found") from None
 
 
 @router.post("/runs/{run_id}/cancel")
