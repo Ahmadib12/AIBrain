@@ -97,8 +97,33 @@ class AIBrainApiClient(baseUrl: String) {
             if (!provider.isNullOrBlank()) put("provider", provider)
         }
 
+    fun accountProfile(token: String): JsonObject =
+        request("GET", "/api/v1/auth/me", token = token)["user"]?.jsonObject
+            ?: error("Account profile response was incomplete")
+
+    fun activeSessions(token: String): List<JsonObject> =
+        requestArray("GET", "/api/v1/auth/sessions", token).map { it.jsonObject }
+
+    fun revokeSession(token: String, sessionRef: String) {
+        require(sessionRef.matches(Regex("[0-9a-fA-F-]{36}"))) { "Invalid session reference" }
+        request("DELETE", "/api/v1/auth/sessions/$sessionRef", token = token)
+    }
+
     fun logout(token: String) {
         request("POST", "/api/v1/auth/logout", token = token)
+    }
+
+    private fun requestArray(method: String, path: String, token: String): JsonArray {
+        require(method == "GET")
+        val builder = HttpRequest.newBuilder(base.resolve(path))
+            .timeout(Duration.ofSeconds(60))
+            .header("Accept", "application/json")
+            .header("Authorization", "Bearer $token")
+            .GET()
+        val response = http.send(builder.build(), HttpResponse.BodyHandlers.ofString())
+        if (response.statusCode() == 401) throw SessionExpiredException()
+        if (response.statusCode() !in 200..299) throw ApiException("Request failed (HTTP \${response.statusCode()})")
+        return json.parseToJsonElement(response.body()).jsonArray
     }
 
     private fun request(
@@ -115,6 +140,7 @@ class AIBrainApiClient(baseUrl: String) {
         when (method) {
             "GET" -> builder.GET()
             "POST" -> builder.POST(HttpRequest.BodyPublishers.ofString(body?.let { json.encodeToString(it) } ?: "{}"))
+            "DELETE" -> builder.DELETE()
             else -> error("Unsupported HTTP method")
         }
         val response = http.send(builder.build(), HttpResponse.BodyHandlers.ofString())
