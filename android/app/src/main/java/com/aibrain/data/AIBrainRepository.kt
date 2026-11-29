@@ -996,6 +996,7 @@ class AIBrainRepository(
         newCollectionKey: ByteArray,
         activeDevicePublicKeys: Map<String, String>,
         recoveryPassphrase: CharArray,
+        localKeyStore: AutomationCollectionKeyStore,
     ): kotlinx.serialization.json.JsonObject {
         require(legacyBaseVersion >= 1 && newCollectionKey.size == 32)
         require(recoveryPassphrase.size >= 16)
@@ -1004,6 +1005,7 @@ class AIBrainRepository(
                 ownerId, deviceId, collection, 1, newCollectionKey, recoveryPassphrase,
             )
         } finally { recoveryPassphrase.fill(0.toChar()) }
+        localKeyStore.put(ownerId, collection, 1, newCollectionKey)
         createAutomationKeyRotationIntent(collection, deviceId, fromEpoch = 0)
         provisionAutomationCollectionEpoch(
             ownerId, deviceId, collection, 1, newCollectionKey, activeDevicePublicKeys,
@@ -1030,6 +1032,7 @@ class AIBrainRepository(
         currentCiphertextSha256: String,
         activeDevicePublicKeys: Map<String, String>,
         recoveryPassphrase: CharArray,
+        localKeyStore: AutomationCollectionKeyStore,
     ): kotlinx.serialization.json.JsonObject {
         require(currentEpoch > 0 && currentEpoch < Long.MAX_VALUE)
         require(recoveryPassphrase.size >= 16) { "A recovery passphrase is required before key rotation" }
@@ -1049,6 +1052,7 @@ class AIBrainRepository(
                     ownerId, deviceId, collection, nextEpoch,
                     newCollectionKey, recoveryPassphrase,
                 )
+                localKeyStore.put(ownerId, collection, nextEpoch, newCollectionKey)
             } finally {
                 recoveryPassphrase.fill(0.toChar())
             }
