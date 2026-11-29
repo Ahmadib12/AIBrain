@@ -666,6 +666,26 @@ class RedisAGLILeaseStore:
             self._raise_status(status)
         return "closed"
 
+    async def participant_attached(self, session_id: UUID, participant_id: str) -> bool:
+        """Check peer presence using Redis server time, without exposing lease tokens."""
+        prefix = self._participant_field_prefix(participant_id)
+        try:
+            token, lease_until, status, expires_at = await self._redis.hmget(
+                self._state_key(session_id),
+                f"{prefix}:lease_token", f"{prefix}:lease_until_ms",
+                "status", "expires_at_ms",
+            )
+            seconds, microseconds = await self._redis.time()
+        except RedisError:
+            raise LiveTranslationError("AGLI shared transport is unavailable") from None
+        now_ms = int(seconds) * 1000 + int(microseconds) // 1000
+        return bool(
+            token is not None and lease_until is not None
+            and int(self._text(lease_until)) > now_ms
+            and status is not None and self._text(status) == "active"
+            and expires_at is not None and int(self._text(expires_at)) > now_ms
+        )
+
     async def acquire(
         self, session_id: UUID, participant_id: str, fencing_token: str
     ) -> RedisLease:
