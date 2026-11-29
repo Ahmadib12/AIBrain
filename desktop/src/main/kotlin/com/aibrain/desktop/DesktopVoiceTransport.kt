@@ -231,7 +231,10 @@ class DesktopVoiceTransport(
                         event["transcript"]?.jsonObject?.get("text")?.jsonPrimitive?.contentOrNull?.let(onTranscript)
                         event["response"]?.jsonObject?.get("content")?.jsonPrimitive?.contentOrNull?.let(onResponse)
                     }
-                    "error" -> onError("The voice turn was rejected by the server")
+                    "error" -> {
+                        stopped.set(true)
+                        onError("The voice turn was rejected by the server")
+                    }
                     "turn.end" -> {
                         stopCapture()
                         stopPlayback()
