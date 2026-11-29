@@ -20,6 +20,7 @@ def test_ai_request_limiter_rejects_when_capacity_is_full() -> None:
 
 def test_ai_routes_reject_requests_when_shared_capacity_is_full(
     monkeypatch: pytest.MonkeyPatch,
+    auth_headers: dict[str, str],
 ) -> None:
     limiter = AIRequestLimiter(1)
     assert limiter.acquire() is True
@@ -35,7 +36,7 @@ def test_ai_routes_reject_requests_when_shared_capacity_is_full(
                 "/api/v1/intelligence/process/stream",
             )
             for path in paths:
-                response = client.post(path, json=payload)
+                response = client.post(path, json=payload, headers=auth_headers)
                 assert response.status_code == 503
                 assert response.json()["error"]["code"] == (
                     "AI_CAPACITY_EXCEEDED"
@@ -47,6 +48,7 @@ def test_ai_routes_reject_requests_when_shared_capacity_is_full(
 
 def test_ai_capacity_is_released_after_request_completes(
     monkeypatch: pytest.MonkeyPatch,
+    auth_headers: dict[str, str],
 ) -> None:
     limiter = AIRequestLimiter(1)
     monkeypatch.setattr(concurrency, "ai_request_limiter", limiter)
@@ -55,6 +57,7 @@ def test_ai_capacity_is_released_after_request_completes(
         response = client.post(
             "/api/v1/providers/chat",
             json={"messages": [{"role": "user", "content": "Hello"}]},
+            headers=auth_headers,
         )
 
     assert response.status_code == 200
