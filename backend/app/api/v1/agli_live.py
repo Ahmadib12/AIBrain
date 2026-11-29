@@ -505,7 +505,12 @@ async def live_translation_stream(websocket: WebSocket, session_id: UUID) -> Non
 
         receive_task = asyncio.create_task(receive_loop())
         send_task = asyncio.create_task(send_loop())
-        watched_tasks = {receive_task, send_task}
+        lease_failure_task = asyncio.create_task(
+            state.agli_live_transport_async.wait_for_failure(
+                user["id"], session_id, connection_token
+            )
+        )
+        watched_tasks = {receive_task, send_task, lease_failure_task}
         cancellation = getattr(state, "agli_cancellation", None)
         cancellation_stop = asyncio.Event()
         cancellation_task = None
