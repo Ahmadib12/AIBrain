@@ -48,7 +48,7 @@ class DesktopDeviceIdentityVault(private val file: Path) {
         val encryption = X25519PrivateKeyParameters(random)
         val encryptionPrivate = encryption.encoded
         val encryptionPublic = encryption.generatePublicKey().encoded
-        persist(signing.private.encoded, encryptionPrivate, passphrase)
+        persist(signing.private.encoded, signingPublicRaw, encryptionPrivate, passphrase)
         val identity = Identity(
             signing.private, b64(signingPublicRaw), encryptionPrivate.copyOf(),
             b64(encryptionPublic), sha256(signingPublicRaw),
@@ -75,21 +75,32 @@ class DesktopDeviceIdentityVault(private val file: Path) {
             try {
                 val data = ByteBuffer.wrap(payload)
                 val signingLength = data.int
-                require(signingLength in 32..256 && data.remaining() >= signingLength + 32)
+                require(signingLength in 32..256 && data.remaining() >= signingLength + 64)
                 val signingPrivateBytes = ByteArray(signingLength).also(data::get)
+                val signingPublic = ByteArray(32).also(data::get)
                 val encryptionPrivate = ByteArray(32).also(data::get)
                 require(!data.hasRemaining())
                 try {
                     val signingPrivate = KeyFactory.getInstance("Ed25519")
                         .generatePrivate(PKCS8EncodedKeySpec(signingPrivateBytes))
-                    val signingPublic = deriveEd25519Public(signingPrivateBytes)
+                    val challenge = ByteArray(32).also(random::nextBytes)
+                    val verifier = Signature.getInstance("Ed25519")
+                    val signer = Signature.getInstance("Ed25519")
+                    signer.initSign(signingPrivate); signer.update(challenge)
+                    verifier.initVerify(KeyFactory.getInstance("Ed25519")
+                        .generatePublic(java.security.spec.X509EncodedKeySpec(
+                            byteArrayOf(0x30,0x2a,0x30,0x05,0x06,0x03,0x2b,0x65,0x70,0x03,0x21,0x00) + signingPublic,
+                        )))
+                    verifier.update(challenge)
+                    check(verifier.verify(signer.sign())) { "Device signing identity is inconsistent" }
+                    challenge.fill(0)
                     val encryptionPublic = X25519PrivateKeyParameters(encryptionPrivate, 0)
                         .generatePublicKey().encoded
                     return Identity(
                         signingPrivate, b64(signingPublic), encryptionPrivate.copyOf(),
                         b64(encryptionPublic), sha256(signingPublic),
                     )
-                } finally { signingPrivateBytes.fill(0); encryptionPrivate.fill(0) }
+                } finally { signingPrivateBytes.fill(0); signingPublic.fill(0); encryptionPrivate.fill(0) }
             } finally { payload.fill(0) }
         } finally {
             key.fill(0); fileBytes.fill(0); salt.fill(0); nonce.fill(0); encrypted.fill(0)
@@ -98,13 +109,13 @@ class DesktopDeviceIdentityVault(private val file: Path) {
 
     fun clear() { Files.deleteIfExists(file) }
 
-    private fun persist(signingPrivate: ByteArray, encryptionPrivate: ByteArray, passphrase: CharArray) {
+    private fun persist(signingPrivate: ByteArray, signingPublic: ByteArray, encryptionPrivate: ByteArray, passphrase: CharArray) {
         val salt = ByteArray(SALT_BYTES).also(random::nextBytes)
         val nonce = ByteArray(NONCE_BYTES).also(random::nextBytes)
         val key = DesktopAutomationCrypto.deriveVaultKey(passphrase, salt)
         try {
-            val payload = ByteBuffer.allocate(4 + signingPrivate.size + encryptionPrivate.size)
-                .putInt(signingPrivate.size).put(signingPrivate).put(encryptionPrivate).array()
+            val payload = ByteBuffer.allocate(4 + signingPrivate.size + signingPublic.size + encryptionPrivate.size)
+                .putInt(signingPrivate.size).put(signingPrivate).put(signingPublic).put(encryptionPrivate).array()
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(TAG_BITS, nonce))
             val encrypted = cipher.doFinal(payload)
@@ -123,13 +134,6 @@ class DesktopDeviceIdentityVault(private val file: Path) {
                 Files.deleteIfExists(temporary); payload.fill(0); encrypted.fill(0); fileBytes.fill(0)
             }
         } finally { key.fill(0); salt.fill(0); nonce.fill(0) }
-    }
-
-    private fun deriveEd25519Public(privateBytes: ByteArray): ByteArray {
-        // Ed25519 public key derivation is not exposed by JCA from PKCS#8 alone.
-        // Reconstruct through the signing keypair encoded at creation time is
-        // therefore required; public bytes are persisted in the next format.
-        error("Legacy identity format lacks persisted Ed25519 public key")
     }
 
     private fun restrict(path: Path, directory: Boolean) {
