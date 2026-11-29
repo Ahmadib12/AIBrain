@@ -53,6 +53,15 @@ class VoiceProviderRegistry:
         with self._lock:
             return tuple(self._capabilities[key] for key in sorted(self._capabilities))
 
+    def supports_audio_format(self, provider_id: str, audio_format: str) -> bool:
+        normalized = provider_id.strip().lower()
+        with self._lock:
+            capabilities = self._capabilities.get(normalized)
+        return bool(
+            capabilities
+            and capabilities.speech_to_text
+            and audio_format in capabilities.supported_audio_formats
+        )
     def resolve_speech_to_text(
         self,
         provider_id: str,
