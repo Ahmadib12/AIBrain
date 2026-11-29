@@ -599,28 +599,27 @@ class RedisLiveTranslationLifecycleAdapter(AsyncLiveTranslationLifecycleStore):
         invitation = secrets.token_urlsafe(32)
         now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
         expires_ms = now_ms + request.max_duration_seconds * 1000
+        # Reserve before provisioning. If the network fails after Redis commits,
+        # keep the reservation until its expiry rather than risk an active,
+        # unindexed session that would evade owner-wide revocation.
         await self._store.reserve_owner_session(owner_id, session_id, expires_ms)
-        try:
-            await self._store.provision_session(
-                session_id=session_id, owner_id=owner_id,
-                source_language=request.source_language,
-                target_language=request.target_language,
-                translation_engine_id=request.translation_engine_id,
-                source_speech_provider_id=request.source_speech_provider_id,
-                target_speech_provider_id=request.target_speech_provider_id,
-                source_synthesis_provider_id=request.source_synthesis_provider_id,
-                target_synthesis_provider_id=request.target_synthesis_provider_id,
-                data_classification=request.data_classification.value,
-                processing_preference=request.processing_preference.value,
-                requires_cloud_consent=request.processing_preference == ProcessingPreference.CLOUD_ALLOWED,
-                explicit_audio_consent=request.explicit_audio_consent,
-                explicit_cloud_processing_consent=request.explicit_cloud_processing_consent,
-                invitation_token=invitation, created_at_ms=now_ms,
-                expires_at_ms=expires_ms,
-            )
-        except Exception:
-            await self._store.release_owner_session(owner_id, session_id)
-            raise
+        await self._store.provision_session(
+            session_id=session_id, owner_id=owner_id,
+            source_language=request.source_language,
+            target_language=request.target_language,
+            translation_engine_id=request.translation_engine_id,
+            source_speech_provider_id=request.source_speech_provider_id,
+            target_speech_provider_id=request.target_speech_provider_id,
+            source_synthesis_provider_id=request.source_synthesis_provider_id,
+            target_synthesis_provider_id=request.target_synthesis_provider_id,
+            data_classification=request.data_classification.value,
+            processing_preference=request.processing_preference.value,
+            requires_cloud_consent=request.processing_preference == ProcessingPreference.CLOUD_ALLOWED,
+            explicit_audio_consent=request.explicit_audio_consent,
+            explicit_cloud_processing_consent=request.explicit_cloud_processing_consent,
+            invitation_token=invitation, created_at_ms=now_ms,
+            expires_at_ms=expires_ms,
+        )
         state = await self._store.read_session(session_id, owner_id)
         return self._snapshot(state, session_id), invitation
 
