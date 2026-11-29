@@ -23,8 +23,8 @@ private class DesktopWindow : JFrame("AIBrain") {
     private val provider = JComboBox<String>()
     private val status = JLabel("Not connected")
     private val vault = SecureTokenVault(Path.of(System.getProperty("user.home"), ".aibrain", "session.enc"))
-    private var api: AIBrainApiClient? = null
-    private var token: String? = null
+    @Volatile private var api: AIBrainApiClient? = null
+    @Volatile private var token: String? = null
     @Volatile private var sending = false
     @Volatile private var sessionEpoch = 0L
     // Short-lived conversation context; never persisted with the session token.
@@ -52,6 +52,7 @@ private class DesktopWindow : JFrame("AIBrain") {
                         sessionEpoch++
                         sending = false
                         token = null
+                        api = null
                         conversation.clear()
                         status.text = "Session not revoked; local token remains encrypted"
                     }
@@ -189,14 +190,20 @@ private class DesktopWindow : JFrame("AIBrain") {
     private fun isCurrentSession(currentToken: String, epoch: Long): Boolean =
         token == currentToken && sessionEpoch == epoch
 
-    private fun invalidateExpiredSession(expiredToken: String) {
-        if (token != expiredToken) return
+    private fun invalidateExpiredSession(expiredToken: String, expectedEpoch: Long) {
+        if (!isCurrentSession(expiredToken, expectedEpoch)) return
         sessionEpoch++
         sending = false
         token = null
-        conversation.clear()
-        provider.removeAllItems()
+        api = null
         runCatching { vault.clear() }
+        SwingUtilities.invokeLater {
+            if (token == null && sessionEpoch == expectedEpoch + 1) {
+                conversation.clear()
+                provider.removeAllItems()
+                status.text = "Session expired; sign in again"
+            }
+        }
     }
 
     private fun loadProviders() {
@@ -213,7 +220,7 @@ private class DesktopWindow : JFrame("AIBrain") {
                     if (names.isEmpty()) provider.addItem("Automatic")
                 }
             } catch (error: Throwable) {
-                if (error is SessionExpiredException) invalidateExpiredSession(currentToken)
+                if (error is SessionExpiredException) invalidateExpiredSession(currentToken, requestEpoch)
                 SwingUtilities.invokeLater {
                     if (isCurrentSession(currentToken, requestEpoch)) showError(error)
                     else if (error is SessionExpiredException && token == null) status.text = "Session expired; sign in again"
@@ -242,7 +249,7 @@ private class DesktopWindow : JFrame("AIBrain") {
                     if (isCurrentSession(currentToken, requestEpoch)) showMultiAgentPlanForm(client, currentToken, roles)
                 }
             } catch (error: Throwable) {
-                if (error is SessionExpiredException) invalidateExpiredSession(currentToken)
+                if (error is SessionExpiredException) invalidateExpiredSession(currentToken, requestEpoch)
                 SwingUtilities.invokeLater {
                     if (isCurrentSession(currentToken, requestEpoch)) showError(error)
                     else if (error is SessionExpiredException && token == null) status.text = "Session expired; sign in again"
@@ -281,7 +288,7 @@ private class DesktopWindow : JFrame("AIBrain") {
                     }
                 }
             } catch (error: Throwable) {
-                if (error is SessionExpiredException) invalidateExpiredSession(currentToken)
+                if (error is SessionExpiredException) invalidateExpiredSession(currentToken, requestEpoch)
                 SwingUtilities.invokeLater {
                     if (isCurrentSession(currentToken, requestEpoch)) showError(error)
                     else if (error is SessionExpiredException && token == null) status.text = "Session expired; sign in again"
@@ -348,7 +355,7 @@ private class DesktopWindow : JFrame("AIBrain") {
                     if (isCurrentSession(currentToken, requestEpoch)) reviewMultiAgentPlan(plan, client, currentToken)
                 }
             } catch (error: Throwable) {
-                if (error is SessionExpiredException) invalidateExpiredSession(currentToken)
+                if (error is SessionExpiredException) invalidateExpiredSession(currentToken, requestEpoch)
                 SwingUtilities.invokeLater {
                     if (isCurrentSession(currentToken, requestEpoch)) {
                         showError(error)
@@ -413,7 +420,7 @@ private class DesktopWindow : JFrame("AIBrain") {
                     JOptionPane.showMessageDialog(this, summary, "Multi-agent result", JOptionPane.INFORMATION_MESSAGE)
                 }
             } catch (error: Throwable) {
-                if (error is SessionExpiredException) invalidateExpiredSession(currentToken)
+                if (error is SessionExpiredException) invalidateExpiredSession(currentToken, requestEpoch)
                 SwingUtilities.invokeLater {
                     if (isCurrentSession(currentToken, requestEpoch)) showError(error)
                     else if (error is SessionExpiredException && token == null) status.text = "Session expired; sign in again"
@@ -432,7 +439,7 @@ private class DesktopWindow : JFrame("AIBrain") {
                     if (isCurrentSession(currentToken, requestEpoch)) status.text = "Multi-agent plan cancelled"
                 }
             } catch (error: Throwable) {
-                if (error is SessionExpiredException) invalidateExpiredSession(currentToken)
+                if (error is SessionExpiredException) invalidateExpiredSession(currentToken, requestEpoch)
                 SwingUtilities.invokeLater {
                     if (isCurrentSession(currentToken, requestEpoch)) {
                         status.text = "Plan cancellation failed"
@@ -462,7 +469,7 @@ private class DesktopWindow : JFrame("AIBrain") {
                     if (isCurrentSession(currentToken, requestEpoch)) showSecurityManager(client, currentToken, keys, recovery, events)
                 }
             } catch (error: Throwable) {
-                if (error is SessionExpiredException) invalidateExpiredSession(currentToken)
+                if (error is SessionExpiredException) invalidateExpiredSession(currentToken, requestEpoch)
                 SwingUtilities.invokeLater {
                     if (isCurrentSession(currentToken, requestEpoch)) showError(error)
                     else if (error is SessionExpiredException && token == null) status.text = "Session expired; sign in again"
@@ -539,7 +546,7 @@ private class DesktopWindow : JFrame("AIBrain") {
                     }
                 } catch (error: Throwable) {
                     if (error is SessionExpiredException) {
-                        invalidateExpiredSession(currentToken)
+                        invalidateExpiredSession(currentToken, requestEpoch)
                         SwingUtilities.invokeLater { status.text = "Session expired; sign in again" }
                     }
                     SwingUtilities.invokeLater { showError(error) }
@@ -566,7 +573,7 @@ private class DesktopWindow : JFrame("AIBrain") {
                     if (isCurrentSession(currentToken, requestEpoch)) showPersonalMemoryManager(client, currentToken, consent, records)
                 }
             } catch (error: Throwable) {
-                if (error is SessionExpiredException) invalidateExpiredSession(currentToken)
+                if (error is SessionExpiredException) invalidateExpiredSession(currentToken, requestEpoch)
                 SwingUtilities.invokeLater {
                     if (isCurrentSession(currentToken, requestEpoch)) showError(error)
                     else if (error is SessionExpiredException && token == null) status.text = "Session expired; sign in again"
@@ -724,7 +731,7 @@ private class DesktopWindow : JFrame("AIBrain") {
                     if (refresh) managePersonalMemory()
                 }
             } catch (error: Throwable) {
-                if (error is SessionExpiredException) invalidateExpiredSession(currentToken)
+                if (error is SessionExpiredException) invalidateExpiredSession(currentToken, requestEpoch)
                 SwingUtilities.invokeLater {
                     if (isCurrentSession(currentToken, requestEpoch)) showError(error)
                     else if (error is SessionExpiredException && token == null) status.text = "Session expired; sign in again"
@@ -786,7 +793,7 @@ private class DesktopWindow : JFrame("AIBrain") {
                     }
                 }
             } catch (error: Throwable) {
-                if (error is SessionExpiredException) invalidateExpiredSession(currentToken)
+                if (error is SessionExpiredException) invalidateExpiredSession(currentToken, requestEpoch)
                 SwingUtilities.invokeLater {
                     if (isCurrentSession(currentToken, requestEpoch)) showError(error)
                     else if (error is SessionExpiredException && token == null) status.text = "Session expired; sign in again"
@@ -808,13 +815,14 @@ private class DesktopWindow : JFrame("AIBrain") {
                     manageAccount()
                 }
             } catch (error: Throwable) {
-                if (error is SessionExpiredException) {
-                    invalidateExpiredSession(currentToken)
-                }
+                if (error is SessionExpiredException) invalidateExpiredSession(currentToken, requestEpoch)
                 SwingUtilities.invokeLater {
-                    if (error is SessionExpiredException) status.text = "Session expired; sign in again"
-                    else status.text = "Session revocation failed"
-                    showError(error)
+                    if (isCurrentSession(currentToken, requestEpoch)) {
+                        status.text = "Session revocation failed"
+                        showError(error)
+                    } else if (error is SessionExpiredException && token == null) {
+                        status.text = "Session expired; sign in again"
+                    }
                 }
             }
         }.start()
@@ -862,7 +870,7 @@ private class DesktopWindow : JFrame("AIBrain") {
                 }
             } catch (error: Throwable) {
                 if (error is SessionExpiredException) {
-                    invalidateExpiredSession(currentToken)
+                    invalidateExpiredSession(currentToken, requestEpoch)
                     SwingUtilities.invokeLater { status.text = "Session expired; sign in again" }
                 }
                 SwingUtilities.invokeLater {
@@ -886,6 +894,7 @@ private class DesktopWindow : JFrame("AIBrain") {
         val currentToken = token
         val client = api
         token = null
+        api = null
         conversation.clear()
         provider.removeAllItems()
         runCatching { vault.clear() }.onFailure {
