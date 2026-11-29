@@ -88,6 +88,11 @@ class AIBrainApiClient(baseUrl: String) {
         return request("GET", "/api/v1/agli/live-sessions/$sessionId", token = token)
     }
 
+    fun leaveLiveTranslation(token: String, sessionId: String): JsonObject {
+        require(sessionId.matches(Regex("[0-9a-fA-F-]{36}")))
+        return request("DELETE", "/api/v1/agli/live-sessions/$sessionId/leave", token = token)
+    }
+
     fun closeLiveTranslation(token: String, sessionId: String): JsonObject {
         require(sessionId.matches(Regex("[0-9a-fA-F-]{36}")))
         return request("DELETE", "/api/v1/agli/live-sessions/$sessionId", token = token)
