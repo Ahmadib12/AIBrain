@@ -117,8 +117,9 @@ async def stream_voice_turn(websocket: WebSocket, session_id: UUID) -> None:
             raise VoiceTurnError("Invalid voice start frame") from None
         if (
             not isinstance(start, dict)
-            or set(start) - {"type", "speech_provider_id", "speech_output_provider_id"}
+            or set(start) - {"type", "speech_provider_id", "speech_output_provider_id", "audio_format"}
             or start.get("type") != "start"
+            or start.get("audio_format") != "pcm_s16le_16000_mono"
             or not isinstance(start.get("speech_provider_id"), str)
             or not 1 <= len(start["speech_provider_id"]) <= 80
         ):
