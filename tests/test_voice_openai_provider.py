@@ -67,7 +67,7 @@ def test_openai_voice_adapter_registers_only_when_server_key_is_configured() -> 
     from backend.app.app_state import AppState
     from backend.app.config import Settings
 
-    state_without_key = AppState(Settings())
+    state_without_key = AppState(Settings(openai_api_key=None))
     try:
         assert all(item.provider_id != "openai" for item in state_without_key.voice_providers.capabilities())
     finally:
