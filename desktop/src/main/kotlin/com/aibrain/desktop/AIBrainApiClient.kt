@@ -617,10 +617,11 @@ class AIBrainApiClient(baseUrl: String) {
     ): JsonObject {
         var key: ByteArray? = null
         try {
-            key = keyStore.get(ownerId, collection, epoch, recoveryPassphrase)
+            val loadedKey = keyStore.get(ownerId, collection, epoch, recoveryPassphrase)
                 ?: error("No local key exists for this collection epoch")
+            key = loadedKey
             return syncEncryptedAutomationCollection(
-                token, deviceId, ownerId, collection, baseVersion, epoch, key, plaintext,
+                token, deviceId, ownerId, collection, baseVersion, epoch, loadedKey, plaintext,
             )
         } finally {
             key?.fill(0); plaintext.fill(0); recoveryPassphrase.fill(0.toChar())
@@ -636,9 +637,10 @@ class AIBrainApiClient(baseUrl: String) {
             ?: error("Remote sync epoch is missing")
         var key: ByteArray? = null
         try {
-            key = keyStore.get(ownerId, collection, epoch, recoveryPassphrase)
+            val loadedKey = keyStore.get(ownerId, collection, epoch, recoveryPassphrase)
                 ?: error("No local key exists for the remote collection epoch")
-            return loadAutomationSyncConflictForReview(token, ownerId, deviceId, collection, key)
+            key = loadedKey
+            return loadAutomationSyncConflictForReview(token, ownerId, deviceId, collection, loadedKey)
         } finally {
             key?.fill(0); recoveryPassphrase.fill(0.toChar())
         }
