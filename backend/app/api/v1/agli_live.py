@@ -259,10 +259,10 @@ async def close_live_translation(
 def _recovery_close(error: Exception) -> tuple[int, str]:
     """Map internal transport failures to stable, non-sensitive client recovery codes."""
     detail = str(error).lower()
-    if "lease" in detail or "renewal" in detail or "fencing" in detail:
-        return 4411, "AGLI_RECOVERY:LEASE_EXPIRED"
     if "redis" in detail or "coordination" in detail or "shared transport is unavailable" in detail:
         return 4410, "AGLI_RECOVERY:COORDINATION_UNAVAILABLE"
+    if "lease" in detail or "renewal" in detail or "fencing" in detail:
+        return 4411, "AGLI_RECOVERY:LEASE_EXPIRED"
     if any(term in detail for term in ("revok", "consent", "not active", "expired", "session is closed", "session unavailable")):
         return 4412, "AGLI_RECOVERY:SESSION_ENDED"
     if "peer" in detail or "delivery" in detail:
