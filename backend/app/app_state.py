@@ -10,6 +10,7 @@ from backend.app.agli.schemas import LanguageCapability
 from backend.app.agli.live_sessions import (
     LiveTranslationSessionManager,
     LiveTranslationTransportCoordinator,
+    InMemoryAsyncLiveTranslationLifecycleAdapter,
 )
 from backend.app.agli.call_bridge import CallAudioBridgeRegistry
 from backend.app.auth.webauthn_service import WebAuthnService
@@ -86,6 +87,9 @@ class AppState:
         # Runtime engines are registered only by trusted server composition.
         self.agli_engines = LanguageEngineRegistry()
         self.agli_live_sessions = LiveTranslationSessionManager()
+        self.agli_live_lifecycle = InMemoryAsyncLiveTranslationLifecycleAdapter(
+            self.agli_live_sessions
+        )
         self.agli_live_transport: LiveTranslationTransportCoordinator = self.agli_live_sessions
         self.agli_call_bridges = CallAudioBridgeRegistry()
         self.provider_router = build_provider_router(settings)
