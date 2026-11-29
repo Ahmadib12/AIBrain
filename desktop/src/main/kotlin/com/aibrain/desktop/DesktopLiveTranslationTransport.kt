@@ -39,6 +39,7 @@ class DesktopLiveTranslationTransport(
     private val json = Json { ignoreUnknownKeys = true; isLenient = false }
     private val stopped = AtomicBoolean(false)
     private val connecting = AtomicBoolean(false)
+    private val connectionGeneration = AtomicLong(0)
     private val ready = AtomicBoolean(false)
     private val capturing = AtomicBoolean(false)
     private val clientSequence = AtomicLong(1)
@@ -70,6 +71,7 @@ class DesktopLiveTranslationTransport(
         capturing.set(false)
         clientSequence.set(1L)
         serverSequence.set(1L)
+        val generation = connectionGeneration.incrementAndGet()
         val wsUri = URI(
             (if (base.scheme.equals("https", true)) "wss" else "ws") +
                 "://" + base.rawAuthority + "/api/v1/agli/live-sessions/$sessionId/stream"
@@ -77,8 +79,12 @@ class DesktopLiveTranslationTransport(
         http.newWebSocketBuilder()
             .connectTimeout(Duration.ofSeconds(15))
             .header("Authorization", "Bearer $token")
-            .buildAsync(wsUri, Listener())
+            .buildAsync(wsUri, Listener(generation))
             .whenComplete { ws, failure ->
+                if (generation != connectionGeneration.get()) {
+                    if (ws != null) ws.sendClose(WebSocket.NORMAL_CLOSURE, "Superseded connection")
+                    return@whenComplete
+                }
                 connecting.set(false)
                 if (failure != null) fail(failure)
                 else if (stopped.get()) {
@@ -236,8 +242,12 @@ class DesktopLiveTranslationTransport(
         onError(failure.message?.take(240) ?: "Live translation failed; reconnect before continuing")
     }
 
-    private inner class Listener : WebSocket.Listener {
+    private inner class Listener(private val generation: Long) : WebSocket.Listener {
         override fun onOpen(webSocket: WebSocket) {
+            if (generation != connectionGeneration.get()) {
+                webSocket.sendClose(WebSocket.NORMAL_CLOSURE, "Superseded connection")
+                return
+            }
             connecting.set(false)
             socket = webSocket
             if (stopped.get()) {
@@ -258,7 +268,7 @@ class DesktopLiveTranslationTransport(
             data: CharSequence,
             last: Boolean,
         ): CompletionStage<*>? {
-            if (socket !== webSocket || stopped.get()) return CompletableFuture.completedFuture(null)
+            if (generation != connectionGeneration.get() || socket !== webSocket || stopped.get()) return CompletableFuture.completedFuture(null)
             synchronized(incomingText) {
                 incomingText.append(data)
                 if (last) {
@@ -331,7 +341,7 @@ class DesktopLiveTranslationTransport(
             data: ByteBuffer,
             last: Boolean,
         ): CompletionStage<*>? {
-            if (socket !== webSocket || stopped.get()) return CompletableFuture.completedFuture(null)
+            if (generation != connectionGeneration.get() || socket !== webSocket || stopped.get()) return CompletableFuture.completedFuture(null)
             val bytes = ByteArray(data.remaining())
             data.get(bytes)
             if (bytes.size <= 8) {
@@ -351,6 +361,7 @@ class DesktopLiveTranslationTransport(
         }
 
         override fun onClose(webSocket: WebSocket, statusCode: Int, reason: String): CompletionStage<*>? {
+            if (generation != connectionGeneration.get()) return null
             connecting.set(false)
             if (socket !== webSocket) return null
             ready.set(false)
@@ -363,7 +374,7 @@ class DesktopLiveTranslationTransport(
         }
 
         override fun onError(webSocket: WebSocket, error: Throwable) {
-            if (socket === webSocket && !stopped.get()) fail(error)
+            if (generation == connectionGeneration.get() && socket === webSocket && !stopped.get()) fail(error)
         }
     }
 }
