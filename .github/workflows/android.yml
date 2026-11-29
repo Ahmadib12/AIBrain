@@ -1,0 +1,21 @@
+name: Android
+
+on:
+  push:
+    branches:
+      - feat/m21-android-client
+  pull_request:
+
+jobs:
+  android-unit-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: microsoft
+          java-version: "21"
+      - uses: android-actions/setup-android@v3
+      - name: Gradle unit tests
+        working-directory: android
+        run: ./gradlew testDebugUnitTest
