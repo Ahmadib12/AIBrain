@@ -336,6 +336,19 @@ class AIBrainRepository(
         return authenticated { token -> api.deleteMemory(authorization(token), memoryId) }
     }
 
+    suspend fun passkeys(): List<Map<String, kotlinx.serialization.json.JsonElement>> {
+        return authenticated { token -> api.passkeys(authorization(token)) }
+    }
+
+    suspend fun revokePasskey(
+        credentialRecordId: String,
+    ): Map<String, kotlinx.serialization.json.JsonElement> {
+        require(credentialRecordId.isNotBlank()) { "Passkey reference is required" }
+        return authenticated { token ->
+            api.revokePasskey(authorization(token), credentialRecordId)
+        }
+    }
+
     suspend fun providerCatalog(): ProviderCatalog {
         return authenticated { token -> api.providerCatalog(authorization(token)) }
     }
