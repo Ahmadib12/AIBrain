@@ -100,3 +100,135 @@ async def test_lease_renewal_is_fenced_and_bounded_by_session_expiry(redis_store
     )
     with pytest.raises(LiveTranslationError, match="stale"):
         await store.renew(lease)
+
+
+async def provision(redis, store, session_id, invitation="invitation-token-that-is-long-enough-123"):
+    await store.provision_session(
+        session_id=session_id,
+        owner_id="owner",
+        source_language="en",
+        target_language="fr",
+        translation_engine_id="agli-local",
+        source_speech_provider_id="local",
+        target_speech_provider_id="local",
+        source_synthesis_provider_id="local",
+        target_synthesis_provider_id="local",
+        data_classification="confidential",
+        processing_preference="local_only",
+        requires_cloud_consent=False,
+        explicit_audio_consent=True,
+        explicit_cloud_processing_consent=False,
+        invitation_token=invitation,
+        created_at_ms=1_700_000_000_000,
+        expires_at_ms=4_102_444_800_000,
+    )
+
+
+@pytest.mark.asyncio
+async def test_redis_lifecycle_provisions_and_reads_only_for_participants(redis_store):
+    redis, store, _, _, _ = redis_store
+    session_id = uuid4()
+    await provision(redis, store, session_id)
+    state = await store.read_session(session_id, "owner")
+    assert state["status"] == "active"
+    assert state["source_language"] == "en"
+    assert "invitation_digest" not in state
+    assert "owner_key" not in state
+    with pytest.raises(LiveTranslationError, match="not found"):
+        await store.read_session(session_id, "stranger")
+
+
+@pytest.mark.asyncio
+async def test_redis_lifecycle_invitation_is_atomic_single_use(redis_store):
+    redis, store, _, _, _ = redis_store
+    session_id = uuid4()
+    invitation = "single-use-invitation-token-123456789"
+    await provision(redis, store, session_id, invitation)
+    await store.redeem_invitation(
+        session_id=session_id,
+        participant_id="guest",
+        invitation_token=invitation,
+        explicit_audio_consent=True,
+        explicit_cloud_processing_consent=False,
+        consented_at_ms=1_700_000_001_000,
+    )
+    state = await store.read_session(session_id, "guest")
+    assert state["participant_count"] == "2"
+    assert state[f"{store._participant_field_prefix('guest')}:role"] == "target"
+    with pytest.raises(LiveTranslationError, match="invalid or has already been used"):
+        await store.redeem_invitation(
+            session_id=session_id,
+            participant_id="another-guest",
+            invitation_token=invitation,
+            explicit_audio_consent=True,
+            explicit_cloud_processing_consent=False,
+            consented_at_ms=1_700_000_002_000,
+        )
+
+
+@pytest.mark.asyncio
+async def test_redis_lifecycle_requires_separate_cloud_consent(redis_store):
+    redis, store, _, _, _ = redis_store
+    session_id = uuid4()
+    invitation = "cloud-consent-invitation-token-123456"
+    await store.provision_session(
+        session_id=session_id,
+        owner_id="owner",
+        source_language="en",
+        target_language="fr",
+        translation_engine_id="agli-local",
+        source_speech_provider_id="local",
+        target_speech_provider_id="local",
+        source_synthesis_provider_id="local",
+        target_synthesis_provider_id="local",
+        data_classification="public",
+        processing_preference="cloud_allowed",
+        requires_cloud_consent=True,
+        explicit_audio_consent=True,
+        explicit_cloud_processing_consent=True,
+        invitation_token=invitation,
+        created_at_ms=1_700_000_000_000,
+        expires_at_ms=4_102_444_800_000,
+    )
+    with pytest.raises(LiveTranslationError, match="cloud-processing consent"):
+        await store.redeem_invitation(
+            session_id=session_id,
+            participant_id="guest",
+            invitation_token=invitation,
+            explicit_audio_consent=True,
+            explicit_cloud_processing_consent=False,
+            consented_at_ms=1_700_000_001_000,
+        )
+    await store.redeem_invitation(
+        session_id=session_id,
+        participant_id="guest",
+        invitation_token=invitation,
+        explicit_audio_consent=True,
+        explicit_cloud_processing_consent=True,
+        consented_at_ms=1_700_000_001_000,
+    )
+
+
+@pytest.mark.asyncio
+async def test_redis_lifecycle_owner_close_and_participant_leave(redis_store):
+    redis, store, _, _, _ = redis_store
+    first = uuid4()
+    await provision(redis, store, first)
+    await store.transition_session(session_id=first, actor_id="owner", action="owner_close")
+    with pytest.raises(LiveTranslationError, match="not active"):
+        await store.read_session(first, "owner")
+
+    second = uuid4()
+    invitation = "participant-leave-invitation-123456789"
+    await provision(redis, store, second, invitation)
+    await store.redeem_invitation(
+        session_id=second,
+        participant_id="guest",
+        invitation_token=invitation,
+        explicit_audio_consent=True,
+        explicit_cloud_processing_consent=False,
+        consented_at_ms=1_700_000_001_000,
+    )
+    await store.transition_session(session_id=second, actor_id="guest", action="participant_leave")
+    with pytest.raises(LiveTranslationError, match="not active"):
+        await store.read_session(second, "owner")
