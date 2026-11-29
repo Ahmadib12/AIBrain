@@ -590,6 +590,68 @@ class AIBrainRepository(
         return readiness
     }
 
+    suspend fun createAutomationKeyRotationIntent(
+        collection: String,
+        deviceId: String,
+        fromEpoch: Long,
+    ): kotlinx.serialization.json.JsonObject {
+        require(collection.matches(Regex("[a-z][a-z0-9_-]{1,63}")) && deviceId.isNotBlank() && fromEpoch >= 0)
+        return authenticated { token ->
+            api.createAutomationKeyRotationIntent(
+                authorization(token), collection,
+                AutomationKeyRotationIntentRequest(device_id = deviceId, from_epoch = fromEpoch),
+            )
+        }
+    }
+
+    suspend fun automationKeyRotationIntent(
+        collection: String,
+    ): kotlinx.serialization.json.JsonObject {
+        require(collection.matches(Regex("[a-z][a-z0-9_-]{1,63}")))
+        return authenticated { token ->
+            api.automationKeyRotationIntent(authorization(token), collection)
+        }
+    }
+
+    suspend fun createAndStoreAutomationKeyRecoveryBackup(
+        ownerId: String,
+        deviceId: String,
+        recoveryPassphrase: CharArray,
+        collectionKeys: List<AutomationKeyRecoveryCrypto.CollectionKeyRecord>,
+    ): kotlinx.serialization.json.JsonObject {
+        require(ownerId.isNotBlank() && deviceId.isNotBlank())
+        val encrypted = AutomationKeyRecoveryCrypto.encryptArchive(
+            ownerId, deviceId, recoveryPassphrase, collectionKeys,
+        )
+        return authenticated { token ->
+            api.storeAutomationKeyRecoveryBackup(authorization(token), encrypted.request)
+        }
+    }
+
+    suspend fun automationKeyRecoveryBackups(): kotlinx.serialization.json.JsonObject =
+        authenticated { token -> api.automationKeyRecoveryBackups(authorization(token)) }
+
+    suspend fun restoreAutomationKeyRecoveryBackup(
+        ownerId: String,
+        backupVersion: Long,
+        recoveryPassphrase: CharArray,
+    ): List<AutomationKeyRecoveryCrypto.CollectionKeyRecord> {
+        require(ownerId.isNotBlank() && backupVersion > 0)
+        val backup = authenticated { token ->
+            api.automationKeyRecoveryBackup(authorization(token), backupVersion)
+        }
+        fun field(name: String) = backup[name]?.toString()?.trim('"')
+            ?: throw IllegalStateException("Recovery backup response is incomplete")
+        return AutomationKeyRecoveryCrypto.decryptArchive(
+            ownerId = ownerId,
+            recoveryPassphrase = recoveryPassphrase,
+            saltBase64 = field("salt_b64"),
+            nonceBase64 = field("nonce_b64"),
+            ciphertextBase64 = field("ciphertext_b64"),
+            expectedSha256 = field("ciphertext_sha256"),
+        )
+    }
+
     suspend fun automationKeyRotationStatus(
         collection: String,
         epoch: Long,
