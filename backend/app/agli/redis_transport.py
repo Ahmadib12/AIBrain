@@ -635,10 +635,10 @@ class RedisLiveTranslationLifecycleAdapter(AsyncLiveTranslationLifecycleStore):
         await self._store.reserve_owner_session(owner_id, session_id, expires_ms)
         try:
             await self._store.reserve_global_session(session_id, expires_ms)
-        except LiveTranslationError:
-            # A definitive quota rejection releases the owner reservation. A
+        except LiveTranslationError as error:
+            # A definitive global quota rejection releases the owner slot. A
             # shared-store outage is ambiguous and deliberately retains it.
-            if "capacity has been reached" in str(__import__('sys').exc_info()[1]):
+            if "capacity has been reached" in str(error):
                 await self._store.release_owner_session(owner_id, session_id)
             raise
         await self._store.provision_session(
