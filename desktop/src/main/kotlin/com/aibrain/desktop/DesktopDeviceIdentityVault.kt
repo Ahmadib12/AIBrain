@@ -37,7 +37,12 @@ class DesktopDeviceIdentityVault(private val file: Path) {
             signature.update(message)
             return signature.sign()
         }
-        fun destroy() { encryptionPrivateKey.fill(0) }
+        fun destroy() {
+            encryptionPrivateKey.fill(0)
+            (signingPrivateKey as? javax.security.auth.Destroyable)?.let { key ->
+                runCatching { key.destroy() }
+            }
+        }
     }
 
     fun create(passphrase: CharArray): Identity {
