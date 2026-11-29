@@ -64,7 +64,8 @@ records, candidates, history, and sync APIs.
   provider-operator authorization policy.
 - Account settings show the authenticated profile, owner-scoped active
   sessions, recent security events, and explicit revocation of other sessions.
-  The current session must be ended through logout.
+  The current session must be ended through logout. Passkeys can be listed and
+  revoked by their owner; revocation requires another sign-in method to remain.
 - Passkey sign-in and enrollment use Android Credential Manager and the
   backend's challenge/verification flow. Enrollment requires password
   reauthentication; tokens are stored only after server verification. Neither
