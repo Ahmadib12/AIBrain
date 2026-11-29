@@ -311,3 +311,39 @@ data class LiveTranslationCreateResponse(
     val session: LiveTranslationSession,
     val invitation_token: String,
 )
+
+
+@Serializable
+data class AutomationGraphWorkflowRequest(
+    val name: String,
+    val description: String = "",
+    val trigger_type: String,
+    val trigger: JsonObject,
+    val graph: JsonObject,
+)
+
+@Serializable
+data class AutomationEncryptedSyncRequest(
+    val device_id: String,
+    val collection: String,
+    val base_version: Long,
+    val ciphertext_b64: String,
+    val ciphertext_sha256: String,
+)
+
+@Serializable
+data class AutomationTriggerConsentRequest(
+    val source_type: String,
+    val source_id: String,
+    val scopes: List<String>,
+    val consent_version: String,
+)
+
+@Serializable
+data class AutomationTriggerEventRequest(
+    val consent_id: String,
+    val scope: String,
+    val source_event_id: String,
+    val provenance: JsonObject,
+    val signed_event: JsonObject,
+)
