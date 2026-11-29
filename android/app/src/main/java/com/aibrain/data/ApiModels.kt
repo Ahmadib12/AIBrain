@@ -239,6 +239,7 @@ data class VoiceProviderCapability(
     val streaming_output: Boolean = false,
     val supported_languages: List<String> = emptyList(),
     val supported_audio_formats: List<String> = emptyList(),
+    val supported_output_audio_formats: List<String> = emptyList(),
 )
 
 @Serializable
