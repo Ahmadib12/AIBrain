@@ -209,6 +209,7 @@ local sender = ARGV[1]
 local recipient = ARGV[3]
 if redis.call('HGET', KEYS[1], sender .. ':participant') ~= '1' or redis.call('HGET', KEYS[1], recipient .. ':participant') ~= '1' then return {'forbidden'} end
 if redis.call('HGET', KEYS[1], sender .. ':audio_consent') ~= '1' or redis.call('HGET', KEYS[1], recipient .. ':audio_consent') ~= '1' then return {'consent'} end
+if redis.call('HGET', KEYS[1], 'requires_cloud_consent') == '1' and (redis.call('HGET', KEYS[1], sender .. ':cloud_consent') ~= '1' or redis.call('HGET', KEYS[1], recipient .. ':cloud_consent') ~= '1') then return {'consent'} end
 if redis.call('HGET', KEYS[1], sender .. ':lease_token') ~= ARGV[2] then return {'stale'} end
 local sender_until = tonumber(redis.call('HGET', KEYS[1], sender .. ':lease_until_ms') or '0')
 if sender_until <= now_ms then return {'stale'} end
@@ -1337,17 +1338,24 @@ class RedisAsyncLiveTranslationTransportAdapter:
                 await connection.close()
                 raise LiveTranslationError("Participant already has an attached transport")
             self._connections[key] = connection
-        peer_connected = await self._store.participant_attached(
-            session_id, connection.peer_id
-        )
-        return LiveTransportAttachment(
-            user_id=user_id,
-            session_id=session_id,
-            connection_token=token,
-            peer_connected=peer_connected,
-            next_client_sequence=connection.lease.next_client_sequence,
-            next_server_event_sequence=connection.lease.next_server_sequence,
-        )
+        try:
+            peer_connected = await self._store.participant_attached(
+                session_id, connection.peer_id
+            )
+            return LiveTransportAttachment(
+                user_id=user_id,
+                session_id=session_id,
+                connection_token=token,
+                peer_connected=peer_connected,
+                next_client_sequence=connection.lease.next_client_sequence,
+                next_server_event_sequence=connection.lease.next_server_sequence,
+            )
+        except Exception:
+            async with self._lock:
+                if self._connections.get(key) is connection:
+                    self._connections.pop(key, None)
+            await connection.close()
+            raise
 
     async def _connection(self, user_id: str, session_id: UUID, token: str):
         async with self._lock:
