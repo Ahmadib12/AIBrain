@@ -48,7 +48,7 @@ def test_user_provider_catalog_exposes_only_enabled_safe_choices(
     payload = response.json()
     assert "providers" in payload
     mock = next(item for item in payload["providers"] if item["id"] == "mock")
-    assert mock["name"] == "Mock"
+    assert mock["name"] == "Deterministic Mock Provider"
     assert mock["models"] == ["mock-chat-v1"]
     assert set(mock) == {"id", "name", "models", "capabilities"}
     assert not {"api_key", "credential", "secret", "base_url", "enabled"} & set(mock)
