@@ -88,6 +88,7 @@ class LiveTranslationTransport(
                 )
             }
             override fun onMessage(webSocket: WebSocket, text: String) {
+                if (socket !== webSocket || stopped.get()) return
                 val event = runCatching { JSONObject(text) }.getOrNull() ?: return
                 val type = event.optString("type")
                 if ((type == "ready" || type == "waiting") && event.has("event_sequence")) {
@@ -147,6 +148,7 @@ class LiveTranslationTransport(
             }
 
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                if (socket !== webSocket || stopped.get()) return
                 val framed = bytes.toByteArray()
                 if (framed.size <= 8) {
                     fail(IllegalStateException("Invalid sequenced audio event"))
@@ -185,6 +187,14 @@ class LiveTranslationTransport(
         })
         socket = newSocket
         onStatus("Connecting to the other participant…")
+    }
+
+    /** Reconnect explicitly after a recoverable close. The server revalidates
+     * the bearer token and supplies fresh fencing and sequence cursors. */
+    fun reconnect() {
+        check(!stopped.get()) { "Live translation was explicitly disconnected" }
+        check(socket == null && !connecting.get()) { "Close the current connection before reconnecting" }
+        connect()
     }
 
     private fun recoveryMessage(code: Int, reason: String): String = when (code) {
