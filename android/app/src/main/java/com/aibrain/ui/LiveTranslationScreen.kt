@@ -61,6 +61,7 @@ fun LiveTranslationScreen(
     var sessionId by remember { mutableStateOf("") }
     var invitationToken by remember { mutableStateOf("") }
     var sessionOwner by remember { mutableStateOf(false) }
+    var joinedSession by remember { mutableStateOf(false) }
     var audioConsent by remember { mutableStateOf(false) }
     var cloudConsent by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("Loading AGLI capabilities…") }
@@ -250,6 +251,7 @@ fun LiveTranslationScreen(
                         sessionId = response.session.session_id
                         invitationToken = response.invitation_token
                         sessionOwner = true
+                        joinedSession = true
                         status = "Session created. Share the session ID and one-time invitation token, then connect after the other participant joins."
                     } catch (error: Exception) {
                         if (error is CancellationException) throw error
@@ -274,7 +276,7 @@ fun LiveTranslationScreen(
             modifier = Modifier.fillMaxWidth(),
         )
         Button(
-            enabled = !sessionOwner && sessionId.isNotBlank() &&
+            enabled = !joinedSession && sessionId.isNotBlank() &&
                 invitationToken.length >= 32 && audioConsent,
             onClick = {
                 scope.launch {
@@ -287,6 +289,7 @@ fun LiveTranslationScreen(
                             explicitCloudProcessingConsent = cloudConsent,
                         )
                         invitationToken = ""
+                        joinedSession = true
                         connectTransport()
                     } catch (error: Exception) {
                         if (error is CancellationException) throw error
@@ -309,7 +312,7 @@ fun LiveTranslationScreen(
         }
 
         Button(
-            enabled = sessionId.isNotBlank() && transport == null && sessionOwner,
+            enabled = sessionId.isNotBlank() && transport == null && joinedSession,
             onClick = { connectTransport() },
             modifier = Modifier.fillMaxWidth(),
         ) { Text("Connect to participant") }
@@ -359,6 +362,7 @@ fun LiveTranslationScreen(
                 sessionId = ""
                 invitationToken = ""
                 sessionOwner = false
+                joinedSession = false
                 if (owner) {
                     scope.launch {
                         runCatching { repository.closeLiveTranslation(id) }
