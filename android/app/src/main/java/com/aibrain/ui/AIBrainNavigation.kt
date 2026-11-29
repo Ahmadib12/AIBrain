@@ -1774,7 +1774,7 @@ private fun AutomationScreen(
                                     runSteps = runSteps + (id to steps)
                                     notice = "Step intents prepared. Each step still needs its own gateway authorization."
                                 }
-                            }) { Text("Prepare step intents") }
+                            }) { Text("Load / refresh step intents") }
                         }
                         runSteps[id].orEmpty().forEach { step ->
                             val nodeId = step["node_id"]?.jsonPrimitive?.contentOrNull.orEmpty()
