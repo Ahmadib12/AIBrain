@@ -12,6 +12,7 @@ import java.net.http.WebSocket
 import java.nio.ByteBuffer
 import java.time.Duration
 import java.util.concurrent.CompletionStage
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.TimeUnit
@@ -228,6 +229,9 @@ class DesktopLiveTranslationTransport(
                     incomingText.setLength(0)
                     val type = event?.get("type")?.jsonPrimitive?.contentOrNull
                     val sequence = event?.get("event_sequence")?.jsonPrimitive?.contentOrNull?.toLongOrNull()
+                    if ((type == "ready" || type == "waiting") && sequence != null) {
+                        serverSequence.set(sequence)
+                    }
                     if (sequence != null) {
                         if (sequence != serverSequence.getAndIncrement()) {
                             fail(IllegalStateException("Server event sequence is invalid"))
@@ -242,6 +246,7 @@ class DesktopLiveTranslationTransport(
                     when (type) {
                         "ready", "participant.connected" -> {
                             event["next_client_sequence"]?.jsonPrimitive?.contentOrNull?.toLongOrNull()?.let(clientSequence::set)
+                            event["next_server_event_sequence"]?.jsonPrimitive?.contentOrNull?.toLongOrNull()?.let(serverSequence::set)
                             ready.set(true)
                             onStatus("Connected — hold a conversation using Push to talk")
                         }
