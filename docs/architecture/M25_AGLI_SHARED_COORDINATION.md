@@ -113,6 +113,10 @@ Every successful Redis terminal transition (`owner_close`, `participant_leave`, 
 
 The mechanism is implemented but not yet composed: AppState does not create the Redis hub, the Redis lifecycle adapter is not selected, and no worker startup/shutdown supervisor owns watcher lifetimes. Provider task cancellation is therefore not yet active across deployed workers. WebSocket route integration, bounded worker-local queues, reconnect behavior, shared transport composition, and two-process acceptance evidence remain required before multi-worker support.
 
+### 6.6 Awaitable WebSocket transport boundary
+
+The WebSocket route now depends on an awaitable transport facade rather than calling the synchronous process-local manager directly. `AsyncLiveTranslationTransportCoordinator` defines awaitable attach/detach, client sequencing, utterance admission, pipeline-task registration, peer publication, server sequencing, and event reception. `InMemoryAsyncLiveTranslationTransportAdapter` preserves current single-process behavior while satisfying that contract, and AppState composes it explicitly. The route awaits all transport operations, including sequence acceptance for incoming audio/control frames. This removes the sync-only route dependency and creates a clean injection seam for a Redis-backed implementation; it does not itself activate Redis or enable cross-worker routing. The existing in-memory manager remains the active implementation.
+
 ## 7. Remaining application integration requirements
 - Keep the existing process-local manager for development and explicitly single-worker deployments.
 - Complete dependency injection so the WebSocket route depends on the transport protocol independently of the lifecycle store; then implement the shared Redis coordinator and cross-worker event delivery.
