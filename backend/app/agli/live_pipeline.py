@@ -11,7 +11,7 @@ from backend.app.agli.execution import (
     LanguageEngineExecutionError,
     LanguageEngineExecutor,
 )
-from backend.app.agli.live_sessions import LiveTranslationLifecycleStore, LiveTranslationError
+from backend.app.agli.live_sessions import AsyncLiveTranslationLifecycleStore, LiveTranslationError
 from backend.app.voice.providers import (
     SpeechRecognitionResult,
     VoiceAudioInputError,
@@ -37,7 +37,7 @@ class LiveTranslationCoordinator:
     def __init__(
         self,
         *,
-        sessions: LiveTranslationLifecycleStore,
+        sessions: AsyncLiveTranslationLifecycleStore,
         voice_providers: VoiceProviderRegistry,
         language_engines: LanguageEngineRegistry,
         max_audio_seconds: int = 45,
@@ -57,7 +57,7 @@ class LiveTranslationCoordinator:
         audio_chunks: AsyncIterator[bytes],
     ) -> LiveTranslationUtterance:
         try:
-            runtime = self._sessions.runtime(user_id, session_id)
+            runtime = await self._sessions.runtime(user_id, session_id)
             provider = self._voice_providers.resolve_speech_to_text(
                 runtime.speech_provider_id,
                 language_code=runtime.source_language,
@@ -106,7 +106,7 @@ class LiveTranslationCoordinator:
             ):
                 raise LiveTranslationPipelineError("Translation language pair does not match the session")
 
-            self._sessions.get(user_id, session_id)
+            await self._sessions.get(user_id, session_id)
             synthesis = self._voice_providers.resolve_text_to_speech(
                 runtime.synthesis_provider_id,
                 language_code=runtime.target_language,
