@@ -579,3 +579,49 @@ async def test_shared_utterance_quota_is_atomic_and_fenced(redis_store):
     with pytest.raises(LiveTranslationError, match="stale"):
         await store.begin_utterance(lease, limit=3)
     assert await redis.hget(store._state_key(session_id), f"{field}:utterances") == "2"
+
+
+@pytest.mark.asyncio
+async def test_shared_peer_connection_resolves_peer_from_lifecycle_membership():
+    from types import SimpleNamespace
+    from backend.app.agli.redis_transport import RedisAGLIWebSocketPeerConnection
+
+    class FakeSubscription:
+        async def close(self):
+            pass
+
+    class FakeStore:
+        _lease_ttl_ms = 10_000
+
+        def __init__(self):
+            self.lease = SimpleNamespace(
+                session_id=uuid4(), fencing_token="authenticated-fence",
+                next_client_sequence=1, next_server_sequence=1,
+            )
+
+        async def acquire(self, session_id, user_id, fencing_token):
+            assert user_id == "authenticated-user"
+            assert fencing_token == "authenticated-fence"
+            return self.lease
+
+        async def subscribe_peer_events(self, session_id, user_id, fencing_token):
+            return FakeSubscription()
+
+        async def renew(self, lease):
+            return 1
+
+        async def release(self, lease):
+            return True
+
+    class FakeLifecycle:
+        async def peer_identity(self, user_id, session_id):
+            assert user_id == "authenticated-user"
+            return "directory-resolved-peer"
+
+    store = FakeStore()
+    connection = await RedisAGLIWebSocketPeerConnection.open_for_participant(
+        store, FakeLifecycle(), store.lease.session_id,
+        "authenticated-user", "authenticated-fence",
+    )
+    assert connection.peer_id == "directory-resolved-peer"
+    await connection.close()
