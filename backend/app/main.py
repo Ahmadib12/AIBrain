@@ -98,11 +98,11 @@ async def lifespan(app: FastAPI):
                             finally:
                                 try:
                                     await recovery_worker.stop()
-                            finally:
-                                try:
-                                    await state.shutdown()
                                 finally:
-                                    reset_app_state()
+                                    try:
+                                        await state.shutdown()
+                                    finally:
+                                        reset_app_state()
 
 
 app = FastAPI(
