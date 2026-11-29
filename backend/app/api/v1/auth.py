@@ -652,7 +652,9 @@ async def logout(
         owner = None
     if owner is not None:
         state.voice_sessions.revoke_owner(owner["id"])
-        state.agli_live_sessions.revoke_owner(owner["id"])
+        # The lifecycle adapter may be Redis-backed; await it so logout cannot
+        # report success while shared AGLI sessions remain active.
+        await state.agli_live_lifecycle.revoke_owner(owner["id"])
     state.identity.revoke_token(token)
     return {"status": "logged_out"}
 
@@ -722,8 +724,9 @@ async def revoke_owned_session(
         )
     # Voice sessions are owner-scoped; revoking an account session closes all
     # active voice sessions so no microphone/audio work outlives authentication.
-    get_app_state().voice_sessions.revoke_owner(user["id"])
-    get_app_state().agli_live_sessions.revoke_owner(user["id"])
+    state = get_app_state()
+    state.voice_sessions.revoke_owner(user["id"])
+    await state.agli_live_lifecycle.revoke_owner(user["id"])
     return {"status": "revoked", "session_ref": str(session_ref)}
 
 
@@ -738,6 +741,6 @@ async def delete_account(
 ) -> dict:
     state = get_app_state()
     state.voice_sessions.revoke_owner(user["id"])
-    state.agli_live_sessions.revoke_owner(user["id"])
+    await state.agli_live_lifecycle.revoke_owner(user["id"])
     state.identity.delete_user(user["id"])
     return {"deleted": True}
