@@ -185,10 +185,13 @@ fun AIBrainNavigation(
             composable("account") {
                 AccountScreen(repository, passkeyAuthenticator, ::navigateToLogin)
             }
+            composable("translate") {
+                LiveTranslationScreen(repository, ::navigateToLogin)
+            }
         }
         if (loggedIn) {
             NavigationBar {
-                listOf("conversation", "agents", "memory", "account").forEach { route ->
+                listOf("conversation", "translate", "agents", "memory", "account").forEach { route ->
                     NavigationBarItem(
                         selected = currentRoute == route,
                         onClick = {
