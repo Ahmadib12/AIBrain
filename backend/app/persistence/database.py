@@ -4481,6 +4481,14 @@ created_at TEXT NOT NULL,
                 );
                 CREATE INDEX idx_automation_step_leases_expiry
                     ON automation_step_execution_leases(lease_until);
+                CREATE TRIGGER validate_automation_step_lease_owner
+                BEFORE INSERT ON automation_step_execution_leases
+                WHEN NOT EXISTS (
+                    SELECT 1 FROM automation_run_steps s
+                    WHERE s.user_id=NEW.user_id AND s.run_id=NEW.run_id
+                      AND s.node_id=NEW.node_id
+                )
+                BEGIN SELECT RAISE(ABORT,'automation step lease owner does not match step owner'); END;
                 CREATE TRIGGER prevent_automation_step_lease_identity_mutation
                 BEFORE UPDATE OF user_id,run_id,node_id ON automation_step_execution_leases
                 BEGIN SELECT RAISE(ABORT,'automation execution lease identity is immutable'); END;
