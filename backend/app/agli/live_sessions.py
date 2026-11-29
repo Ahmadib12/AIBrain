@@ -235,6 +235,54 @@ class LiveTranslationTransportCoordinator(Protocol):
     ) -> dict: ...
 
 
+class AsyncLiveTranslationTransportCoordinator(Protocol):
+    """Awaitable transport boundary for local and distributed WebSocket adapters."""
+
+    async def attach_transport(self, user_id: str, session_id: UUID) -> LiveTransportAttachment: ...
+    async def detach_transport(self, user_id: str, session_id: UUID, connection_token: str) -> None: ...
+    async def accept_client_sequence(self, user_id: str, session_id: UUID, sequence: int, connection_token: str) -> int: ...
+    async def begin_utterance(self, user_id: str, session_id: UUID, connection_token: str) -> None: ...
+    async def register_pipeline_task(self, user_id: str, session_id: UUID, connection_token: str) -> asyncio.Task: ...
+    async def unregister_pipeline_task(self, user_id: str, session_id: UUID, task: asyncio.Task) -> None: ...
+    async def publish_to_peer(self, user_id: str, session_id: UUID, event: dict, connection_token: str) -> None: ...
+    async def next_server_sequence(self, user_id: str, session_id: UUID, connection_token: str) -> int: ...
+    async def receive_event(self, user_id: str, session_id: UUID, connection_token: str, timeout: float) -> dict: ...
+
+
+class InMemoryAsyncLiveTranslationTransportAdapter:
+    """Async facade preserving the in-memory manager's existing semantics."""
+
+    def __init__(self, manager: LiveTranslationTransportCoordinator) -> None:
+        self._manager = manager
+
+    async def attach_transport(self, user_id: str, session_id: UUID) -> LiveTransportAttachment:
+        return self._manager.attach_transport(user_id, session_id)
+
+    async def detach_transport(self, user_id: str, session_id: UUID, connection_token: str) -> None:
+        self._manager.detach_transport(user_id, session_id, connection_token)
+
+    async def accept_client_sequence(self, user_id: str, session_id: UUID, sequence: int, connection_token: str) -> int:
+        return self._manager.accept_client_sequence(user_id, session_id, sequence, connection_token)
+
+    async def begin_utterance(self, user_id: str, session_id: UUID, connection_token: str) -> None:
+        self._manager.begin_utterance(user_id, session_id, connection_token)
+
+    async def register_pipeline_task(self, user_id: str, session_id: UUID, connection_token: str) -> asyncio.Task:
+        return self._manager.register_pipeline_task(user_id, session_id, connection_token)
+
+    async def unregister_pipeline_task(self, user_id: str, session_id: UUID, task: asyncio.Task) -> None:
+        self._manager.unregister_pipeline_task(user_id, session_id, task)
+
+    async def publish_to_peer(self, user_id: str, session_id: UUID, event: dict, connection_token: str) -> None:
+        await self._manager.publish_to_peer(user_id, session_id, event, connection_token)
+
+    async def next_server_sequence(self, user_id: str, session_id: UUID, connection_token: str) -> int:
+        return self._manager.next_server_sequence(user_id, session_id, connection_token)
+
+    async def receive_event(self, user_id: str, session_id: UUID, connection_token: str, timeout: float) -> dict:
+        return await self._manager.receive_event(user_id, session_id, connection_token, timeout)
+
+
 class AsyncLiveTranslationLifecycleStore(Protocol):
     """Async lifecycle API shared by local and remote persistence adapters."""
 
