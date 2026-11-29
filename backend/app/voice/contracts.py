@@ -100,6 +100,7 @@ class VoiceProviderCapabilities(BaseModel):
     local_processing: bool = False
     supported_languages: tuple[str, ...] = Field(default_factory=tuple, max_length=100)
     supported_audio_formats: tuple[str, ...] = Field(default=("pcm_s16le_16000_mono",), max_length=16)
+    supported_output_audio_formats: tuple[str, ...] = Field(default=("pcm_s16le_24000_mono",), max_length=16)
 
     @field_validator("provider_id")
     @classmethod
@@ -114,4 +115,12 @@ class VoiceProviderCapabilities(BaseModel):
         allowed = {"pcm_s16le_16000_mono"}
         if len(set(value)) != len(value) or any(item not in allowed for item in value):
             raise ValueError("Unsupported or duplicate voice audio format")
+        return value
+
+    @field_validator("supported_output_audio_formats")
+    @classmethod
+    def validate_output_audio_formats(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        allowed = {"pcm_s16le_24000_mono"}
+        if len(set(value)) != len(value) or any(item not in allowed for item in value):
+            raise ValueError("Unsupported or duplicate voice output audio format")
         return value
