@@ -853,6 +853,10 @@ private fun AccountScreen(
     var showClearHistoryDialog by remember { mutableStateOf(false) }
     var passkeyPassword by remember { mutableStateOf("") }
     var passkeys by remember { mutableStateOf(listOf<Map<String, kotlinx.serialization.json.JsonElement>>()) }
+    var devices by remember { mutableStateOf(listOf<kotlinx.serialization.json.JsonObject>()) }
+    var deviceSetupBusy by remember { mutableStateOf(false) }
+    var deviceNotice by remember { mutableStateOf<String?>(null) }
+    var pendingDeviceRevoke by remember { mutableStateOf<String?>(null) }
     var pendingPasskeyRevoke by remember { mutableStateOf<String?>(null) }
     var registeringPasskey by remember { mutableStateOf(false) }
     var passkeyNotice by remember { mutableStateOf<String?>(null) }
@@ -860,6 +864,8 @@ private fun AccountScreen(
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val deviceSigningKeyStore = remember(context) { com.aibrain.data.AutomationDeviceSigningKeyStore(context) }
+    val encryptionKeyStore = remember(context) { com.aibrain.data.AutomationEncryptionKeyStore(context) }
 
     fun displayValue(
         item: Map<String, kotlinx.serialization.json.JsonElement>,
@@ -875,6 +881,7 @@ private fun AccountScreen(
                 sessions = repository.sessions()
                 events = repository.sessionSecurityEvents()
                 passkeys = repository.passkeys()
+                devices = repository.ownedDevices()
                 error = null
             } catch (failure: Exception) {
                 if (failure is CancellationException) throw failure
@@ -907,6 +914,49 @@ private fun AccountScreen(
             } finally {
                 pendingRevoke = null
             }
+        }
+    }
+
+    fun setupSecureDeviceSync() {
+        if (deviceSetupBusy) return
+        deviceSetupBusy = true
+        scope.launch {
+            try {
+                val deviceId = repository.enrollAndroidDevice(
+                    signingKeyStore, "android", com.aibrain.BuildConfig.VERSION_NAME,
+                    "AIBrain Android",
+                )
+                val account = repository.accountProfile()
+                val ownerId = account["user"]?.jsonObject?.get("id")?.toString()?.trim('"')
+                    ?: error("Account identity is unavailable")
+                repository.registerLocalAutomationEncryptionKey(
+                    ownerId, deviceId, encryptionKeyStore, deviceSigningKeyStore::sign,
+                )
+                devices = repository.ownedDevices()
+                deviceNotice = "This Android device is enrolled and its encryption key is registered."
+                error = null
+            } catch (failure: Exception) {
+                if (failure is CancellationException) throw failure
+                if (repository.handleUnauthorizedIfNeeded(failure)) onUnauthorized()
+                else error = "Secure device setup failed. Check the connection and retry."
+            } finally {
+                deviceSetupBusy = false
+            }
+        }
+    }
+
+    fun revokeDevice(deviceId: String) {
+        scope.launch {
+            try {
+                repository.revokeOwnedDevice(deviceId)
+                devices = repository.ownedDevices()
+                deviceNotice = "Device access revoked. Its server access is now blocked."
+                if (deviceSigningKeyStore.deviceId() == deviceId) onUnauthorized()
+            } catch (failure: Exception) {
+                if (failure is CancellationException) throw failure
+                if (repository.handleUnauthorizedIfNeeded(failure)) onUnauthorized()
+                else error = "Could not revoke this device"
+            } finally { pendingDeviceRevoke = null }
         }
     }
 
@@ -968,6 +1018,20 @@ private fun AccountScreen(
                     Text("Cancel")
                 }
             },
+        )
+    }
+
+    if (pendingDeviceRevoke != null) {
+        AlertDialog(
+            onDismissRequest = { pendingDeviceRevoke = null },
+            title = { Text("Revoke this device?") },
+            text = { Text("The device will lose access to encrypted sync and its device-bound sessions. Keys or plaintext already copied to it cannot be remotely erased.") },
+            confirmButton = {
+                TextButton(onClick = { pendingDeviceRevoke?.let(::revokeDevice) }) {
+                    Text("Revoke device")
+                }
+            },
+            dismissButton = { TextButton(onClick = { pendingDeviceRevoke = null }) { Text("Cancel") } },
         )
     }
 
@@ -1082,6 +1146,31 @@ private fun AccountScreen(
             Text("Clear local conversation history")
         }
         LazyColumn(modifier = Modifier.weight(1f)) {
+            item {
+                Text("Secure cross-device access")
+                Text("Enroll this installation with a device-bound Ed25519 identity and register its X25519 encryption key.")
+                Button(enabled = !deviceSetupBusy, onClick = ::setupSecureDeviceSync) {
+                    Text(if (deviceSetupBusy) "Setting up secure device..." else "Set up this device")
+                }
+                deviceNotice?.let { Text(it) }
+            }
+            item { Text("Enrolled devices") }
+            items(devices, key = { it["device_id"]?.toString() ?: it.hashCode().toString() }) { device ->
+                val deviceId = device["device_id"]?.toString()?.trim('"') ?: ""
+                val status = device["status"]?.toString()?.trim('"') ?: "unknown"
+                Card(modifier = Modifier.fillMaxWidth().padding(8.dp)) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text(device["display_name"]?.toString()?.trim('"') ?: "Device")
+                        Text("Platform: ${device["platform"]?.toString()?.trim('"') ?: "unknown"}")
+                        Text("Status: $status")
+                        if (status == "active" && deviceId.isNotBlank()) {
+                            TextButton(onClick = { pendingDeviceRevoke = deviceId }) {
+                                Text("Revoke device")
+                            }
+                        }
+                    }
+                }
+            }
             item { Text("Passkeys") }
             items(passkeys, key = { displayValue(it, "id") }) { passkey ->
                 val recordId = displayValue(passkey, "id")
