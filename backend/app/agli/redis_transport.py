@@ -652,20 +652,36 @@ class RedisAGLICancellationHub:
         try:
             await pubsub.subscribe(channel)
             while not stop.is_set():
-                status = await self._store._redis.hget(
-                    self._store._state_key(session_id), "status"
+                state_key = self._store._state_key(session_id)
+                status, expires_at = await self._store._redis.hmget(
+                    state_key, "status", "expires_at_ms"
                 )
-                if status is None or self._store._text(status) != "active":
+                server_seconds, server_microseconds = await self._store._redis.time()
+                server_now_ms = int(server_seconds) * 1000 + int(server_microseconds) // 1000
+                if (
+                    status is None
+                    or self._store._text(status) != "active"
+                    or expires_at is None
+                    or int(self._store._text(expires_at)) <= server_now_ms
+                ):
                     await self.cancel_session_tasks(session_id)
                     return
                 message = await pubsub.get_message(
                     ignore_subscribe_messages=True, timeout=1.0
                 )
                 if message is not None:
-                    status = await self._store._redis.hget(
-                        self._store._state_key(session_id), "status"
+                    state_key = self._store._state_key(session_id)
+                    status, expires_at = await self._store._redis.hmget(
+                        state_key, "status", "expires_at_ms"
                     )
-                    if status is None or self._store._text(status) != "active":
+                    server_seconds, server_microseconds = await self._store._redis.time()
+                    server_now_ms = int(server_seconds) * 1000 + int(server_microseconds) // 1000
+                    if (
+                        status is None
+                        or self._store._text(status) != "active"
+                        or expires_at is None
+                        or int(self._store._text(expires_at)) <= server_now_ms
+                    ):
                         await self.cancel_session_tasks(session_id)
                         return
         except RedisError:
