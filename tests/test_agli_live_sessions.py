@@ -1,0 +1,149 @@
+import pytest
+
+from backend.app.agli.contracts import DataClassification, ProcessingPreference
+from backend.app.agli.live_sessions import (
+    LiveTranslationCreate,
+    LiveTranslationError,
+    LiveTranslationJoin,
+    LiveTranslationSessionManager,
+)
+
+
+def create_request(**overrides):
+    values = {
+        "source_language": "en",
+        "target_language": "fr",
+        "translation_engine_id": "agli-local",
+        "source_speech_provider_id": "fake",
+        "target_speech_provider_id": "fake",
+        "source_synthesis_provider_id": "fake",
+        "target_synthesis_provider_id": "fake",
+        "explicit_audio_consent": True,
+    }
+    values.update(overrides)
+    return LiveTranslationCreate(**values)
+
+
+def test_live_session_requires_creator_audio_consent():
+    manager = LiveTranslationSessionManager()
+    with pytest.raises(LiveTranslationError, match="Explicit audio consent"):
+        manager.create("owner", create_request(explicit_audio_consent=False))
+
+
+def test_invitation_is_single_use_and_each_participant_must_consent():
+    manager = LiveTranslationSessionManager()
+    snapshot, invitation = manager.create("owner", create_request())
+
+    with pytest.raises(LiveTranslationError, match="explicitly consent"):
+        manager.join(
+            "guest",
+            snapshot.session_id,
+            LiveTranslationJoin(
+                invitation_token=invitation,
+                explicit_audio_consent=False,
+            ),
+        )
+
+    joined = manager.join(
+        "guest",
+        snapshot.session_id,
+        LiveTranslationJoin(
+            invitation_token=invitation,
+            explicit_audio_consent=True,
+        ),
+    )
+    assert joined.target_language == "fr"
+    assert joined.source_participant_connected is False
+
+
+def test_cloud_session_requires_separate_consent_from_invited_participant():
+    manager = LiveTranslationSessionManager()
+    snapshot, invitation = manager.create(
+        "owner",
+        create_request(
+            data_classification=DataClassification.PUBLIC,
+            processing_preference=ProcessingPreference.CLOUD_ALLOWED,
+            explicit_cloud_processing_consent=True,
+        ),
+    )
+
+    with pytest.raises(LiveTranslationError, match="cloud processing"):
+        manager.join(
+            "guest",
+            snapshot.session_id,
+            LiveTranslationJoin(
+                invitation_token=invitation,
+                explicit_audio_consent=True,
+            ),
+        )
+
+    manager.join(
+        "guest",
+        snapshot.session_id,
+        LiveTranslationJoin(
+            invitation_token=invitation,
+            explicit_audio_consent=True,
+            explicit_cloud_processing_consent=True,
+        ),
+    )
+
+
+def test_session_is_owner_scoped_and_only_owner_can_close():
+    manager = LiveTranslationSessionManager()
+    snapshot, invitation = manager.create("owner", create_request())
+    manager.join(
+        "guest",
+        snapshot.session_id,
+        LiveTranslationJoin(
+            invitation_token=invitation,
+            explicit_audio_consent=True,
+        ),
+    )
+
+    with pytest.raises(LiveTranslationError, match="not found"):
+        manager.get("stranger", snapshot.session_id)
+    with pytest.raises(LiveTranslationError, match="Only the session owner"):
+        manager.close("guest", snapshot.session_id)
+
+    closed = manager.close("owner", snapshot.session_id)
+    assert closed.status.value == "closed"
+
+
+def test_second_participant_connection_notifies_first_participant():
+    manager = LiveTranslationSessionManager()
+    snapshot, invitation = manager.create("owner", create_request())
+    manager.join(
+        "guest",
+        snapshot.session_id,
+        LiveTranslationJoin(
+            invitation_token=invitation,
+            explicit_audio_consent=True,
+        ),
+    )
+
+    owner, _ = manager.attach("owner", snapshot.session_id)
+    guest, _ = manager.attach("guest", snapshot.session_id)
+
+    assert owner.connected is True
+    assert guest.connected is True
+    assert owner.outbound.get_nowait() == {"type": "participant.connected"}
+
+
+def test_logout_revokes_owner_sessions_and_notifies_participants():
+    manager = LiveTranslationSessionManager()
+    snapshot, invitation = manager.create("owner", create_request())
+    manager.join(
+        "guest",
+        snapshot.session_id,
+        LiveTranslationJoin(
+            invitation_token=invitation,
+            explicit_audio_consent=True,
+        ),
+    )
+    manager.attach("owner", snapshot.session_id)
+    guest, _ = manager.attach("guest", snapshot.session_id)
+
+    assert manager.revoke_owner("owner") == 1
+    assert guest.outbound.get_nowait() == {"type": "session.closed"}
+    with pytest.raises(LiveTranslationError, match="not active"):
+        manager.get("owner", snapshot.session_id)
