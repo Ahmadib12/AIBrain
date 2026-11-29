@@ -292,10 +292,12 @@ class DesktopLiveTranslationTransport(
                         webSocket.request(1)
                         return CompletableFuture.completedFuture(null)
                     }
+                    if (type == "ready" || type == "waiting") {
+                        event?.get("next_client_sequence")?.jsonPrimitive?.contentOrNull?.toLongOrNull()?.let(clientSequence::set)
+                        event?.get("next_server_event_sequence")?.jsonPrimitive?.contentOrNull?.toLongOrNull()?.let(serverSequence::set)
+                    }
                     when (type) {
                         "ready", "participant.connected" -> {
-                            event["next_client_sequence"]?.jsonPrimitive?.contentOrNull?.toLongOrNull()?.let(clientSequence::set)
-                            event["next_server_event_sequence"]?.jsonPrimitive?.contentOrNull?.toLongOrNull()?.let(serverSequence::set)
                             ready.set(true)
                             onStatus("Connected — hold a conversation using Push to talk")
                         }
