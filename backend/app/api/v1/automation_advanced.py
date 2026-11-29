@@ -77,6 +77,22 @@ class EncryptedSyncRequest(BaseModel):
     ciphertext_sha256: str = Field(min_length=64, max_length=64)
 
 
+class KeyRecoveryBackupRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    device_id: str = Field(min_length=1, max_length=64)
+    kdf_id: Literal["argon2id-v1"]
+    salt_b64: str = Field(min_length=16, max_length=64)
+    nonce_b64: str = Field(min_length=16, max_length=32)
+    ciphertext_b64: str = Field(min_length=32, max_length=350000)
+    ciphertext_sha256: str = Field(min_length=64, max_length=64)
+
+
+class KeyRotationIntentRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    device_id: str = Field(min_length=1, max_length=64)
+    from_epoch: int = Field(ge=0)
+
+
 def _repo():
     return get_app_state().automation_advanced
 
@@ -361,6 +377,66 @@ async def read_sync_key_envelopes(device_id: str, collection: str,
         raise HTTPException(status_code=403, detail=str(exc)) from None
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
+
+
+@router.post("/sync/key-rotation/{collection}", status_code=201)
+async def create_key_rotation_intent(
+    collection: str, request: KeyRotationIntentRequest,
+    user: dict = Depends(get_current_user),
+) -> dict:
+    try:
+        return _repo().create_key_rotation_intent(
+            user["id"], device_id=request.device_id,
+            collection=collection, from_epoch=request.from_epoch,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from None
+    except sqlite3.IntegrityError:
+        raise HTTPException(status_code=409, detail="A rotation is already in progress") from None
+
+
+@router.get("/sync/key-rotation/{collection}")
+async def get_key_rotation_intent(
+    collection: str, user: dict = Depends(get_current_user),
+) -> dict:
+    try:
+        return _repo().get_key_rotation_intent(user["id"], collection=collection)
+    except LookupError:
+        raise HTTPException(status_code=404, detail="Key rotation intent not found") from None
+
+
+@router.put("/sync/recovery-backup", status_code=201)
+async def store_key_recovery_backup(
+    request: KeyRecoveryBackupRequest, user: dict = Depends(get_current_user),
+) -> dict:
+    try:
+        return _repo().store_key_recovery_backup(
+            user["id"], device_id=request.device_id, kdf_id=request.kdf_id,
+            salt_b64=request.salt_b64, nonce_b64=request.nonce_b64,
+            ciphertext_b64=request.ciphertext_b64,
+            ciphertext_sha256=request.ciphertext_sha256,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from None
+
+
+@router.get("/sync/recovery-backups")
+async def list_key_recovery_backups(user: dict = Depends(get_current_user)) -> dict:
+    return _repo().list_key_recovery_backups(user["id"])
+
+
+@router.get("/sync/recovery-backups/{backup_version}")
+async def get_key_recovery_backup(
+    backup_version: int, user: dict = Depends(get_current_user),
+) -> dict:
+    try:
+        return _repo().get_key_recovery_backup(user["id"], backup_version=backup_version)
+    except LookupError:
+        raise HTTPException(status_code=404, detail="Recovery backup not found") from None
 
 
 @router.get("/sync/key-rotation/{collection}/{epoch}")
