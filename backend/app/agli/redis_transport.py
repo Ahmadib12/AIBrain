@@ -945,6 +945,19 @@ class RedisAGLIWebSocketPeerConnection:
         connection._renew_task = asyncio.create_task(connection._renew_loop())
         return connection
 
+    @classmethod
+    async def open_for_participant(
+        cls,
+        store: RedisAGLILeaseStore,
+        lifecycle: RedisLiveTranslationLifecycleAdapter,
+        session_id: UUID,
+        user_id: str,
+        fencing_token: str,
+    ) -> "RedisAGLIWebSocketPeerConnection":
+        """Resolve the peer from authenticated lifecycle membership, never caller input."""
+        peer_id = await lifecycle.peer_identity(user_id, session_id)
+        return await cls.open(store, session_id, user_id, peer_id, fencing_token)
+
     async def _renew_loop(self) -> None:
         interval = max(0.25, self._store._lease_ttl_ms / 3000)
         try:
