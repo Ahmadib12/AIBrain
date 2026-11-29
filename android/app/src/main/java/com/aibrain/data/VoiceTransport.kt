@@ -2,10 +2,14 @@ package com.aibrain.data
 
 import android.media.AudioFormat
 import android.media.AudioRecord
+import android.media.AudioTrack
+import android.media.AudioManager
 import android.media.MediaRecorder
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -25,6 +29,7 @@ class VoiceTransport(
     baseUrl: String,
     private val token: String,
     private val speechProviderId: String,
+    private val speechOutputProviderId: String? = null,
     private val onStatus: (String) -> Unit,
     private val onTranscript: (String) -> Unit,
     private val onResponse: (String) -> Unit,
@@ -38,6 +43,7 @@ class VoiceTransport(
     @Volatile private var recorder: AudioRecord? = null
     @Volatile private var captureThread: Thread? = null
     @Volatile private var sessionId: String? = null
+    @Volatile private var audioTrack: AudioTrack? = null
 
     fun start() {
         require(token.isNotBlank()) { "An authenticated session is required" }
@@ -74,9 +80,13 @@ class VoiceTransport(
                 .build()
             socket = client.newWebSocket(request, object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: okhttp3.Response) {
-                    webSocket.send(
-                        """{"type":"start","speech_provider_id":"$speechProviderId","audio_format":"pcm_s16le_16000_mono"}""",
-                    )
+                    val startPayload = buildJsonObject {
+                        put("type", "start")
+                        put("speech_provider_id", speechProviderId)
+                        put("audio_format", "pcm_s16le_16000_mono")
+                        speechOutputProviderId?.let { put("speech_output_provider_id", it) }
+                    }
+                    webSocket.send(startPayload.toString())
                     onStatus("Connected; waiting for voice server")
                 }
 
@@ -91,6 +101,7 @@ class VoiceTransport(
                         "error" -> onError("The voice turn was rejected by the server")
                         "turn.end" -> {
                             stopCapture()
+                            stopPlayback()
                             socket = null
                             sessionId = null
                             onStatus("Voice turn complete")
@@ -100,11 +111,26 @@ class VoiceTransport(
                 }
 
                 override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-                    // TTS playback is not enabled until output format negotiation is implemented.
+                    try {
+                        var output = audioTrack
+                        if (output == null) {
+                            val minimum = AudioTrack.getMinBufferSize(24_000, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+                            check(minimum > 0) { "Audio output is unavailable" }
+                            output = AudioTrack(AudioManager.STREAM_MUSIC, 24_000, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minimum * 2, 8192), AudioTrack.MODE_STREAM)
+                            output.play()
+                            audioTrack = output
+                        }
+                        val chunk = bytes.toByteArray()
+                        output.write(chunk, 0, chunk.size, AudioTrack.WRITE_BLOCKING)
+                    } catch (failure: Throwable) {
+                        onError("Could not play the assistant voice response")
+                        stopPlayback()
+                    }
                 }
 
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: okhttp3.Response?) {
                     stopCapture()
+                    stopPlayback()
                     sessionId?.let(::closeRemoteSession)
                     sessionId = null
                     socket = null
@@ -134,6 +160,7 @@ class VoiceTransport(
     fun cancel() {
         stopped.set(true)
         stopCapture()
+        stopPlayback()
         socket?.close(1000, "User cancelled")
         val activeSessionId = sessionId
         if (activeSessionId != null) {
@@ -208,6 +235,12 @@ class VoiceTransport(
         }
     }
 
+    private fun stopPlayback() {
+        val output = audioTrack
+        audioTrack = null
+        runCatching { output?.stop() }
+        runCatching { output?.release() }
+    }
     private fun closeRemoteSession(id: String) {
         runCatching {
             val request = Request.Builder()
