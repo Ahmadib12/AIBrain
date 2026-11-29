@@ -799,6 +799,37 @@ class AIBrainRepository(
         return authenticated { token -> api.syncAutomationState(authorization(token), request) }
     }
 
+    data class AutomationSyncConflictSnapshot(
+        val version: Long,
+        val encryptionEpoch: Long,
+        val plaintext: ByteArray,
+    )
+
+    /**
+     * Fetches and decrypts the remote side of a version conflict for explicit
+     * owner review. This method never merges or overwrites either side.
+     */
+    suspend fun loadAutomationSyncConflictForReview(
+        ownerId: String,
+        deviceId: String,
+        collection: String,
+        collectionKey: ByteArray,
+    ): AutomationSyncConflictSnapshot {
+        val remote = readAutomationState(deviceId, collection)
+        val version = remote["version"]?.toString()?.toLongOrNull()
+            ?: throw IllegalStateException("Remote sync version is missing")
+        val epoch = remote["encryption_epoch"]?.toString()?.toLongOrNull()
+            ?: throw IllegalStateException("Remote sync epoch is missing")
+        val ciphertext = remote["ciphertext_b64"]?.toString()?.trim('"')
+            ?: throw IllegalStateException("Remote encrypted collection is unavailable")
+        val digest = remote["ciphertext_sha256"]?.toString()?.trim('"')
+            ?: throw IllegalStateException("Remote ciphertext digest is missing")
+        val plaintext = decryptAutomationSyncState(
+            ciphertext, digest, ownerId, deviceId, collection, epoch, collectionKey,
+        )
+        return AutomationSyncConflictSnapshot(version, epoch, plaintext)
+    }
+
     suspend fun readAutomationState(
         deviceId: String, collection: String,
     ): kotlinx.serialization.json.JsonObject {
