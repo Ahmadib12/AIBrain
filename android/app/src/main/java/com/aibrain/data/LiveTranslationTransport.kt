@@ -195,13 +195,13 @@ class LiveTranslationTransport(
         val active = recorder
         recorder = null
         runCatching { active?.stop() }
-        active?.release()
         val thread = captureThread
         captureThread = null
         thread?.interrupt()
         if (thread != null && thread !== Thread.currentThread()) {
-            runCatching { thread.join(1_000) }
+            runCatching { thread.join(5_000) }
         }
+        active?.release()
     }
 
     private fun playAudio(bytes: ByteArray) {
