@@ -279,6 +279,47 @@ interface AIBrainApi {
         @Body request: AutomationTriggerEventRequest,
     ): JsonObject
 
+    @POST("/api/v1/devices")
+    suspend fun enrollDevice(
+        @Header("Authorization") authorization: String,
+        @Body request: AutomationDeviceRegistrationRequest,
+    ): JsonObject
+
+    @PUT("/api/v1/devices/{deviceId}/key")
+    suspend fun registerDevicePublicKey(
+        @Header("Authorization") authorization: String,
+        @Path("deviceId") deviceId: String,
+        @Body request: AutomationDevicePublicKeyRequest,
+    )
+
+    @POST("/api/v1/devices/{deviceId}/challenge")
+    suspend fun deviceEnrollmentChallenge(
+        @Header("Authorization") authorization: String,
+        @Path("deviceId") deviceId: String,
+    ): JsonObject
+
+    @POST("/api/v1/devices/{deviceId}/verify")
+    suspend fun verifyDeviceEnrollment(
+        @Header("Authorization") authorization: String,
+        @Path("deviceId") deviceId: String,
+        @Query("challenge_id") challengeId: String,
+        @Body request: AutomationDeviceProofRequest,
+    )
+
+    @POST("/api/v1/devices/{deviceId}/session/challenge")
+    suspend fun deviceSessionChallenge(
+        @Header("Authorization") authorization: String,
+        @Path("deviceId") deviceId: String,
+    ): JsonObject
+
+    @POST("/api/v1/devices/{deviceId}/session/verify")
+    suspend fun verifyDeviceSession(
+        @Header("Authorization") authorization: String,
+        @Path("deviceId") deviceId: String,
+        @Query("challenge_id") challengeId: String,
+        @Body request: AutomationDeviceProofRequest,
+    ): JsonObject
+
     @GET("/api/v1/devices")
     suspend fun ownedDevices(
         @Header("Authorization") authorization: String,
