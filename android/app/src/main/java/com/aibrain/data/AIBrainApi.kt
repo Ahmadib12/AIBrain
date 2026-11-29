@@ -236,6 +236,43 @@ interface AIBrainApi {
         @Header("Authorization") authorization: String,
         @Path("memoryId") memoryId: String,
     ): Map<String, JsonElement>
+    @GET("/api/v1/automation/workflows")
+    suspend fun listAutomationWorkflows(
+        @Header("Authorization") authorization: String,
+    ): JsonObject
+
+    @GET("/api/v1/automation/runs")
+    suspend fun listAutomationRuns(
+        @Header("Authorization") authorization: String,
+        @Query("status") status: String? = null,
+    ): JsonObject
+
+    @POST("/api/v1/automation/workflows/{workflowId}/activate")
+    suspend fun activateAutomationWorkflow(
+        @Header("Authorization") authorization: String,
+        @Path("workflowId") workflowId: String,
+        @Body request: AutomationActivationRequest,
+    ): JsonObject
+
+    @POST("/api/v1/automation/workflows/{workflowId}/pause")
+    suspend fun pauseAutomationWorkflow(
+        @Header("Authorization") authorization: String,
+        @Path("workflowId") workflowId: String,
+    ): JsonObject
+
+    @POST("/api/v1/automation/workflows/{workflowId}/archive")
+    suspend fun archiveAutomationWorkflow(
+        @Header("Authorization") authorization: String,
+        @Path("workflowId") workflowId: String,
+    ): JsonObject
+
+    @POST("/api/v1/automation/runs/{runId}/review")
+    suspend fun reviewAutomationRun(
+        @Header("Authorization") authorization: String,
+        @Path("runId") runId: String,
+        @Body request: AutomationReviewRequest,
+    ): JsonObject
+
     @POST("/api/v1/automation/graphs/workflows")
     suspend fun createAutomationGraphWorkflow(
         @Header("Authorization") authorization: String,
