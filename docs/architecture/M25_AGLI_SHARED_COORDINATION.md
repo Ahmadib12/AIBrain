@@ -126,7 +126,14 @@ Every successful Redis terminal transition (`owner_close`, `participant_leave`, 
 
 `RedisAGLICancellationHub` tracks provider tasks local to one worker and subscribes while that worker hosts a session. It subscribes before checking the authoritative session status, so a transition immediately before subscription is still observed. It checks both status and absolute expiry using Redis server time, and cancels local provider tasks if the session is missing, terminal, expired, or shared coordination fails. A worker that misses a Pub/Sub notification will detect the terminal state on the next bounded poll. The WebSocket route can include this watcher when a hub is injected into AppState and registers its current utterance task with the hub.
 
-The mechanism is implemented but not yet composed: AppState does not create the Redis hub, the Redis lifecycle adapter is not selected, and no worker startup/shutdown supervisor owns watcher lifetimes. Provider task cancellation is therefore not yet active across deployed workers. WebSocket route integration, bounded worker-local queues, reconnect behavior, shared transport composition, and two-process acceptance evidence remain required before multi-worker support.
+The Redis hub is composed by AppState in explicit Redis mode, and each active WebSocket starts a bounded per-session watcher. Provider tasks remain worker-local: if a worker process crashes, its operating system terminates those tasks; the participant lease then expires in Redis. The surviving participant detects the expired peer lease from the authoritative lifecycle snapshot and receives a sequenced `peer.disconnected` event. After a successful peer reattachment, the state transition is reported as `peer.connected`. This is crash detection and safe status notification, not provider-task migration or session continuation on the crashed worker.
+
+### 6.5.1 Worker crash and peer lease recovery
+
+- Every attached participant renews a Redis lease independently of the WebSocket request task. If a worker process exits, its local provider tasks and WebSocket terminate with the process; the lease stops renewing and expires within the configured bounded lease window.
+- The surviving WebSocket polls the authoritative lifecycle snapshot on a short bounded receive timeout. It emits a sequenced `peer.disconnected` event when the other participant's lease expires and `peer.connected` after a new attachment is established.
+- A disconnected participant's in-flight utterance is not migrated, replayed, or resumed. The surviving client must wait for a fresh peer attachment and submit a new utterance. Shared sequence cursors remain authoritative; ambiguous unacknowledged delivery closes the session.
+- This does not provide transparent failover of provider execution. It provides bounded detection and safe interruption. Real process-kill, lease-expiry, reconnect, and two-worker behavior remain acceptance items for the deferred verification phase.
 
 ### 6.6 Awaitable WebSocket transport boundary
 
