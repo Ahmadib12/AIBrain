@@ -78,4 +78,13 @@ jobs:
           pytest -q tests/test_security_recovery_abuse_redis_integration.py
 
       - name: Run complete test suite
-        run: pytest -q
+        run: pytest -q --tb=line --junitxml=pytest-results.xml
+
+      - name: Upload Python test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pytest-results-python-${{ matrix.python-version }}
+          path: pytest-results.xml
+          if-no-files-found: ignore
+          retention-days: 7
