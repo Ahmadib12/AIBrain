@@ -184,12 +184,15 @@ object AutomationKeyEnvelopeCrypto {
         collection: String,
         epoch: Long,
     ): ByteArray {
-        val canonical = "{\"collection\":\"${jsonEscape(collection)}\","
-            + "\"epoch\":$epoch,"
-            + "\"owner_id\":\"${jsonEscape(ownerId)}\","
-            + "\"recipient_device_id\":\"${jsonEscape(recipientDeviceId)}\","
-            + "\"sender_device_id\":\"${jsonEscape(senderDeviceId)}\","
-            + "\"version\":$FORMAT_VERSION}"
+        val canonical = buildString {
+            append("{\"collection\":\"${jsonEscape(collection)}\",")
+            append("\"epoch\":${epoch},")
+            append("\"owner_id\":\"${jsonEscape(ownerId)}\",")
+            append("\"recipient_device_id\":\"${jsonEscape(recipientDeviceId)}\",")
+            append("\"sender_device_id\":\"${jsonEscape(senderDeviceId)}\",")
+            append("\"version\":${FORMAT_VERSION}")
+            append("}")
+        }
         return canonical.toByteArray(StandardCharsets.UTF_8)
     }
 

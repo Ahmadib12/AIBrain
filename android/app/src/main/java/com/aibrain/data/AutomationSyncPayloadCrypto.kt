@@ -137,10 +137,13 @@ object AutomationSyncPayloadCrypto {
         collection: String,
         epoch: Long,
     ): ByteArray {
-        val canonical = "{\"collection\":\"${escape(collection)}\","
-            + "\"encryption_epoch\":$epoch,"
-            + "\"owner_id\":\"${escape(ownerId)}\","
-            + "\"version\":$FORMAT_VERSION}"
+        val canonical = buildString {
+            append("{\"collection\":\"${escape(collection)}\",")
+            append("\"encryption_epoch\":${epoch},")
+            append("\"owner_id\":\"${escape(ownerId)}\",")
+            append("\"version\":${FORMAT_VERSION}")
+            append("}")
+        }
         return canonical.toByteArray(StandardCharsets.UTF_8)
     }
 

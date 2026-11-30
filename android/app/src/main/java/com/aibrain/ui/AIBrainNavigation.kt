@@ -77,6 +77,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 
 @Composable
@@ -941,7 +942,7 @@ private fun AccountScreen(
         scope.launch {
             try {
                 val deviceId = repository.enrollAndroidDevice(
-                    signingKeyStore, "android", com.aibrain.BuildConfig.VERSION_NAME,
+                    deviceSigningKeyStore, "android", com.aibrain.BuildConfig.VERSION_NAME,
                     "AIBrain Android",
                 )
                 val account = repository.accountProfile()

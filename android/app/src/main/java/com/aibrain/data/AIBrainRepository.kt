@@ -1199,7 +1199,7 @@ class AIBrainRepository(
             val plaintext = decryptAutomationSyncState(
                 ciphertext, digest, ownerId, deviceId, collection, epoch, loadedKey,
             )
-            AutomationSyncConflictSnapshot(version, epoch, plaintext)
+            return AutomationSyncConflictSnapshot(version, epoch, plaintext)
         } finally { key?.fill(0) }
     }
 

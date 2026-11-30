@@ -153,11 +153,13 @@ class AutomationEncryptionKeyStore(context: Context) {
     ): ByteArray {
         require(ownerId.isNotBlank() && deviceId.isNotBlank())
         require(decode(publicKeyBase64).size == X25519_KEY_BYTES)
-        val canonical = "{\"device_id\":\"${jsonEscape(deviceId)}\","
-            + "\"owner_id\":\"${jsonEscape(ownerId)}\","
-            + "\"purpose\":\"aibrain.automation.sync.encryption-key\","
-            + "\"version\":1,"
-            + "\"x25519_public_key_b64\":\"${jsonEscape(publicKeyBase64)}\"}"
+        val canonical = buildString {
+            append("{\"device_id\":\"${jsonEscape(deviceId)}\",")
+            append("\"owner_id\":\"${jsonEscape(ownerId)}\",")
+            append("\"purpose\":\"aibrain.automation.sync.encryption-key\",")
+            append("\"version\":1,")
+            append("\"x25519_public_key_b64\":\"${jsonEscape(publicKeyBase64)}\"}")
+        }
         return canonical.toByteArray(StandardCharsets.UTF_8)
     }
 
