@@ -50,6 +50,18 @@ jobs:
             --main-jar aibrain-desktop-0.1.0.jar \
             --main-class com.aibrain.desktop.DesktopMainKt \
             --dest build/package
+      - name: Smoke launch Linux application image
+        if: runner.os == 'Linux'
+        working-directory: desktop
+        shell: bash
+        run: |
+          set +e
+          timeout 10s xvfb-run -a build/package/AIBrain/bin/AIBrain
+          status=$?
+          if [ "$status" -ne 124 ]; then
+            echo "Packaged application exited before the startup smoke timeout (status $status)"
+            exit 1
+          fi
       - name: Upload platform application image
         uses: actions/upload-artifact@v4
         with:

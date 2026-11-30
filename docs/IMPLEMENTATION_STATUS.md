@@ -86,7 +86,13 @@ This document distinguishes implemented foundations from external integrations t
   2026-11-25 with 53 targeted tests and 901 full-suite tests passing, and
   `pip check` clean. See
   `docs/security/integration-security-phases-m10-11-to-m10-14.md`.
-- Android and desktop: no application projects are present; only backend contracts can support future clients.
+- Android M21 and desktop M22 application projects are present. Android unit
+  tests and APK packaging passed in the latest observed CI run, but emulator
+  instrumentation crashed before reporting tests; M21 is not end-to-end
+  verified. Desktop CI has passed API/vault tests, compilation, and app-image
+  packaging on Ubuntu, Windows, and macOS, but runtime, accessibility, and
+  release-installer acceptance remain open. See
+  `docs/applications/ANDROID_DESKTOP_FOUNDATIONS.md` and `desktop/README.md`.
 - Multimodal: typed media and event contracts exist, but image/document processing and real-time voice are not implemented.
 - Providers: the deterministic mock provider exists; no external provider credentials or local runtime are active.
 

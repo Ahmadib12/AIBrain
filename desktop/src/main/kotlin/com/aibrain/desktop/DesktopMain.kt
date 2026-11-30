@@ -7,6 +7,7 @@ import java.awt.GridBagConstraints
 import java.awt.GridBagLayout
 import java.awt.GridLayout
 import java.awt.Insets
+import java.io.IOException
 import java.nio.file.Path
 import java.nio.file.Files
 import javax.swing.*
@@ -21,12 +22,16 @@ private class DesktopWindow : JFrame("AIBrain") {
     private val transcript = JTextArea()
     private val composer = JTextField()
     private val provider = JComboBox<String>()
+    private val cancelChatButton = JButton("Cancel").apply { isEnabled = false }
     private val status = JLabel("Not connected")
     private val vault = SecureTokenVault(Path.of(System.getProperty("user.home"), ".aibrain", "session.enc"))
     @Volatile private var api: AIBrainApiClient? = null
     @Volatile private var token: String? = null
     @Volatile private var sending = false
     @Volatile private var sessionEpoch = 0L
+    @Volatile private var chatGeneration = 0L
+    @Volatile private var chatThread: Thread? = null
+    @Volatile private var chatCancellation: ChatCancellation? = null
     // Short-lived conversation context; never persisted with the session token.
     private val conversation = mutableListOf<Pair<String, String>>()
 
@@ -50,7 +55,7 @@ private class DesktopWindow : JFrame("AIBrain") {
                     if (choice == JOptionPane.YES_OPTION) logout()
                     else {
                         sessionEpoch++
-                        sending = false
+                        stopActiveChat()
                         token = null
                         api = null
                         conversation.clear()
@@ -95,6 +100,8 @@ private class DesktopWindow : JFrame("AIBrain") {
         c.gridy++
         add(JButton("Account & sessions").apply { addActionListener { manageAccount() } }, c)
         c.gridy++
+        add(JButton("Delete account").apply { addActionListener { deleteAccount() } }, c)
+        c.gridy++
         add(JButton("Log out").apply { addActionListener { logout() } }, c)
         c.gridy++; c.weighty = 1.0; add(Box.createVerticalGlue(), c)
     }
@@ -115,7 +122,11 @@ private class DesktopWindow : JFrame("AIBrain") {
         leftActions.add(JButton("Security").apply { addActionListener { manageSecurity() } })
         controls.add(leftActions, BorderLayout.WEST)
         controls.add(composer, BorderLayout.CENTER)
-        controls.add(JButton("Send").apply { addActionListener { sendMessage() } }, BorderLayout.EAST)
+        controls.add(JPanel().apply {
+            add(cancelChatButton)
+            add(JButton("Send").apply { addActionListener { sendMessage() } })
+        }, BorderLayout.EAST)
+        cancelChatButton.addActionListener { cancelChat() }
         composer.addActionListener { sendMessage() }
         add(controls, BorderLayout.SOUTH)
     }
@@ -154,6 +165,7 @@ private class DesktopWindow : JFrame("AIBrain") {
                         return@invokeLater
                     }
                     sessionEpoch++
+                    stopActiveChat()
                     api = client; token = newToken; status.text = "Signed in"
                     password.text = ""; vaultPassphrase.text = ""
                     loadProviders()
@@ -179,6 +191,7 @@ private class DesktopWindow : JFrame("AIBrain") {
             val saved = vault.load(vaultPassword) ?: error("No saved session exists")
             val client = AIBrainApiClient(baseUrl.text)
             sessionEpoch++
+            stopActiveChat()
             token = saved; api = client
             vaultPassphrase.text = ""
             status.text = "Saved session unlocked"
@@ -191,19 +204,20 @@ private class DesktopWindow : JFrame("AIBrain") {
         token == currentToken && sessionEpoch == epoch
 
     private fun invalidateExpiredSession(expiredToken: String, expectedEpoch: Long) {
-        if (!isCurrentSession(expiredToken, expectedEpoch)) return
-        sessionEpoch++
-        sending = false
-        token = null
-        api = null
-        runCatching { vault.clear() }
-        SwingUtilities.invokeLater {
-            if (token == null && sessionEpoch == expectedEpoch + 1) {
+        val invalidate = {
+            if (isCurrentSession(expiredToken, expectedEpoch)) {
+                sessionEpoch++
+                stopActiveChat()
+                token = null
+                api = null
+                runCatching { vault.clear() }
                 conversation.clear()
                 provider.removeAllItems()
                 status.text = "Session expired; sign in again"
             }
         }
+        if (SwingUtilities.isEventDispatchThread()) invalidate()
+        else SwingUtilities.invokeLater(invalidate)
     }
 
     private fun loadProviders() {
@@ -846,23 +860,27 @@ private class DesktopWindow : JFrame("AIBrain") {
             showError(IllegalStateException("Sign in before sending a message")); return
         }
         sending = true
+        val requestGeneration = ++chatGeneration
+        val cancellation = ChatCancellation()
+        chatCancellation = cancellation
+        cancelChatButton.isEnabled = true
         composer.text = ""
         val requestMessages = (conversation + ("user" to message)).takeLast(12)
         transcript.append("\nYou: $message\nAIBrain: ")
         val selectedProvider = provider.selectedItem?.toString()?.takeIf { it != "Automatic" }
         val requestEpoch = sessionEpoch
-        Thread {
+        val worker = Thread {
             val answer = StringBuilder()
             try {
-                client.streamChat(currentToken, requestMessages, selectedProvider) { chunk ->
+                client.streamChat(currentToken, requestMessages, selectedProvider, cancellation) { chunk ->
                     answer.append(chunk)
                     SwingUtilities.invokeLater {
-                        if (isCurrentSession(currentToken, requestEpoch)) transcript.append(chunk)
+                        if (isActiveChat(currentToken, requestEpoch, requestGeneration)) transcript.append(chunk)
                     }
                 }
                 if (answer.isEmpty()) throw IllegalStateException("The AI stream completed without a response")
                 SwingUtilities.invokeLater {
-                    if (isCurrentSession(currentToken, requestEpoch)) {
+                    if (isActiveChat(currentToken, requestEpoch, requestGeneration)) {
                         conversation.clear()
                         conversation.addAll(requestMessages)
                         conversation.add("assistant" to answer.toString())
@@ -873,23 +891,62 @@ private class DesktopWindow : JFrame("AIBrain") {
             } catch (error: Throwable) {
                 if (error is SessionExpiredException) invalidateExpiredSession(currentToken, requestEpoch)
                 SwingUtilities.invokeLater {
-                    if (isCurrentSession(currentToken, requestEpoch)) {
+                    if (isActiveChat(currentToken, requestEpoch, requestGeneration)) {
                         transcript.append("\n[Response interrupted; this turn was not saved to conversation context.]\n")
                         showError(error)
                     }
                 }
             } finally {
                 SwingUtilities.invokeLater {
-                    if (sessionEpoch == requestEpoch) sending = false
+                    if (chatGeneration == requestGeneration) {
+                        sending = false
+                        chatThread = null
+                        chatCancellation = null
+                        cancelChatButton.isEnabled = false
+                    }
                 }
             }
-        }.start()
+        }
+        chatThread = worker
+        worker.start()
+    }
+
+    private fun isActiveChat(currentToken: String, epoch: Long, generation: Long): Boolean =
+        sending && chatGeneration == generation && isCurrentSession(currentToken, epoch)
+
+    private fun cancelChat() {
+        if (!sending) return
+        stopActiveChat()
+        transcript.append("\n[Response cancelled; this turn was not saved to conversation context.]\n")
+        status.text = "Response cancelled"
+    }
+
+    private fun stopActiveChat() {
+        chatGeneration++
+        sending = false
+        cancelChatButton.isEnabled = false
+        val cancellation = chatCancellation
+        chatCancellation = null
+        val worker = chatThread
+        chatThread = null
+        var cleanupError: IOException? = null
+        try {
+            cancellation?.cancel()
+        } catch (error: IOException) {
+            cleanupError = error
+        } finally {
+            worker?.interrupt()
+        }
+        if (cleanupError != null) {
+            status.text = "Chat cancellation requested; stream cleanup reported an error"
+            showError(cleanupError)
+        }
     }
 
     private fun logout() {
         // Invalidate the local session immediately; network revocation must not block the UI.
         sessionEpoch++
-        sending = false
+        stopActiveChat()
         val currentToken = token
         val client = api
         token = null
@@ -910,6 +967,74 @@ private class DesktopWindow : JFrame("AIBrain") {
             SwingUtilities.invokeLater {
                 status.text = if (revoked) "Signed out; server revocation confirmed"
                     else "Signed out locally; server revocation could not be confirmed"
+            }
+        }.start()
+    }
+
+    private fun deleteAccount() {
+        val currentToken = token
+        val client = api
+        if (currentToken == null || client == null) {
+            showError(IllegalStateException("Sign in before deleting your account")); return
+        }
+        val confirmation = JTextField(20)
+        val prompt = JPanel(GridLayout(0, 1, 4, 4)).apply {
+            add(JLabel("This permanently deletes your AIBrain account and associated server-side data."))
+            add(JLabel("Type DELETE to confirm."))
+            add(confirmation)
+        }
+        val confirmed = JOptionPane.showConfirmDialog(
+            this,
+            prompt,
+            "Delete AIBrain account",
+            JOptionPane.OK_CANCEL_OPTION,
+            JOptionPane.WARNING_MESSAGE,
+        )
+        if (confirmed != JOptionPane.OK_OPTION || confirmation.text != "DELETE") {
+            if (confirmed == JOptionPane.OK_OPTION) showError(IllegalArgumentException("Type DELETE exactly to confirm"))
+            return
+        }
+        val finalConfirmation = JOptionPane.showConfirmDialog(
+            this,
+            "Permanently delete this account? This cannot be undone.",
+            "Confirm permanent account deletion",
+            JOptionPane.YES_NO_OPTION,
+            JOptionPane.WARNING_MESSAGE,
+        )
+        if (finalConfirmation != JOptionPane.YES_OPTION) return
+
+        sessionEpoch++
+        val deletionEpoch = sessionEpoch
+        stopActiveChat()
+        token = null
+        api = null
+        conversation.clear()
+        provider.removeAllItems()
+        val vaultCleared = try {
+            vault.clear()
+            true
+        } catch (error: Exception) {
+            showError(error)
+            false
+        }
+        transcript.append("\nSigned out locally; account deletion is in progress.\n")
+        status.text = if (vaultCleared) "Deleting account…" else "Deleting account; local vault cleanup failed"
+        Thread {
+            try {
+                client.deleteAccount(currentToken)
+                SwingUtilities.invokeLater {
+                    if (sessionEpoch == deletionEpoch && token == null) {
+                        status.text = "Account deleted"
+                        transcript.append("AIBrain account and server-side data deleted.\n")
+                    }
+                }
+            } catch (error: Exception) {
+                SwingUtilities.invokeLater {
+                    if (sessionEpoch == deletionEpoch && token == null) {
+                        status.text = "Account deletion could not be confirmed; sign in to check its status"
+                        showError(error)
+                    }
+                }
             }
         }.start()
     }

@@ -2,11 +2,16 @@ package com.aibrain.desktop
 
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.*
+import java.io.IOException
+import java.io.InputStream
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.time.Duration
+import java.util.concurrent.CancellationException
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 class AIBrainApiClient(baseUrl: String) {
     private val base = validateBaseUrl(baseUrl)
@@ -53,9 +58,11 @@ class AIBrainApiClient(baseUrl: String) {
         token: String,
         messages: List<Pair<String, String>>,
         provider: String?,
+        cancellation: ChatCancellation = ChatCancellation(),
         onChunk: (String) -> Unit,
     ) {
         require(messages.isNotEmpty() && messages.size <= 100) { "Conversation must contain 1–100 messages" }
+        cancellation.throwIfCancelled()
         val request = HttpRequest.newBuilder(base.resolve("/api/v1/providers/chat/stream"))
             .timeout(Duration.ofMinutes(3))
             .header("Accept", "text/event-stream")
@@ -63,24 +70,36 @@ class AIBrainApiClient(baseUrl: String) {
             .header("Authorization", "Bearer $token")
             .POST(HttpRequest.BodyPublishers.ofString(json.encodeToString(chatBody(messages, provider))))
             .build()
-        val response = http.send(request, HttpResponse.BodyHandlers.ofLines())
-        if (response.statusCode() !in 200..299) {
-            val body = response.body().use { it.limit(20).toList().joinToString("\\n") }
-            if (response.statusCode() == 401) throw SessionExpiredException()
-            throw ApiException("Streaming request failed (HTTP ${response.statusCode()})")
-        }
-        response.body().use { lines ->
-            lines.filter { it.startsWith("data:") }.forEach { line ->
-                val payload = line.removePrefix("data:").trim()
-                if (payload.isEmpty()) return@forEach
-                val event = runCatching { json.parseToJsonElement(payload).jsonObject }
-                    .getOrElse { throw ApiException("The server sent an invalid streaming event") }
-                val error = event["error"]?.jsonObject
-                if (error != null) {
-                    val code = error["code"]?.jsonPrimitive?.content ?: "STREAM_FAILED"
-                    throw ApiException("AI response stream ended: $code")
+        val response = http.send(request, HttpResponse.BodyHandlers.ofInputStream())
+        response.body().use { body ->
+            if (response.statusCode() !in 200..299) {
+                if (response.statusCode() == 401) throw SessionExpiredException()
+                throw ApiException("Streaming request failed (HTTP ${response.statusCode()})")
+            }
+            cancellation.attach(body)
+            try {
+                body.bufferedReader().useLines { lines ->
+                    lines.forEach { line ->
+                        cancellation.throwIfCancelled()
+                        if (!line.startsWith("data:")) return@forEach
+                        val payload = line.removePrefix("data:").trim()
+                        if (payload.isEmpty()) return@forEach
+                        val event = runCatching { json.parseToJsonElement(payload).jsonObject }
+                            .getOrElse { throw ApiException("The server sent an invalid streaming event") }
+                        val error = event["error"]?.jsonObject
+                        if (error != null) {
+                            val code = error["code"]?.jsonPrimitive?.content ?: "STREAM_FAILED"
+                            throw ApiException("AI response stream ended: $code")
+                        }
+                        event["content"]?.jsonPrimitive?.contentOrNull?.let(onChunk)
+                    }
                 }
-                event["content"]?.jsonPrimitive?.contentOrNull?.let(onChunk)
+                cancellation.throwIfCancelled()
+            } catch (error: IOException) {
+                cancellation.throwIfCancelled()
+                throw error
+            } finally {
+                cancellation.detach(body)
             }
         }
     }
@@ -246,6 +265,10 @@ class AIBrainApiClient(baseUrl: String) {
         request("POST", "/api/v1/auth/logout", token = token)
     }
 
+    fun deleteAccount(token: String) {
+        request("DELETE", "/api/v1/auth/me", token = token)
+    }
+
     private fun requestArray(method: String, path: String, token: String): JsonArray {
         require(method == "GET")
         val builder = HttpRequest.newBuilder(base.resolve(path))
@@ -281,10 +304,7 @@ class AIBrainApiClient(baseUrl: String) {
         val response = http.send(builder.build(), HttpResponse.BodyHandlers.ofString())
         if (response.statusCode() !in 200..299) {
             if (response.statusCode() == 401) throw SessionExpiredException()
-            val safeMessage = runCatching {
-                json.parseToJsonElement(response.body()).jsonObject["detail"]?.jsonPrimitive?.content
-            }.getOrNull()?.take(300) ?: "Request failed (HTTP ${response.statusCode()})"
-            throw ApiException(safeMessage)
+            throw ApiException("Request failed (HTTP ${response.statusCode()})")
         }
         if (response.body().isBlank()) return buildJsonObject { }
         return json.parseToJsonElement(response.body()).jsonObject
@@ -302,6 +322,29 @@ class AIBrainApiClient(baseUrl: String) {
             }
             return URI("${uri.scheme}://${uri.rawAuthority}/")
         }
+    }
+}
+
+class ChatCancellation {
+    private val cancelled = AtomicBoolean(false)
+    private val body = AtomicReference<InputStream?>()
+
+    fun cancel() {
+        cancelled.set(true)
+        body.getAndSet(null)?.close()
+    }
+
+    internal fun attach(stream: InputStream) {
+        body.set(stream)
+        if (cancelled.get() && body.compareAndSet(stream, null)) stream.close()
+    }
+
+    internal fun detach(stream: InputStream) {
+        body.compareAndSet(stream, null)
+    }
+
+    internal fun throwIfCancelled() {
+        if (cancelled.get()) throw CancellationException("Chat response cancelled")
     }
 }
 

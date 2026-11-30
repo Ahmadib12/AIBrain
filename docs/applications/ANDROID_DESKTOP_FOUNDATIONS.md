@@ -43,8 +43,14 @@ The desktop client is a Kotlin/JVM application using the JDK HTTP client and
 Swing. It uses the shared authentication, provider-catalog, streamed chat,
 account/session, passkey inventory/revocation, multi-agent coordination, and
 personal-memory APIs. The desktop exposes explicit consent and confirmation
-before enabling personal-memory retrieval, executing multi-agent plans, or
-revoking account credentials.
+before enabling personal-memory retrieval, executing multi-agent plans,
+revoking account credentials, or deleting an account. Account deletion
+requires typing `DELETE`; the in-memory session and conversation state are
+invalidated before the authenticated deletion request, and the encrypted
+session file is removed on a best-effort basis. Active SSE chat streams can be
+cancelled by closing their response body, and cancelled or stale stream
+callbacks are fenced from updating the conversation. Backend error details
+are not surfaced directly to the UI.
 
 The local session vault uses PBKDF2-HMAC-SHA256 key derivation and AES-256-GCM;
 the vault passphrase is never persisted. Its directory and file permissions are
@@ -56,4 +62,6 @@ M22 is not a complete Android feature-parity release. WebAuthn enrollment and
 authentication ceremonies, native OS keychain integration, advanced memory
 editing/history and sync, live multi-agent progress/retry, accessibility
 validation, signed installers, offline synchronization, and platform runtime
-acceptance remain release gates.
+acceptance on Windows and macOS remain release gates. Linux app-image startup
+is smoke-tested under Xvfb in desktop CI; this is not clean-install or
+accessibility acceptance.

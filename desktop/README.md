@@ -37,6 +37,8 @@ The default API URL is intentionally invalid.
 - Multi-agent plan creation using backend-provided specialist roles and 2–3 explicit subtasks, saved-plan history/status, review before execution, and explicit confirmation before execution or cancellation.
 - Personal-memory consent status, explicit consent grant, retention updates, record listing, export, individual/all-record deletion, and consent revocation with optional purge.
 - Explicit logout and server-side session revocation attempt.
+- Explicit account deletion with typed confirmation and immediate local-session invalidation.
+- Cancellation of active SSE chat streams; cancelled or stale responses are not added to conversation history.
 - Optional local session persistence encrypted with AES-256-GCM; key material
   is derived from a separate user-supplied vault passphrase with PBKDF2-HMAC-SHA256.
 - Atomic vault writes and owner-only POSIX file permissions where supported.
@@ -56,3 +58,9 @@ the user profile directory. Do not use an untrusted shared workstation.
 This M22 client is not feature parity with Android yet. The desktop API client now models the backend WebAuthn registration/authentication options and verification contracts with request-shape tests, but the Swing UI does not yet perform the browser/system-authenticator ceremony or expose passkey enrollment/sign-in. Native OS keychain/credential-manager integration, advanced multi-agent live progress/retry/dependency editing, advanced memory record editing/history and candidate-review screens, file attachments, offline queues, auto-updates,
 signed installers, and hardware/device acceptance remain open M22 work or
 release gates. CI app-images are unsigned and are not installation packages. The desktop client does not claim these capabilities are done.
+
+The M22 CI matrix exercises desktop API/vault tests, compilation, and native
+application-image packaging on Ubuntu, Windows, and macOS. The Linux job also
+smoke-launches the packaged image under Xvfb. This does not establish
+accessibility, installer, signing, or clean-install acceptance. Local
+verification may also require the configured JDK 17 toolchain.

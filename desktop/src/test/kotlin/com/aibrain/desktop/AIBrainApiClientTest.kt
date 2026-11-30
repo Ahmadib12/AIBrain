@@ -1,11 +1,17 @@
 package com.aibrain.desktop
 
 import com.sun.net.httpserver.HttpServer
+import java.io.IOException
 import java.net.InetSocketAddress
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.CancellationException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.serialization.json.*
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
@@ -92,6 +98,55 @@ data: {"content":"world","provider_id":"mock","model_id":"mock-v1","done":true,"
         }
     }
 
+    @Test fun cancellationClosesAnActiveSseResponseBody() {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val chunkReceived = CountDownLatch(1)
+        server.createContext("/api/v1/providers/chat/stream") { exchange ->
+            exchange.responseHeaders.add("Content-Type", "text/event-stream")
+            exchange.sendResponseHeaders(200, 0)
+            try {
+                val output = exchange.responseBody
+                output.write("data: {\"content\":\"partial\"}\n\n".toByteArray())
+                output.flush()
+                while (true) {
+                    Thread.sleep(25)
+                    output.write(": keepalive\n\n".toByteArray())
+                    output.flush()
+                }
+            } catch (_: IOException) {
+                // Closing the client response body ends this deliberately open stream.
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            } finally {
+                exchange.close()
+            }
+        }
+        server.start()
+        val cancellation = ChatCancellation()
+        val failure = AtomicReference<Throwable?>()
+        val client = AIBrainApiClient("http://127.0.0.1:${server.address.port}")
+        val worker = Thread {
+            try {
+                client.streamChat("stream-token", listOf("user" to "Hi"), null, cancellation) {
+                    if (it == "partial") chunkReceived.countDown()
+                }
+            } catch (error: Throwable) {
+                failure.set(error)
+            }
+        }
+        try {
+            worker.start()
+            assertTrue(chunkReceived.await(5, TimeUnit.SECONDS))
+            cancellation.cancel()
+            worker.join(5_000)
+            assertFalse(worker.isAlive, "Cancelling the active response should unblock the stream reader")
+            assertTrue(failure.get() is CancellationException)
+        } finally {
+            cancellation.cancel()
+            server.stop(0)
+        }
+    }
+
     @Test fun readsProfileListsOwnedSessionsAndRevokesOnlySelectedOtherSession() {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         val calls = mutableListOf<String>()
@@ -131,6 +186,24 @@ data: {"content":"world","provider_id":"mock","model_id":"mock-v1","done":true,"
             client.revokeSession("account-token", sessionRef)
             assertEquals(listOf("profile", "sessions", "revoke"), calls)
             assertFailsWith<IllegalArgumentException> { client.revokeSession("account-token", "not-a-uuid") }
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test fun deletesAccountThroughAuthenticatedOwnerEndpoint() {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/api/v1/auth/me") { exchange ->
+            assertEquals("DELETE", exchange.requestMethod)
+            assertEquals("Bearer delete-account-token", exchange.requestHeaders.getFirst("Authorization"))
+            val response = """{"deleted":true}"""
+            exchange.sendResponseHeaders(200, response.toByteArray().size.toLong())
+            exchange.responseBody.use { it.write(response.toByteArray()) }
+        }
+        server.start()
+        try {
+            val client = AIBrainApiClient("http://127.0.0.1:${server.address.port}")
+            client.deleteAccount("delete-account-token")
         } finally {
             server.stop(0)
         }
@@ -404,6 +477,24 @@ data: {"content":"world","provider_id":"mock","model_id":"mock-v1","done":true,"
         try {
             val client = AIBrainApiClient("http://localhost:${server.address.port}/")
             assertFailsWith<SessionExpiredException> { client.providers("expired-token") }
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test fun serverErrorDetailsAreNotExposedToTheDesktopUi() {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/api/v1/auth/me") { exchange ->
+            val response = """{"detail":"Traceback with internal credential value"}"""
+            exchange.sendResponseHeaders(500, response.toByteArray().size.toLong())
+            exchange.responseBody.use { it.write(response.toByteArray()) }
+        }
+        server.start()
+        try {
+            val client = AIBrainApiClient("http://127.0.0.1:${server.address.port}")
+            val error = assertFailsWith<ApiException> { client.accountProfile("safe-test-token") }
+            assertEquals("Request failed (HTTP 500)", error.message)
+            assertFalse(error.message.orEmpty().contains("credential"))
         } finally {
             server.stop(0)
         }
