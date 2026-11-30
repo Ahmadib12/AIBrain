@@ -72,3 +72,40 @@ def test_invalid_health_contract_is_rejected():
         ProviderHealthResult(available=False, degraded=True)
     with pytest.raises(ValueError):
         ProviderHealthResult(available=True, reason_code="Bearer secret")
+
+
+@pytest.mark.asyncio
+async def test_check_all_refreshes_registered_providers_in_stable_order():
+    registry = ProviderHealthRegistry()
+    registry.register("zeta", "adapter-z", "1", Probe(ProviderHealthResult(True)))
+    registry.register("alpha", "adapter-a", "1", Probe(ProviderHealthResult(False)))
+
+    snapshots = await registry.check_all()
+
+    assert [item.provider_id for item in snapshots] == ["alpha", "zeta"]
+    assert snapshots[0].state is ProviderHealthState.UNAVAILABLE
+    assert snapshots[1].state is ProviderHealthState.HEALTHY
+
+
+@pytest.mark.asyncio
+async def test_refresh_worker_runs_immediately_and_stops_cleanly():
+    from backend.app.tools.provider_health import ProviderHealthRefreshWorker
+
+    completed = asyncio.Event()
+
+    class EventProbe:
+        async def check_health(self):
+            completed.set()
+            return ProviderHealthResult(True)
+
+    registry = ProviderHealthRegistry()
+    registry.register("calendar", "calendar-adapter", "1", EventProbe())
+    worker = ProviderHealthRefreshWorker(registry, interval_seconds=0.05)
+
+    await worker.start()
+    await asyncio.wait_for(completed.wait(), timeout=1)
+    await worker.stop()
+    snapshot = registry.get("calendar")
+    assert snapshot is not None
+    assert snapshot.state is ProviderHealthState.HEALTHY
+    assert worker._task is None

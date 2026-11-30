@@ -100,6 +100,13 @@ class ProviderHealthRegistry:
     def list(self) -> tuple[ProviderHealthSnapshot, ...]:
         return tuple(self._snapshots[key] for key in sorted(self._snapshots))
 
+    async def check_all(self) -> tuple[ProviderHealthSnapshot, ...]:
+        """Refresh every server-registered provider in a deterministic order."""
+        provider_ids = tuple(sorted(self._registrations))
+        if not provider_ids:
+            return ()
+        return tuple(await asyncio.gather(*(self.check(provider_id) for provider_id in provider_ids)))
+
     async def check(self, provider_id: str) -> ProviderHealthSnapshot:
         registration = self._registrations.get(provider_id)
         if registration is None:
@@ -137,3 +144,51 @@ class ProviderHealthRegistry:
         )
         self._snapshots[provider_id] = snapshot
         return snapshot
+
+
+class ProviderHealthRefreshWorker:
+    """Periodically refreshes only server-composed, side-effect-free probes."""
+
+    def __init__(self, registry: ProviderHealthRegistry, *, interval_seconds: float = 300.0) -> None:
+        if not 0.05 <= interval_seconds <= 3600:
+            raise ValueError("Provider health refresh interval must be between 0.05 and 3600 seconds")
+        self.registry = registry
+        self.interval_seconds = interval_seconds
+        self._task: asyncio.Task | None = None
+        self._stop_event: asyncio.Event | None = None
+
+    async def start(self) -> None:
+        if self._task is not None and not self._task.done():
+            return
+        stop = asyncio.Event()
+        self._stop_event = stop
+        self._task = asyncio.create_task(self._run(stop), name="aibrain-provider-health-refresh")
+
+    async def _run(self, stop: asyncio.Event) -> None:
+        while not stop.is_set():
+            try:
+                await self.registry.check_all()
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                # Never log provider exception text; probes may include secrets.
+                import logging
+                logging.getLogger("aibrain.integrations").warning(
+                    "Provider health refresh failed"
+                )
+            if stop.is_set():
+                break
+            try:
+                await asyncio.wait_for(stop.wait(), timeout=self.interval_seconds)
+            except asyncio.TimeoutError:
+                pass
+
+    async def stop(self) -> None:
+        task, stop = self._task, self._stop_event
+        self._task = None
+        self._stop_event = None
+        if task is None:
+            return
+        if stop is not None:
+            stop.set()
+        await task
