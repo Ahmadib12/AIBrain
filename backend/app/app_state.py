@@ -64,6 +64,7 @@ from backend.app.tools.integration_runtime import (
     ReadOnlyIntegrationRuntime,
 )
 from backend.app.tools.integration_orchestrator import IntegrationAgentRunOrchestrator
+from backend.app.tools.provider_health import ProviderHealthRefreshWorker, ProviderHealthRegistry
 from backend.app.voice.session import VoiceSessionManager
 from backend.app.voice.registry import VoiceProviderRegistry
 
@@ -215,6 +216,9 @@ class AppState:
         )
         self.integrations = IntegrationRegistry()
         self.integration_adapters = IntegrationAdapterRegistry()
+        # Provider health is operational telemetry only; it never authorizes execution.
+        self.provider_health = ProviderHealthRegistry()
+        self.provider_health_worker = ProviderHealthRefreshWorker(self.provider_health)
         self.integration_runtime = ReadOnlyIntegrationRuntime(
             manifests=self.integrations,
             adapters=self.integration_adapters,
@@ -249,11 +253,13 @@ class AppState:
     async def startup(self, settings: Settings | None = None) -> None:
         """Initialize configured Redis AGLI coordination and verify availability."""
         if getattr(self, "_agli_live_started", False):
+            await self.provider_health_worker.start()
             return
         self._agli_live_started = True
         if settings is None:
             settings = get_settings()
         if settings.agli_live_backend != "redis":
+            await self.provider_health_worker.start()
             return
         client = None
         try:
@@ -283,12 +289,14 @@ class AppState:
             self._agli_live_started = False
             raise
         self._agli_live_redis = client
+        await self.provider_health_worker.start()
         self.agli_live_lifecycle = lifecycle
         self.agli_live_transport_async = transport
         self.agli_cancellation = cancellation
 
     async def shutdown(self) -> None:
         """Close AGLI transports before releasing their shared Redis client."""
+        await self.provider_health_worker.stop()
         client = self._agli_live_redis
         self._agli_live_redis = None
         self.agli_cancellation = None

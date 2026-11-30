@@ -158,6 +158,12 @@ def test_postgres_migration_stream_starts_with_identity_schema():
     assert MIGRATIONS[48].version == 49
     assert "m20_memory_intelligence_and_sync" in MIGRATIONS[48].name
     assert "memory_candidates" in MIGRATIONS[48].sql
+    assert MIGRATIONS[49].version == 50
+    assert "CREATE TABLE automation_runs" in MIGRATIONS[49].sql
+    assert "CREATE TABLE automation_run_steps" in MIGRATIONS[49].sql
+    assert "CREATE TABLE automation_step_execution_leases" in MIGRATIONS[49].sql
+    assert MIGRATIONS[50].version == 51
+    assert "CREATE TABLE automation_execution_attempts" in MIGRATIONS[50].sql
     assert "redrive_count" in MIGRATIONS[35].sql
     assert "claim_token" in MIGRATIONS[35].sql
     assert "security_notification_operator_events" in MIGRATIONS[35].sql
@@ -178,6 +184,18 @@ def test_postgres_migration_stream_starts_with_identity_schema():
     assert "CREATE TABLE tool_execution_bindings" in MIGRATIONS[2].sql
     assert "CREATE TABLE tool_dispatch_audit_events" in MIGRATIONS[2].sql
     assert "aibrain_validate_dispatch_audit_event" in MIGRATIONS[2].sql
+
+
+def test_m26_postgres_workflow_migration_preserves_trigger_bodies():
+    sql = MIGRATIONS[49].sql
+    openings = re.findall(r"\bAS\s+\$\$", sql)
+    closings = re.findall(r"\$\$;", sql)
+    assert len(openings) == 8
+    assert len(closings) == 8
+    statements = _split_sql_statements(sql)
+    assert any("CREATE TABLE automation_runs" in item for item in statements)
+    assert any("CREATE TABLE automation_run_steps" in item for item in statements)
+    assert any("CREATE TABLE automation_step_execution_leases" in item for item in statements)
 
 
 def test_postgres_migration_versions_must_be_unique_and_increasing():

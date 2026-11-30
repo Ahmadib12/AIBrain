@@ -61,6 +61,7 @@ fun LiveTranslationScreen(
     var sessionId by remember { mutableStateOf("") }
     var invitationToken by remember { mutableStateOf("") }
     var joinedSession by remember { mutableStateOf(false) }
+    var sessionOwner by remember { mutableStateOf(false) }
     var audioConsent by remember { mutableStateOf(false) }
     var cloudConsent by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("Loading AGLI capabilities…") }
@@ -70,15 +71,15 @@ fun LiveTranslationScreen(
     var connected by remember { mutableStateOf(false) }
     var speaking by remember { mutableStateOf(false) }
 
-    val selectedProfile = engines.firstOrNull { it.engine_id == selectedEngine }
-    val cloudEngine = selectedProfile?.execution_location == "cloud"
-    val selectedVoiceProfile = compatibleProviders.firstOrNull { it.provider_id == selectedProvider }
-    val requiresCloudProcessing = cloudEngine || (selectedVoiceProfile != null && !selectedVoiceProfile.local_processing)
     val compatibleProviders = providers.filter {
         it.speech_to_text && it.text_to_speech &&
             "pcm_s16le_16000_mono" in it.supported_audio_formats &&
             "pcm_s16le_24000_mono" in it.supported_output_audio_formats
     }
+    val selectedProfile = engines.firstOrNull { it.engine_id == selectedEngine }
+    val cloudEngine = selectedProfile?.execution_location == "cloud"
+    val selectedVoiceProfile = compatibleProviders.firstOrNull { it.provider_id == selectedProvider }
+    val requiresCloudProcessing = cloudEngine || (selectedVoiceProfile != null && !selectedVoiceProfile.local_processing)
 
     LaunchedEffect(Unit) {
         try {
@@ -263,6 +264,7 @@ fun LiveTranslationScreen(
                         )
                         sessionId = response.session.session_id
                         invitationToken = response.invitation_token
+                        sessionOwner = true
                         joinedSession = true
                         status = "Session created. Share the session ID and one-time invitation token, then connect after the other participant joins."
                     } catch (error: Exception) {
@@ -301,6 +303,7 @@ fun LiveTranslationScreen(
                             explicitCloudProcessingConsent = cloudConsent,
                         )
                         invitationToken = ""
+                        sessionOwner = false
                         joinedSession = true
                         connectTransport()
                     } catch (error: Exception) {

@@ -101,3 +101,20 @@ async def disconnect_integration_connection(
             status_code=404,
             detail={"code": "INTEGRATION_CONNECTION_NOT_FOUND", "message": "Connection not found"},
         ) from None
+
+
+@router.get("/provider-health")
+async def list_provider_health(user: dict = Depends(get_current_user)) -> list[dict]:
+    """Return safe provider health snapshots; health is not execution authority."""
+    return [
+        {
+            "provider_id": item.provider_id,
+            "adapter_id": item.adapter_id,
+            "adapter_version": item.adapter_version,
+            "state": item.state.value,
+            "checked_at": item.checked_at,
+            "latency_ms": item.latency_ms,
+            "reason_code": item.reason_code,
+        }
+        for item in get_app_state().provider_health.list()
+    ]
