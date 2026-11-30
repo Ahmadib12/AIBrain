@@ -33,7 +33,7 @@ private class DesktopWindow : JFrame("AIBrain") {
     @Volatile private var chatThread: Thread? = null
     @Volatile private var chatCancellation: ChatCancellation? = null
     // Short-lived conversation context; never persisted with the session token.
-    private val conversation = mutableListOf<Pair<String, String>>()
+    private val conversation = ConversationContext()
 
     init {
         defaultCloseOperation = DO_NOTHING_ON_CLOSE
@@ -58,7 +58,7 @@ private class DesktopWindow : JFrame("AIBrain") {
                         stopActiveChat()
                         token = null
                         api = null
-                        conversation.clear()
+                        clearSessionConversation()
                         status.text = "Session not revoked; local token remains encrypted"
                     }
                 }
@@ -166,6 +166,7 @@ private class DesktopWindow : JFrame("AIBrain") {
                     }
                     sessionEpoch++
                     stopActiveChat()
+                    clearSessionConversation()
                     api = client; token = newToken; status.text = "Signed in"
                     password.text = ""; vaultPassphrase.text = ""
                     loadProviders()
@@ -192,6 +193,7 @@ private class DesktopWindow : JFrame("AIBrain") {
             val client = AIBrainApiClient(baseUrl.text)
             sessionEpoch++
             stopActiveChat()
+            clearSessionConversation()
             token = saved; api = client
             vaultPassphrase.text = ""
             status.text = "Saved session unlocked"
@@ -211,7 +213,7 @@ private class DesktopWindow : JFrame("AIBrain") {
                 token = null
                 api = null
                 runCatching { vault.clear() }
-                conversation.clear()
+                clearSessionConversation()
                 provider.removeAllItems()
                 status.text = "Session expired; sign in again"
             }
@@ -865,7 +867,7 @@ private class DesktopWindow : JFrame("AIBrain") {
         chatCancellation = cancellation
         cancelChatButton.isEnabled = true
         composer.text = ""
-        val requestMessages = (conversation + ("user" to message)).takeLast(12)
+        val requestMessages = conversation.prepare(message)
         transcript.append("\nYou: $message\nAIBrain: ")
         val selectedProvider = provider.selectedItem?.toString()?.takeIf { it != "Automatic" }
         val requestEpoch = sessionEpoch
@@ -881,10 +883,7 @@ private class DesktopWindow : JFrame("AIBrain") {
                 if (answer.isEmpty()) throw IllegalStateException("The AI stream completed without a response")
                 SwingUtilities.invokeLater {
                     if (isActiveChat(currentToken, requestEpoch, requestGeneration)) {
-                        conversation.clear()
-                        conversation.addAll(requestMessages)
-                        conversation.add("assistant" to answer.toString())
-                        while (conversation.size > 12) conversation.removeAt(0)
+                        conversation.commit(requestMessages, answer.toString())
                         transcript.append("\n")
                     }
                 }
@@ -943,6 +942,11 @@ private class DesktopWindow : JFrame("AIBrain") {
         }
     }
 
+    private fun clearSessionConversation() {
+        conversation.clear()
+        transcript.text = ""
+    }
+
     private fun logout() {
         // Invalidate the local session immediately; network revocation must not block the UI.
         sessionEpoch++
@@ -951,7 +955,7 @@ private class DesktopWindow : JFrame("AIBrain") {
         val client = api
         token = null
         api = null
-        conversation.clear()
+        clearSessionConversation()
         provider.removeAllItems()
         runCatching { vault.clear() }.onFailure {
             status.text = "Signed out locally; encrypted vault cleanup failed"
@@ -1008,7 +1012,7 @@ private class DesktopWindow : JFrame("AIBrain") {
         stopActiveChat()
         token = null
         api = null
-        conversation.clear()
+        clearSessionConversation()
         provider.removeAllItems()
         val vaultCleared = try {
             vault.clear()

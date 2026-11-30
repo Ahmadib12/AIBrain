@@ -31,7 +31,7 @@ The default API URL is intentionally invalid.
 
 - Desktop sign-in and account registration against the shared auth API.
 - Authenticated chat with backend SSE streaming and enabled-provider selection.
-- Bounded in-memory multi-turn context (last 12 user/assistant messages); conversation text is not persisted to the session vault and is cleared on logout.
+- Bounded in-memory multi-turn context (last 12 user/assistant messages); conversation text is not persisted to the session vault and both context and transcript are cleared on logout, session expiry, or account switching.
 - Account profile and active-session listing, with confirmation before revoking another owned session (the current session must be ended through logout).
 - Passkey inventory, recovery-code count, recent session security events, and password-reauthenticated passkey revocation.
 - Multi-agent plan creation using backend-provided specialist roles and 2–3 explicit subtasks, saved-plan history/status, review before execution, and explicit confirmation before execution or cancellation.

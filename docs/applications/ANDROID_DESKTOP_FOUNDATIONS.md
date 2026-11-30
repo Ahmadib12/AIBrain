@@ -50,7 +50,8 @@ invalidated before the authenticated deletion request, and the encrypted
 session file is removed on a best-effort basis. Active SSE chat streams can be
 cancelled by closing their response body, and cancelled or stale stream
 callbacks are fenced from updating the conversation. Backend error details
-are not surfaced directly to the UI.
+are not surfaced directly to the UI. Both the transcript and bounded
+conversation context are cleared on logout, session expiry, or account switch.
 
 The local session vault uses PBKDF2-HMAC-SHA256 key derivation and AES-256-GCM;
 the vault passphrase is never persisted. Its directory and file permissions are
