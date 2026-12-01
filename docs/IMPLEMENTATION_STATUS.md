@@ -88,8 +88,11 @@ This document distinguishes implemented foundations from external integrations t
   `docs/security/integration-security-phases-m10-11-to-m10-14.md`.
 - Android M21 and desktop M22 application projects are present. Android unit
   tests and APK packaging passed in the latest observed CI run, but emulator
-  instrumentation crashed before reporting tests; M21 is not end-to-end
-  verified. Desktop CI has passed API/vault tests, compilation, and app-image
+  instrumentation previously reported a failing test task without preserving
+  the instrumentation report or logcat; M21 is not end-to-end verified.
+  The Android workflow now uploads instrumentation reports and logcat on every
+  result. Local SDK/emulator verification is unavailable in this container.
+  Desktop CI has passed API/vault tests, compilation, and app-image
   packaging on Ubuntu, Windows, and macOS, but runtime, accessibility, and
   release-installer acceptance remain open. See
   `docs/applications/ANDROID_DESKTOP_FOUNDATIONS.md` and `desktop/README.md`.

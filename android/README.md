@@ -37,7 +37,7 @@ cd android
 ./gradlew connectedDebugAndroidTest
 ```
 
-These are mock-backed contract checks, not proof of a live backend/provider
+The workflow uploads JVM reports, instrumentation reports, APK output, and emulator logcat when available. These are mock-backed contract checks, not proof of a live backend/provider
 integration. Set `AIBRAIN_API_BASE_URL` to an explicitly configured backend to
 perform real integration testing. No credentials are embedded or logged.
 
