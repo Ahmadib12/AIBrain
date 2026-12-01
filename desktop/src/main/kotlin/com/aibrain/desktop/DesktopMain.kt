@@ -8,7 +8,6 @@ import java.awt.GridBagLayout
 import java.awt.GridLayout
 import java.awt.Insets
 import java.io.IOException
-import java.nio.file.Path
 import java.nio.file.Files
 import javax.swing.*
 import kotlinx.serialization.json.*
@@ -18,15 +17,17 @@ private class DesktopWindow : JFrame("AIBrain") {
     private val email = JTextField()
     private val password = JPasswordField()
     private val vaultPassphrase = JPasswordField()
+    private val passkeyCeremony = DesktopWebAuthnCeremony()
     private val displayName = JTextField()
     private val transcript = JTextArea()
     private val composer = JTextField()
     private val provider = JComboBox<String>()
     private val cancelChatButton = JButton("Cancel").apply { isEnabled = false }
     private val status = JLabel("Not connected")
-    private val vault = SecureTokenVault(Path.of(System.getProperty("user.home"), ".aibrain", "session.enc"))
+    private val sessionStore = SessionCredentialStore.forUserHome()
     @Volatile private var api: AIBrainApiClient? = null
     @Volatile private var token: String? = null
+    @Volatile private var currentAccount: String? = null
     @Volatile private var sending = false
     @Volatile private var sessionEpoch = 0L
     @Volatile private var chatGeneration = 0L
@@ -94,6 +95,8 @@ private class DesktopWindow : JFrame("AIBrain") {
         c.gridy++
         add(JButton("Sign in").apply { addActionListener { authenticate(false) } }, c)
         c.gridy++
+        add(JButton("Sign in with passkey").apply { addActionListener { authenticateWithPasskey() } }, c)
+        c.gridy++
         add(JButton("Create account").apply { addActionListener { authenticate(true) } }, c)
         c.gridy++
         add(JButton("Unlock saved session").apply { addActionListener { unlock() } }, c)
@@ -141,11 +144,6 @@ private class DesktopWindow : JFrame("AIBrain") {
             vaultPassword.fill('\u0000')
             showError(IllegalArgumentException("Email and account password are required")); return
         }
-        if (vaultPassword.size < 12) {
-            accountPassword.fill('\u0000')
-            vaultPassword.fill('\u0000')
-            showError(IllegalArgumentException("Use a separate vault passphrase of at least 12 characters")); return
-        }
         busy(true)
         Thread {
             try {
@@ -155,19 +153,26 @@ private class DesktopWindow : JFrame("AIBrain") {
                     runCatching { client.logout(newToken) }
                     return@Thread
                 }
-                vault.save(newToken, vaultPassword)
+                val account = email.text.trim()
+                if (currentAccount != null && currentAccount != account) {
+                    sessionStore.clear(currentAccount!!)
+                }
+                val storageMode = sessionStore.save(account, newToken, vaultPassword)
                 accountPassword.fill('\u0000')
                 vaultPassword.fill('\u0000')
                 SwingUtilities.invokeLater {
                     if (sessionEpoch != authEpoch) {
-                        runCatching { vault.clear() }
+                        runCatching { sessionStore.clear(account) }
                         runCatching { client.logout(newToken) }
                         return@invokeLater
                     }
                     sessionEpoch++
                     stopActiveChat()
                     clearSessionConversation()
-                    api = client; token = newToken; status.text = "Signed in"
+                    api = client; token = newToken; currentAccount = account
+                    status.text = if (storageMode == SessionCredentialStorageMode.NATIVE)
+                        "Signed in with native credential storage"
+                    else "Signed in with encrypted vault fallback"
                     password.text = ""; vaultPassphrase.text = ""
                     loadProviders()
                     transcript.append("Connected to AIBrain. Your session is encrypted locally.\n")
@@ -185,16 +190,66 @@ private class DesktopWindow : JFrame("AIBrain") {
         }.start()
     }
 
+    private fun authenticateWithPasskey() {
+        val account = email.text.trim()
+        if (account.isBlank()) {
+            showError(IllegalArgumentException("Enter the account email for passkey sign-in")); return
+        }
+        val authEpoch = sessionEpoch
+        val client = runCatching { AIBrainApiClient(baseUrl.text) }.getOrElse { showError(it); return }
+        busy(true)
+        Thread {
+            try {
+                val options = client.passkeyAuthenticationOptions(account)
+                val ceremony = passkeyCeremony.createCredential(options, WebAuthnPurpose.AUTHENTICATION)
+                val challengeRecordId = ceremony["challenge_record_id"]!!.jsonPrimitive.content
+                val credential = ceremony["credential"]!!.jsonObject
+                val newToken = client.verifyPasskeyAuthentication(account, challengeRecordId, credential)
+                if (sessionEpoch != authEpoch) {
+                    runCatching { client.logout(newToken) }
+                    return@Thread
+                }
+                val vaultPassword = vaultPassphrase.password
+                val storageMode = sessionStore.save(account, newToken, vaultPassword)
+                vaultPassword.fill('\u0000')
+                SwingUtilities.invokeLater {
+                    if (sessionEpoch != authEpoch) {
+                        runCatching { sessionStore.clear(account) }
+                        runCatching { client.logout(newToken) }
+                        return@invokeLater
+                    }
+                    sessionEpoch++
+                    stopActiveChat()
+                    clearSessionConversation()
+                    api = client; token = newToken; currentAccount = account
+                    status.text = if (storageMode == SessionCredentialStorageMode.NATIVE)
+                        "Signed in with passkey and native credential storage"
+                    else "Signed in with passkey and encrypted vault fallback"
+                    password.text = ""; vaultPassphrase.text = ""
+                    loadProviders()
+                    busy(false)
+                }
+            } catch (error: Throwable) {
+                SwingUtilities.invokeLater { if (sessionEpoch == authEpoch) { busy(false); showError(error) } }
+            }
+        }.start()
+    }
+
     private fun unlock() {
         val vaultPassword = vaultPassphrase.password
-        if (vaultPassword.size < 12) { showError(IllegalArgumentException("Enter your vault passphrase")); return }
+        val account = email.text.trim()
+        if (account.isBlank()) {
+            vaultPassword.fill('\u0000')
+            showError(IllegalArgumentException("Enter the saved session account email")); return
+        }
         try {
-            val saved = vault.load(vaultPassword) ?: error("No saved session exists")
+            val fallbackPassphrase = vaultPassword.takeIf { it.size >= 12 }
+            val saved = sessionStore.load(account, fallbackPassphrase) ?: error("No saved session exists")
             val client = AIBrainApiClient(baseUrl.text)
             sessionEpoch++
             stopActiveChat()
             clearSessionConversation()
-            token = saved; api = client
+            token = saved; api = client; currentAccount = account
             vaultPassphrase.text = ""
             status.text = "Saved session unlocked"
             loadProviders()
@@ -212,7 +267,7 @@ private class DesktopWindow : JFrame("AIBrain") {
                 stopActiveChat()
                 token = null
                 api = null
-                runCatching { vault.clear() }
+                runCatching { sessionStore.clear(currentAccount ?: "") }
                 clearSessionConversation()
                 provider.removeAllItems()
                 status.text = "Session expired; sign in again"
@@ -426,13 +481,23 @@ private class DesktopWindow : JFrame("AIBrain") {
         status.text = "Executing multi-agent plan…"
         Thread {
             try {
-                val result = client.executeMultiAgentPlan(currentToken, planId)
-                val state = result["status"]?.jsonPrimitive?.contentOrNull ?: "unknown"
-                val summary = result["result"]?.jsonObject?.get("summary")?.jsonPrimitive?.contentOrNull
-                    ?: "Plan finished with status: " + state
+                var plan = client.executeMultiAgentPlan(currentToken, planId)
+                for (attempt in 0 until 90) {
+                    val state = plan["status"]?.jsonPrimitive?.contentOrNull ?: "unknown"
+                    SwingUtilities.invokeLater {
+                        if (isCurrentSession(currentToken, requestEpoch))
+                            status.text = "Multi-agent plan: $state"
+                    }
+                    if (state in setOf("completed", "failed", "cancelled", "conflicted")) break
+                    Thread.sleep(2_000)
+                    plan = client.getMultiAgentPlan(currentToken, planId)
+                }
+                val state = plan["status"]?.jsonPrimitive?.contentOrNull ?: "unknown"
+                val summary = plan["result"]?.jsonObject?.get("summary")?.jsonPrimitive?.contentOrNull
+                    ?: "Plan finished with status: $state"
                 SwingUtilities.invokeLater {
                     if (!isCurrentSession(currentToken, requestEpoch)) return@invokeLater
-                    status.text = "Multi-agent plan: " + state
+                    status.text = "Multi-agent plan: $state"
                     JOptionPane.showMessageDialog(this, summary, "Multi-agent result", JOptionPane.INFORMATION_MESSAGE)
                 }
             } catch (error: Throwable) {
@@ -463,6 +528,48 @@ private class DesktopWindow : JFrame("AIBrain") {
                     } else if (error is SessionExpiredException && token == null) {
                         status.text = "Session expired; sign in again"
                     }
+                }
+            }
+        }.start()
+    }
+
+    private fun registerPasskey(client: AIBrainApiClient, currentToken: String) {
+        val passwordField = JPasswordField()
+        val nameField = JTextField()
+        val panel = JPanel(GridLayout(0, 1, 4, 4)).apply {
+            add(JLabel("Passkey name")); add(nameField)
+            add(JLabel("Account password (reauthentication)")); add(passwordField)
+        }
+        val confirmed = JOptionPane.showConfirmDialog(this, panel, "Register passkey",
+            JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE)
+        if (confirmed != JOptionPane.OK_OPTION) return
+        val password = passwordField.password
+        val requestEpoch = sessionEpoch
+        busy(true)
+        Thread {
+            try {
+                val options = client.passkeyRegistrationOptions(currentToken, password)
+                password.fill('\u0000')
+                val ceremony = passkeyCeremony.createCredential(options, WebAuthnPurpose.REGISTRATION)
+                val challengeRecordId = ceremony["challenge_record_id"]!!.jsonPrimitive.content
+                val credential = ceremony["credential"]!!.jsonObject
+                client.verifyPasskeyRegistration(
+                    currentToken,
+                    challengeRecordId,
+                    credential,
+                    nameField.text.trim().ifBlank { null },
+                )
+                SwingUtilities.invokeLater {
+                    if (isCurrentSession(currentToken, requestEpoch)) {
+                        busy(false)
+                        status.text = "Passkey registered and verified by the backend"
+                        JOptionPane.showMessageDialog(this, "The passkey was registered successfully.")
+                    }
+                }
+            } catch (error: Throwable) {
+                password.fill('\u0000')
+                SwingUtilities.invokeLater {
+                    if (isCurrentSession(currentToken, requestEpoch)) { busy(false); showError(error) }
                 }
             }
         }.start()
@@ -521,7 +628,7 @@ private class DesktopWindow : JFrame("AIBrain") {
             "Registered passkeys: " + keys.size +
             "\nUnused recovery codes: " + recoveryRemaining +
             "\n\nRecent session security events:\n" + (activeEvents.joinToString("\n").ifBlank { "No recent events." }) +
-            "\n\nPasskey enrollment and sign-in require a WebAuthn authenticator ceremony and are not yet available in this desktop UI."
+            "\n\nPasskey enrollment and sign-in use a system-browser WebAuthn ceremony; every ceremony is verified by the backend."
         )
         summary.isEditable = false
         summary.lineWrap = true
@@ -532,10 +639,13 @@ private class DesktopWindow : JFrame("AIBrain") {
         panel.add(summary, BorderLayout.NORTH)
         panel.add(JScrollPane(list), BorderLayout.CENTER)
         panel.preferredSize = java.awt.Dimension(700, 440)
-        val options = arrayOf("Revoke selected active passkey", "Close")
+        val options = arrayOf("Register passkey", "Revoke selected active passkey", "Close")
         val choice = JOptionPane.showOptionDialog(this, panel, "Account security",
             JOptionPane.DEFAULT_OPTION, JOptionPane.PLAIN_MESSAGE, null, options, options[1])
         if (choice == 0) {
+            registerPasskey(client, currentToken); return
+        }
+        if (choice == 1) {
             val selected = list.selectedIndex
             if (selected < 0 || !rows[selected].active) {
                 showError(IllegalArgumentException("Select an active passkey first")); return
@@ -585,8 +695,10 @@ private class DesktopWindow : JFrame("AIBrain") {
             try {
                 val consent = client.memoryConsent(currentToken)
                 val records = client.listMemories(currentToken)
+                val history = client.memoryHistory(currentToken)
+                val candidates = client.memoryCandidates(currentToken)
                 SwingUtilities.invokeLater {
-                    if (isCurrentSession(currentToken, requestEpoch)) showPersonalMemoryManager(client, currentToken, consent, records)
+                    if (isCurrentSession(currentToken, requestEpoch)) showPersonalMemoryManager(client, currentToken, consent, records, history, candidates)
                 }
             } catch (error: Throwable) {
                 if (error is SessionExpiredException) invalidateExpiredSession(currentToken, requestEpoch)
@@ -603,6 +715,8 @@ private class DesktopWindow : JFrame("AIBrain") {
         currentToken: String,
         consent: JsonObject,
         records: List<JsonObject>,
+        history: List<JsonObject>,
+        candidates: List<JsonObject>,
     ) {
         val enabled = consent["enabled"]?.jsonPrimitive?.booleanOrNull == true
         val consentStatus = consent["status"]?.jsonPrimitive?.contentOrNull ?: "unknown"
@@ -621,6 +735,8 @@ private class DesktopWindow : JFrame("AIBrain") {
             "\nAssistant retrieval: " + (if (enabled) "enabled" else "disabled") +
             "\nRetention: " + retention + " days" +
             "\nRecords stored: " + rows.size +
+            "\nPending candidates: " + candidates.count { it["status"]?.jsonPrimitive?.contentOrNull == "pending" } +
+            "\nHistory entries: " + history.size +
             "\n\nConsent is account-scoped. You can revoke it, change retention, export your records, or erase them."
         )
         summary.isEditable = false
@@ -638,6 +754,9 @@ private class DesktopWindow : JFrame("AIBrain") {
         } else {
             options += "Enable personal-memory consent"
         }
+        options += "Edit selected record"
+        options += "Review memory candidates"
+        options += "View memory history"
         options += "Export records"
         options += "Delete selected record"
         options += "Delete all records"
@@ -679,6 +798,62 @@ private class DesktopWindow : JFrame("AIBrain") {
                 if (confirm == JOptionPane.YES_OPTION) runMemoryAction("Revoking consent and purging records…", client, currentToken) {
                     client.revokeMemoryConsent(currentToken, true)
                 }
+            }
+            "Edit selected record" -> {
+                val selected = list.selectedIndex
+                if (selected < 0) { showError(IllegalArgumentException("Select a memory record first")); return }
+                val row = rows[selected]
+                val original = records[selected]["value"]?.toString().orEmpty()
+                val valueText = JOptionPane.showInputDialog(this, "New JSON value:", original) ?: return
+                val confidenceText = JOptionPane.showInputDialog(this, "Confidence (0.0–1.0):", "1.0") ?: return
+                val confidence = confidenceText.toDoubleOrNull()
+                if (confidence == null || confidence !in 0.0..1.0) {
+                    showError(IllegalArgumentException("Confidence must be from 0.0 to 1.0")); return
+                }
+                val confirm = JOptionPane.showConfirmDialog(this,
+                    "Replace this memory record?\n" + row.label,
+                    "Confirm memory edit", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE)
+                if (confirm == JOptionPane.YES_OPTION) runMemoryAction("Editing personal memory…", client, currentToken) {
+                    val value = runCatching { Json.parseToJsonElement(valueText) }
+                        .getOrElse { JsonPrimitive(valueText) }
+                    client.updateMemory(currentToken, row.id, value, confidence)
+                }
+            }
+            "Review memory candidates" -> {
+                val pending = candidates.filter { it["status"]?.jsonPrimitive?.contentOrNull == "pending" }
+                if (pending.isEmpty()) {
+                    JOptionPane.showMessageDialog(this, "No pending memory candidates."); return
+                }
+                val candidateRows = pending.map {
+                    val id = it["id"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val key = it["key"]?.jsonPrimitive?.contentOrNull ?: "unnamed"
+                    val value = it["value"]?.toString() ?: "null"
+                    MemoryRow(id, "$key · $value")
+                }
+                val selected = JOptionPane.showInputDialog(this, "Select a candidate:", "Memory candidates",
+                    JOptionPane.QUESTION_MESSAGE, null, candidateRows.toTypedArray(), candidateRows.first()) as? MemoryRow
+                if (selected != null) {
+                    val approve = JOptionPane.showConfirmDialog(this,
+                        "Approve this memory candidate?\n" + selected.label,
+                        "Confirm candidate approval", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE)
+                    if (approve == JOptionPane.YES_OPTION || approve == JOptionPane.NO_OPTION) {
+                        runMemoryAction("Resolving memory candidate…", client, currentToken) {
+                            client.resolveMemoryCandidate(currentToken, selected.id, approve == JOptionPane.YES_OPTION)
+                        }
+                    }
+                }
+            }
+            "View memory history" -> {
+                val lines = history.map { item ->
+                    val action = item["action"]?.jsonPrimitive?.contentOrNull ?: "change"
+                    val key = item["key"]?.jsonPrimitive?.contentOrNull ?: "unnamed"
+                    val at = item["occurred_at"]?.jsonPrimitive?.contentOrNull ?: "unknown time"
+                    "$action · $key · $at"
+                }
+                val view = JTextArea(lines.joinToString("\n").ifBlank { "No memory history." }, 16, 70)
+                view.isEditable = false
+                view.lineWrap = true
+                JOptionPane.showMessageDialog(this, JScrollPane(view), "Personal-memory history", JOptionPane.INFORMATION_MESSAGE)
             }
             "Export records" -> {
                 val exportEpoch = sessionEpoch
@@ -957,9 +1132,10 @@ private class DesktopWindow : JFrame("AIBrain") {
         api = null
         clearSessionConversation()
         provider.removeAllItems()
-        runCatching { vault.clear() }.onFailure {
-            status.text = "Signed out locally; encrypted vault cleanup failed"
+        runCatching { sessionStore.clear(currentAccount ?: "") }.onFailure {
+            status.text = "Signed out locally; local credential cleanup failed"
         }
+        currentAccount = null
         transcript.append("\nSigned out locally. Encrypted session removed.\n")
         if (currentToken == null || client == null) {
             status.text = "Signed out"
@@ -1015,14 +1191,15 @@ private class DesktopWindow : JFrame("AIBrain") {
         clearSessionConversation()
         provider.removeAllItems()
         val vaultCleared = try {
-            vault.clear()
+            sessionStore.clear(currentAccount ?: "")
+            currentAccount = null
             true
         } catch (error: Exception) {
             showError(error)
             false
         }
         transcript.append("\nSigned out locally; account deletion is in progress.\n")
-        status.text = if (vaultCleared) "Deleting account…" else "Deleting account; local vault cleanup failed"
+        status.text = if (vaultCleared) "Deleting account…" else "Deleting account; local credential cleanup failed"
         Thread {
             try {
                 client.deleteAccount(currentToken)

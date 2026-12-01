@@ -148,6 +148,11 @@ class AIBrainApiClient(baseUrl: String) {
     fun listMultiAgentPlans(token: String): List<JsonObject> =
         requestArray("GET", "/api/v1/multi-agent/plans?limit=50", token).map { it.jsonObject }
 
+    fun getMultiAgentPlan(token: String, planId: String): JsonObject {
+        require(planId.matches(Regex("[0-9a-fA-F-]{36}")))
+        return request("GET", "/api/v1/multi-agent/plans/$planId", token = token)
+    }
+
     fun executeMultiAgentPlan(token: String, planId: String): JsonObject {
         require(planId.matches(Regex("[0-9a-fA-F-]{36}")))
         return request("POST", "/api/v1/multi-agent/plans/$planId/execute", token = token)
@@ -188,6 +193,30 @@ class AIBrainApiClient(baseUrl: String) {
     fun deleteMemory(token: String, memoryId: String) {
         require(memoryId.matches(Regex("[0-9a-fA-F-]{36}")))
         request("DELETE", "/api/v1/personal/memory/$memoryId", token = token)
+    }
+
+    fun updateMemory(token: String, memoryId: String, value: JsonElement, confidence: Double, key: String? = null, memoryType: String? = null): JsonObject {
+        require(memoryId.matches(Regex("[0-9a-fA-F-]{36}")))
+        require(confidence in 0.0..1.0)
+        val body = buildJsonObject {
+            put("value", value)
+            put("confidence", confidence)
+            if (!key.isNullOrBlank()) put("key", key.take(200))
+            if (memoryType != null) put("memory_type", memoryType)
+        }
+        return request("PATCH", "/api/v1/personal/memory/$memoryId", body, token)
+    }
+
+    fun memoryHistory(token: String): List<JsonObject> =
+        requestArray("GET", "/api/v1/personal/memory/history?limit=100", token).map { it.jsonObject }
+
+    fun memoryCandidates(token: String): List<JsonObject> =
+        requestArray("GET", "/api/v1/personal/memory/candidates", token).map { it.jsonObject }
+
+    fun resolveMemoryCandidate(token: String, candidateId: String, approved: Boolean): JsonObject {
+        require(candidateId.matches(Regex("[0-9a-fA-F-]{36}")))
+        val body = buildJsonObject { put("approved", approved) }
+        return request("POST", "/api/v1/personal/memory/candidates/$candidateId/resolve", body, token)
     }
 
     fun accountProfile(token: String): JsonObject =

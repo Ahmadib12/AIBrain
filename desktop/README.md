@@ -39,10 +39,13 @@ The default API URL is intentionally invalid.
 - Explicit logout and server-side session revocation attempt.
 - Explicit account deletion with typed confirmation and immediate local-session invalidation.
 - Cancellation of active SSE chat streams; cancelled or stale responses are not added to conversation history.
-- Optional local session persistence encrypted with AES-256-GCM; key material
-  is derived from a separate user-supplied vault passphrase with PBKDF2-HMAC-SHA256.
+- Native OS credential-store integration for Windows Credential Manager, macOS Keychain, and Linux `secret-tool` Secret Service.
+- Encrypted AES-256-GCM vault fallback for native-store-unavailable, locked, or inaccessible conditions.
 - Atomic vault writes and owner-only POSIX file permissions where supported.
-- CI builds a native application image for each runner OS (Windows, macOS, Linux) and publishes it as a short-lived workflow artifact.
+- Real passkey registration and sign-in ceremonies in the system browser, followed by backend challenge and credential verification.
+- Multi-agent plan status refresh/polling, execution confirmation, cancellation confirmation, subtasks, dependencies, and saved-plan history.
+- Memory editing, history, candidate review/approval/rejection, export, deletion, retention, and owner-scoped refresh.
+- CI builds a native application image for each runner OS (Windows, macOS, Linux) and publishes it as a short-lived unsigned workflow artifact.
 - Local logout invalidates the in-memory session immediately; server-side revocation is confirmed asynchronously so the UI does not block on network failure.
 - 401 handling clears the encrypted local session.
 - No provider API keys, account passwords, or bearer tokens are written to logs.
@@ -55,9 +58,9 @@ session. Protect the OS user account and home directory; the vault is not a
 substitute for full-disk encryption. On Windows, file ACLs are inherited from
 the user profile directory. Do not use an untrusted shared workstation.
 
-This M22 client is not feature parity with Android yet. The desktop API client now models the backend WebAuthn registration/authentication options and verification contracts with request-shape tests, but the Swing UI does not yet perform the browser/system-authenticator ceremony or expose passkey enrollment/sign-in. Native OS keychain/credential-manager integration, advanced multi-agent live progress/retry/dependency editing, advanced memory record editing/history and candidate-review screens, file attachments, offline queues, auto-updates,
-signed installers, and hardware/device acceptance remain open M22 work or
-release gates. CI app-images are unsigned and are not installation packages. The desktop client does not claim these capabilities are done.
+The desktop passkey ceremony uses a loopback-only local callback and the system browser. It is a real `navigator.credentials.create/get` ceremony, but production use requires the backend RP ID and allowed origins to include the deployment's approved WebAuthn origin. The backend remains authoritative and rejects replayed, expired, invalid, wrong-owner, or wrong-origin passkey responses.
+
+Remaining release gates include physical Windows/macOS passkey and native-keychain acceptance, macOS/Windows application-image startup, keyboard and accessibility acceptance on each OS, clean-install acceptance, signed installers, and updater trust. No signing credentials are inventoried or embedded. CI app-images are unsigned and are not release-ready installer packages.
 
 The M22 CI matrix exercises desktop API/vault tests, compilation, and native
 application-image packaging on Ubuntu, Windows, and macOS. The Linux job also
