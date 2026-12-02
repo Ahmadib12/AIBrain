@@ -251,7 +251,7 @@ class AIBrainJourneyTest {
         )
 
         composeRule.onNodeWithText("Enable personal memory").performClick()
-        composeRule.onNodeWithText("Saved data can include preferences, goals, context, projects, and related source and change-history details for this account.")
+        composeRule.onNodeWithText("Personal memory lets AIBrain use saved information to personalize assistance. Saved data can include preferences, goals, context, projects, and related source and change-history details for this account.")
             .assertExists()
         composeRule.onNodeWithText("Not now").performClick()
         assertEquals(0, server.requestCount)

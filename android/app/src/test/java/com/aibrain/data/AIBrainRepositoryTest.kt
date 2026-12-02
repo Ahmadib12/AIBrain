@@ -624,7 +624,7 @@ class AIBrainRepositoryTest {
         assertEquals("replacement-token", storage.token())
         assertTrue(repository.conversationHistory().isEmpty())
         assertTrue(repository.conversationHistoryState.value.isEmpty())
-        assertEquals("/api/v1/multi-agent/plans", server.takeRequest().path)
+        assertEquals("/api/v1/multi-agent/plans?limit=100", server.takeRequest().path)
         assertEquals("/api/v1/auth/login", server.takeRequest().path)
     }
 }

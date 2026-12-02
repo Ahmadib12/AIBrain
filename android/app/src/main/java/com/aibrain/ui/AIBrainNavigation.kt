@@ -83,7 +83,12 @@ fun AIBrainNavigation(
     val scope = rememberCoroutineScope()
     val backStackEntry by nav.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
-    var loggedIn by remember { mutableStateOf(repository.sessionStore.token() != null) }
+    val initialStartDestination = remember {
+        if (repository.sessionStore.token() != null) "conversation" else "login"
+    }
+    var loggedIn by remember {
+        mutableStateOf(initialStartDestination == "conversation")
+    }
     var loginNotice by remember { mutableStateOf<String?>(null) }
     var logoutNotice by remember { mutableStateOf<String?>(null) }
     val passkeySignIn: (suspend (String, Activity) -> Unit)? =
@@ -100,7 +105,7 @@ fun AIBrainNavigation(
     fun navigateToLogin() {
         loggedIn = false
         nav.navigate("login") {
-            popUpTo(0) { inclusive = true }
+            popUpTo("conversation") { inclusive = true }
             launchSingleTop = true
         }
     }
@@ -113,7 +118,7 @@ fun AIBrainNavigation(
             }
         } else if (!loggedIn && currentRoute != null && currentRoute != "login") {
             nav.navigate("login") {
-                popUpTo(0) { inclusive = true }
+                popUpTo("conversation") { inclusive = true }
                 launchSingleTop = true
             }
         }
@@ -122,7 +127,7 @@ fun AIBrainNavigation(
     Column(modifier = Modifier.fillMaxSize()) {
         NavHost(
             navController = nav,
-            startDestination = if (loggedIn) "conversation" else "login",
+            startDestination = initialStartDestination,
             modifier = Modifier.weight(1f),
         ) {
             composable("login") {
