@@ -62,11 +62,9 @@ jobs:
           script: |
             adb logcat -c
             set +e
-            cd android
             ./gradlew connectedDebugAndroidTest --stacktrace --info
             status=$?
-            cd ..
-            adb logcat -d > android-emulator-logcat.txt
+            adb logcat -d > ../android-emulator-logcat.txt
             exit $status
       - name: Upload Android emulator diagnostics
         if: always()
