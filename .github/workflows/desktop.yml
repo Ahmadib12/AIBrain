@@ -1,0 +1,71 @@
+name: Desktop
+
+on:
+  push:
+    branches:
+      - "feat/m22-desktop-client"
+  pull_request:
+    paths:
+      - "desktop/**"
+      - ".github/workflows/desktop.yml"
+
+# A push and pull_request can target the same branch commit. Keep only the
+# newest desktop validation queued for this branch to avoid runner starvation.
+concurrency:
+  group: desktop-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.2"
+      - name: Run desktop tests
+        working-directory: desktop
+        run: gradle test
+      - name: Compile desktop application
+        working-directory: desktop
+        run: gradle build installDist
+      - name: Package native application image
+        working-directory: desktop
+        shell: bash
+        run: |
+          jpackage --type app-image \
+            --input build/install/aibrain-desktop/lib \
+            --name AIBrain \
+            --main-jar aibrain-desktop-0.1.0.jar \
+            --main-class com.aibrain.desktop.DesktopMainKt \
+            --dest build/package
+      - name: Smoke launch Linux application image
+        if: runner.os == 'Linux'
+        working-directory: desktop
+        shell: bash
+        run: |
+          set +e
+          timeout 10s xvfb-run -a build/package/AIBrain/bin/AIBrain
+          status=$?
+          if [ "$status" -ne 124 ]; then
+            echo "Packaged application exited before the startup smoke timeout (status $status)"
+            exit 1
+          fi
+      - name: Upload platform application image
+        uses: actions/upload-artifact@v4
+        with:
+          name: aibrain-desktop-${{ runner.os }}
+          path: desktop/build/package/AIBrain*
+          if-no-files-found: error
+          retention-days: 14

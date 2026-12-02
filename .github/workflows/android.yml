@@ -41,7 +41,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: android-test-reports
-          path: android/app/build/reports/tests/
+          path: |
+            android/app/build/reports/tests/
+            android/app/build/reports/androidTests/
           if-no-files-found: ignore
           retention-days: 7
       - name: Emulator end-to-end tests
@@ -54,10 +56,24 @@ jobs:
           arch: x86_64
           emulator-boot-timeout: 1200
           pre-emulator-launch-script: |
-            if [ -e /dev/kvm ]; then
-              echo "KVM available for emulator acceleration"
-            else
-              echo "KVM unavailable; using explicitly enabled TCG software emulation"
-            fi
+            test ! -e /dev/kvm || echo "KVM available for emulator acceleration"; test -e /dev/kvm || echo "KVM unavailable; using explicitly enabled TCG software emulation"
           disable-animations: true
-          script: cd android && ./gradlew connectedDebugAndroidTest --stacktrace --info
+          script: |
+            adb logcat -c
+            set +e
+            cd android
+            ./gradlew connectedDebugAndroidTest --stacktrace --info
+            status=$?
+            cd ..
+            adb logcat -d > android-emulator-logcat.txt
+            exit $status
+      - name: Upload Android emulator diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-emulator-diagnostics
+          path: |
+            android-emulator-logcat.txt
+            android/app/build/reports/androidTests/
+          if-no-files-found: ignore
+          retention-days: 7

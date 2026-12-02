@@ -439,3 +439,18 @@ Request-body limits remain 1 MiB by default for ordinary endpoints.
 `AIBRAIN_RUNNER_EVIDENCE_MAX_REQUEST_BODY_BYTES` defaults to 15 MiB and applies
 only to the `/api/v1/tools/runner/evidence` route family; conformance artifacts
 are independently capped at 2 MiB each and 10 MiB total.
+
+
+## Desktop client — M22
+
+The cross-platform desktop client lives in `desktop/`. It provides account
+registration/sign-in, streamed multi-turn chat, provider selection, account and
+session management, passkey inventory/revocation, multi-agent plan review and
+execution, consent-first personal-memory controls, and an opt-in AES-GCM
+encrypted local session vault. It uses the same versioned backend APIs as
+Android and keeps provider credentials and authorization policy server-owned.
+
+See [Desktop README](desktop/README.md). M22 remains in progress: WebAuthn
+enrollment/authentication ceremonies, native OS credential storage, advanced
+multi-agent and memory workflows, packaging/signing, accessibility, and
+desktop runtime acceptance remain outstanding.
