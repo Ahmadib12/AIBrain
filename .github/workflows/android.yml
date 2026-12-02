@@ -52,11 +52,7 @@ jobs:
           arch: x86_64
           emulator-boot-timeout: 1200
           pre-emulator-launch-script: |
-            if [ -e /dev/kvm ]; then
-              echo "KVM available for emulator acceleration"
-            else
-              echo "KVM unavailable; using explicitly enabled TCG software emulation"
-            fi
+            test ! -e /dev/kvm || echo "KVM available for emulator acceleration"; test -e /dev/kvm || echo "KVM unavailable; using explicitly enabled TCG software emulation"
           disable-animations: true
           script: |
             adb logcat -c
