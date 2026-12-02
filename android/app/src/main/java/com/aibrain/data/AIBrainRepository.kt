@@ -277,6 +277,22 @@ class AIBrainRepository(
         return authenticated { token -> api.memoryConsent(authorization(token)) }
     }
 
+    suspend fun grantMemoryConsent(
+        retentionDays: Int = 365,
+    ): kotlinx.serialization.json.JsonObject {
+        require(retentionDays in 1..3650) { "Retention days must be between 1 and 3650" }
+        return authenticated { token ->
+            api.grantMemoryConsent(
+                authorization(token),
+                MemoryConsentGrantRequest(retentionDays),
+            )
+        }
+    }
+
+    suspend fun exportMemory(): kotlinx.serialization.json.JsonObject {
+        return authenticated { token -> api.exportMemory(authorization(token)) }
+    }
+
     suspend fun revokeMemoryConsent(
         purgeExisting: Boolean,
     ): Map<String, kotlinx.serialization.json.JsonElement> {
@@ -338,6 +354,10 @@ class AIBrainRepository(
 
     suspend fun passkeys(): List<Map<String, kotlinx.serialization.json.JsonElement>> {
         return authenticated { token -> api.passkeys(authorization(token)) }
+    }
+
+    suspend fun passkeyRecoveryStatus(): PasskeyRecoveryStatus {
+        return authenticated { token -> api.passkeyRecoveryStatus(authorization(token)) }
     }
 
     suspend fun revokePasskey(

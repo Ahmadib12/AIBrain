@@ -46,6 +46,11 @@ listing/revocation and security events, passkey authentication/enrollment,
 authenticated provider catalog, streaming chat, multi-agent roles and plan
 CRUD/execute/cancel, and personal memory consent, retention, Digital Twin,
 records, candidates, history, and sync APIs.
+M23 adds an explicit plan-review confirmation before execution, an informed
+memory-consent grant flow, owner-authenticated memory export through Android's
+document picker, and a recovery-code status count that never displays codes.
+These client changes have not been accepted by an Android build or emulator in
+the current environment.
 
 ## Security and integration boundaries
 

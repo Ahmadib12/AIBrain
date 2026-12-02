@@ -2,6 +2,7 @@ package com.aibrain.ui
 
 import android.Manifest
 import android.app.Activity
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
@@ -9,7 +10,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
@@ -43,6 +47,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import android.content.pm.PackageManager
+import java.io.IOException
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -56,13 +61,18 @@ import com.aibrain.data.MemoryHistoryEntry
 import com.aibrain.data.MemoryRecord
 import com.aibrain.data.MemorySyncChange
 import com.aibrain.data.PasskeyAuthenticator
+import com.aibrain.data.PasskeyRecoveryStatus
 import com.aibrain.data.ProviderCatalogEntry
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 @Composable
 fun AIBrainNavigation(
@@ -591,6 +601,7 @@ private fun AgentsScreen(repository: AIBrainRepository, onUnauthorized: () -> Un
     var activePlanActions by remember { mutableStateOf(emptySet<String>()) }
     var plansRequiringRefresh by remember { mutableStateOf(emptySet<String>()) }
     var createRequiresRefresh by remember { mutableStateOf(false) }
+    var pendingExecutionPlan by remember { mutableStateOf<CoordinationPlan?>(null) }
     val scope = rememberCoroutineScope()
 
     fun updatePlanAction(planId: String, action: suspend () -> CoordinationPlan) {
@@ -613,6 +624,61 @@ private fun AgentsScreen(repository: AIBrainRepository, onUnauthorized: () -> Un
                 activePlanActions = activePlanActions - planId
             }
         }
+    }
+
+    pendingExecutionPlan?.let { plan ->
+        val requestText = plan.request?.get("request")?.jsonPrimitive?.contentOrNull
+            ?: "Request details are unavailable."
+        val details = buildString {
+            append("Request:\n")
+            append(requestText)
+            append("\n\nSubtasks:\n")
+            if (plan.subtasks.isEmpty()) {
+                append("No subtask details are available.")
+            } else {
+                plan.subtasks.forEachIndexed { index, subtask ->
+                    append("\n${index + 1}. ${subtask.title}\n")
+                    append("Role: ${subtask.role_id}\n")
+                    append("Goal: ${subtask.goal}\n")
+                    append("Status: ${subtask.status}\n")
+                    if (subtask.dependencies.isNotEmpty()) {
+                        append("Dependencies: ${subtask.dependencies.joinToString()}\n")
+                    }
+                    subtask.result?.takeIf { it.isNotEmpty() }?.let {
+                        append("Available result details: $it\n")
+                    }
+                }
+            }
+            append("\nExecution is handled by the backend and does not grant tool permissions.")
+        }
+        AlertDialog(
+            onDismissRequest = { pendingExecutionPlan = null },
+            title = { Text("Review plan before execution") },
+            text = {
+                Text(
+                    details,
+                    modifier = Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState()),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = plan.id !in activePlanActions &&
+                        plan.id !in plansRequiringRefresh &&
+                        plan.status == "proposed",
+                    onClick = {
+                        pendingExecutionPlan = null
+                        updatePlanAction(plan.id) { repository.executePlan(plan.id) }
+                    },
+                ) {
+                    Text("Execute plan")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingExecutionPlan = null }) {
+                    Text("Cancel")
+                }
+            },
+        )
     }
 
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
@@ -683,19 +749,22 @@ private fun AgentsScreen(repository: AIBrainRepository, onUnauthorized: () -> Un
                     Column(modifier = Modifier.padding(12.dp)) {
                         Text("Plan ${plan.id}")
                         Text("Status: ${plan.status}")
+                        plan.request?.get("request")?.jsonPrimitive?.contentOrNull?.let {
+                            Text("Request: $it")
+                        }
                         plan.subtasks.forEach { subtask ->
                             Text("${subtask.role_id} • ${subtask.title}: ${subtask.status}")
+                            Text("Goal: ${subtask.goal}")
                         }
                         Row {
                             Button(
-                                enabled = plan.id !in activePlanActions &&
+                                enabled = plan.status == "proposed" &&
+                                    plan.id !in activePlanActions &&
                                     plan.id !in plansRequiringRefresh,
                                 onClick = {
-                                    updatePlanAction(plan.id) {
-                                        repository.executePlan(plan.id)
-                                    }
+                                    pendingExecutionPlan = plan
                                 },
-                            ) { Text("Execute plan") }
+                            ) { Text("Review plan") }
                             Button(
                                 enabled = plan.id !in activePlanActions &&
                                     plan.id !in plansRequiringRefresh,
@@ -727,6 +796,7 @@ private fun AccountScreen(
     var showClearHistoryDialog by remember { mutableStateOf(false) }
     var passkeyPassword by remember { mutableStateOf("") }
     var passkeys by remember { mutableStateOf(listOf<Map<String, kotlinx.serialization.json.JsonElement>>()) }
+    var recoveryStatus by remember { mutableStateOf<PasskeyRecoveryStatus?>(null) }
     var pendingPasskeyRevoke by remember { mutableStateOf<String?>(null) }
     var registeringPasskey by remember { mutableStateOf(false) }
     var passkeyNotice by remember { mutableStateOf<String?>(null) }
@@ -749,6 +819,16 @@ private fun AccountScreen(
                 sessions = repository.sessions()
                 events = repository.sessionSecurityEvents()
                 passkeys = repository.passkeys()
+                try {
+                    recoveryStatus = repository.passkeyRecoveryStatus()
+                } catch (failure: Exception) {
+                    if (failure is CancellationException) throw failure
+                    if (repository.handleUnauthorizedIfNeeded(failure)) {
+                        onUnauthorized()
+                    } else {
+                        recoveryStatus = null
+                    }
+                }
                 error = null
             } catch (failure: Exception) {
                 if (failure is CancellationException) throw failure
@@ -929,25 +1009,6 @@ private fun AccountScreen(
                 Text(if (registeringPasskey) "Waiting for passkey..." else "Register passkey")
             }
             passkeyNotice?.let { Text(it) }
-            Text("Registered passkeys")
-            passkeys.forEach { passkey ->
-                val revokedAt = displayValue(passkey, "revoked_at")
-                Card(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                    Column(modifier = Modifier.padding(8.dp)) {
-                        Text(displayValue(passkey, "name"))
-                        Text("Device: ${displayValue(passkey, "device_type")}")
-                        Text("Created: ${displayValue(passkey, "created_at")}")
-                        Text(if (revokedAt == "null" || revokedAt == "Not available") "Status: Active" else "Status: Revoked")
-                        if (revokedAt == "null" || revokedAt == "Not available") {
-                            TextButton(onClick = {
-                                pendingPasskeyRevoke = displayValue(passkey, "id")
-                            }) {
-                                Text("Revoke passkey")
-                            }
-                        }
-                    }
-                }
-            }
         }
         Button(enabled = !loading, onClick = ::refresh) {
             Text(if (loading) "Refreshing..." else "Refresh sessions and security events")
@@ -956,7 +1017,17 @@ private fun AccountScreen(
             Text("Clear local conversation history")
         }
         LazyColumn(modifier = Modifier.weight(1f)) {
-            item { Text("Passkeys") }
+            item { Text("Registered passkeys") }
+            item {
+                val count = recoveryStatus?.remaining
+                Text(
+                    when {
+                        count == null -> "Recovery-code status unavailable"
+                        count == 0 -> "Unused recovery codes: 0"
+                        else -> "Unused recovery codes: $count"
+                    },
+                )
+            }
             items(passkeys, key = { displayValue(it, "id") }) { passkey ->
                 val recordId = displayValue(passkey, "id")
                 val revokedAt = displayValue(passkey, "revoked_at")
@@ -1008,8 +1079,21 @@ private fun AccountScreen(
     }
 }
 
+internal fun interface MemoryExportPicker {
+    fun launch(onResult: (Uri?) -> Unit)
+}
+
+internal fun interface MemoryExportWriter {
+    fun write(uri: Uri, content: ByteArray)
+}
+
 @Composable
-private fun MemoryScreen(repository: AIBrainRepository, onUnauthorized: () -> Unit) {
+internal fun MemoryScreen(
+    repository: AIBrainRepository,
+    onUnauthorized: () -> Unit,
+    exportPickerOverride: MemoryExportPicker? = null,
+    exportWriterOverride: MemoryExportWriter? = null,
+) {
     var memories by remember { mutableStateOf(listOf<MemoryRecord>()) }
     var candidates by remember { mutableStateOf(listOf<MemoryCandidate>()) }
     var history by remember { mutableStateOf(listOf<MemoryHistoryEntry>()) }
@@ -1017,11 +1101,34 @@ private fun MemoryScreen(repository: AIBrainRepository, onUnauthorized: () -> Un
     var twinRecords by remember { mutableStateOf(listOf<DigitalTwinRecord>()) }
     var consentStatus by remember { mutableStateOf("Not loaded") }
     var retentionDays by remember { mutableStateOf("") }
-    var showConsentDialog by remember { mutableStateOf(false) }
+    var retentionPolicyDays by remember { mutableStateOf<Int?>(null) }
+    var showGrantConsentDialog by remember { mutableStateOf(false) }
+    var showRevokeConsentDialog by remember { mutableStateOf(false) }
+    var grantingConsent by remember { mutableStateOf(false) }
+    var exporting by remember { mutableStateOf(false) }
+    var exportStatus by remember { mutableStateOf<String?>(null) }
+    var pendingDocumentResult by remember { mutableStateOf<((Uri?) -> Unit)?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(false) }
     var candidateActions by remember { mutableStateOf(emptySet<String>()) }
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val documentLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        val callback = pendingDocumentResult
+        pendingDocumentResult = null
+        callback?.invoke(uri)
+    }
+    val exportPicker = exportPickerOverride ?: MemoryExportPicker { callback ->
+        pendingDocumentResult = callback
+        documentLauncher.launch("aibrain-personal-memory-export.json")
+    }
+    val exportWriter = exportWriterOverride ?: MemoryExportWriter { uri, content ->
+        val output = context.contentResolver.openOutputStream(uri, "wt")
+            ?: throw IOException("Could not open the selected export destination")
+        output.use { it.write(content) }
+    }
 
     fun handleFailure(failure: Exception, message: String) {
         if (failure is CancellationException) throw failure
@@ -1071,14 +1178,119 @@ private fun MemoryScreen(repository: AIBrainRepository, onUnauthorized: () -> Un
             } catch (failure: Exception) {
                 handleFailure(failure, "Could not revoke memory consent")
             } finally {
-                showConsentDialog = false
+                showRevokeConsentDialog = false
             }
         }
     }
 
-    if (showConsentDialog) {
+    fun grantConsent(days: Int) {
+        if (grantingConsent) return
+        grantingConsent = true
+        scope.launch {
+            try {
+                val response = repository.grantMemoryConsent(days)
+                val consent = response["consent"]?.jsonObject
+                consentStatus = consent?.get("status")?.jsonPrimitive?.contentOrNull ?: "Unknown"
+                retentionPolicyDays = consent?.get("retention_days")
+                    ?.jsonPrimitive?.contentOrNull?.toIntOrNull()
+                retentionDays = retentionPolicyDays?.toString() ?: ""
+                exportStatus = null
+                error = null
+            } catch (failure: Exception) {
+                handleFailure(failure, "Could not enable personal memory")
+            } finally {
+                grantingConsent = false
+                showGrantConsentDialog = false
+            }
+        }
+    }
+
+    fun requestMemoryExport() {
+        if (exporting) return
+        exportStatus = null
+        error = null
+        exporting = true
+        try {
+            exportPicker.launch { uri ->
+                if (uri == null) {
+                    exporting = false
+                    exportStatus = "Export cancelled"
+                } else {
+                    scope.launch {
+                        var content: ByteArray? = null
+                        try {
+                            val export = repository.exportMemory()
+                            content = export.toString().encodeToByteArray()
+                            exportWriter.write(uri, content)
+                            val count = export["memories"]?.jsonArray?.size ?: 0
+                            exportStatus = if (count == 0) {
+                                "Export saved; no memory records were present"
+                            } else {
+                                "Export saved with $count memory records"
+                            }
+                        } catch (failure: Exception) {
+                            handleFailure(failure, "Could not export personal memory")
+                        } finally {
+                            content?.fill(0)
+                            exporting = false
+                        }
+                    }
+                }
+            }
+        } catch (failure: Exception) {
+            exporting = false
+            handleFailure(failure, "Could not open the export destination")
+        }
+    }
+
+    if (showGrantConsentDialog) {
         AlertDialog(
-            onDismissRequest = { showConsentDialog = false },
+            onDismissRequest = { if (!grantingConsent) showGrantConsentDialog = false },
+            title = { Text("Enable personal memory?") },
+            text = {
+                Column {
+                    Text(
+                        "Personal memory lets AIBrain use saved information to personalize assistance. " +
+                            "Saved data can include preferences, goals, context, projects, and related " +
+                            "source and change-history details for this account.",
+                    )
+                    Text(
+                        "You choose the retention period. You can revoke consent at any time; " +
+                            "revocation stops assistant retrieval, and you may separately purge saved records.",
+                    )
+                    OutlinedTextField(
+                        value = retentionDays,
+                        onValueChange = {
+                            retentionDays = it.filter(Char::isDigit).take(4)
+                        },
+                        label = { Text("Retention days (1–3650)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !grantingConsent &&
+                        retentionDays.toIntOrNull()?.let { it in 1..3650 } == true,
+                    onClick = { retentionDays.toIntOrNull()?.let(::grantConsent) },
+                ) {
+                    Text(if (grantingConsent) "Enabling..." else "Grant consent")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !grantingConsent,
+                    onClick = { showGrantConsentDialog = false },
+                ) {
+                    Text("Not now")
+                }
+            },
+        )
+    }
+
+    if (showRevokeConsentDialog) {
+        AlertDialog(
+            onDismissRequest = { showRevokeConsentDialog = false },
             title = { Text("Revoke personal memory consent?") },
             text = {
                 Text("Assistant retrieval stops immediately. You can also erase saved memories.")
@@ -1090,7 +1302,7 @@ private fun MemoryScreen(repository: AIBrainRepository, onUnauthorized: () -> Un
             },
             dismissButton = {
                 Row {
-                    TextButton(onClick = { showConsentDialog = false }) {
+                    TextButton(onClick = { showRevokeConsentDialog = false }) {
                         Text("Keep consent")
                     }
                     TextButton(onClick = { revokeConsent(purgeExisting = true) }) {
@@ -1104,8 +1316,20 @@ private fun MemoryScreen(repository: AIBrainRepository, onUnauthorized: () -> Un
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
         Text("Personal memory")
         Text("Consent: $consentStatus")
+        retentionPolicyDays?.let { Text("Retention policy: $it days") }
+        if (consentStatus != "active") {
+            Button(
+                enabled = !grantingConsent,
+                onClick = {
+                    if (retentionDays.isBlank()) retentionDays = "365"
+                    showGrantConsentDialog = true
+                },
+            ) {
+                Text("Enable personal memory")
+            }
+        }
         if (consentStatus == "active") {
-            TextButton(onClick = { showConsentDialog = true }) {
+            TextButton(onClick = { showRevokeConsentDialog = true }) {
                 Text("Revoke memory consent")
             }
             Row {
@@ -1121,7 +1345,10 @@ private fun MemoryScreen(repository: AIBrainRepository, onUnauthorized: () -> Un
                         scope.launch {
                             try {
                                 val days = retentionDays.toInt()
-                                repository.updateMemoryRetention(days)
+                                val response = repository.updateMemoryRetention(days)
+                                retentionPolicyDays = response["retention_days"]
+                                    ?.jsonPrimitive?.contentOrNull?.toIntOrNull()
+                                retentionDays = retentionPolicyDays?.toString() ?: ""
                                 error = null
                             } catch (failure: Exception) {
                                 handleFailure(failure, "Could not update memory retention")
@@ -1131,6 +1358,10 @@ private fun MemoryScreen(repository: AIBrainRepository, onUnauthorized: () -> Un
                 ) { Text("Save retention") }
             }
         }
+        Button(enabled = !exporting, onClick = ::requestMemoryExport) {
+            Text(if (exporting) "Exporting..." else "Export my memory data")
+        }
+        exportStatus?.let { Text(it) }
         Row {
             Button(
                 enabled = !loading,
@@ -1140,10 +1371,16 @@ private fun MemoryScreen(repository: AIBrainRepository, onUnauthorized: () -> Un
                         try {
                             val consent = repository.memoryConsent()
                             consentStatus = consent["status"]?.toString()?.trim('"') ?: "Unknown"
-                            retentionDays = consent["retention_days"]?.toString()?.trim('"') ?: ""
+                            retentionPolicyDays = consent["retention_days"]
+                                ?.jsonPrimitive?.contentOrNull?.toIntOrNull()
+                            retentionDays = retentionPolicyDays?.toString() ?: ""
                             memories = repository.memories()
-                            val twin = repository.digitalTwin()
-                            twinRecords = twin.preferences + twin.goals + twin.projects
+                            if (consentStatus == "active") {
+                                val twin = repository.digitalTwin()
+                                twinRecords = twin.preferences + twin.goals + twin.projects
+                            } else {
+                                twinRecords = emptyList()
+                            }
                             error = null
                         } catch (failure: Exception) {
                             handleFailure(failure, "Could not load approved memory")

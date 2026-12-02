@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - feat/m21-android-client
+      - feat/m23-implementation
   pull_request:
 
 jobs:

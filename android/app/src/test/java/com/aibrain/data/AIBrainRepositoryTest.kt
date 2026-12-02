@@ -23,6 +23,7 @@ import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.JsonObject
 import java.io.IOException
@@ -151,12 +152,15 @@ class AIBrainRepositoryTest {
 
     @Test
     fun unauthorized_authenticated_request_clears_session() = runBlocking {
+        repository.appendConversationTurn("user", "private account data")
         server.enqueue(MockResponse().setResponseCode(401).setBody("""{"detail":"expired"}"""))
 
         assertThrows(AIBrainRepository.UnauthorizedException::class.java) {
             runBlocking { repository.plans() }
         }
         assertNull(storage.token())
+        assertTrue(repository.conversationHistory().isEmpty())
+        assertTrue(repository.conversationHistoryState.value.isEmpty())
     }
 
     @Test
@@ -243,6 +247,26 @@ class AIBrainRepositoryTest {
         assertEquals("", storage.draft())
         assertTrue(repository.conversationHistory().isEmpty())
         assertTrue(repository.conversationHistoryState.value.isEmpty())
+    }
+
+    @Test
+    fun logging_in_after_logout_does_not_restore_previous_account_history() = runBlocking {
+        repository.appendConversationTurn("user", "private account data")
+        server.enqueue(MockResponse().setBody("""{"status":"logged_out"}"""))
+        repository.logout()
+        server.enqueue(
+            MockResponse().setBody(
+                """{"access_token":"second-account-token","user":{"id":"user-2","email":"second@example.com"}}""",
+            ),
+        )
+
+        repository.login("second@example.com", "password")
+
+        assertEquals("second-account-token", storage.token())
+        assertTrue(repository.conversationHistory().isEmpty())
+        assertTrue(repository.conversationHistoryState.value.isEmpty())
+        assertEquals("/api/v1/auth/logout", server.takeRequest().path)
+        assertEquals("/api/v1/auth/login", server.takeRequest().path)
     }
 
     @Test
@@ -480,6 +504,128 @@ class AIBrainRepositoryTest {
             retentionRequest.path,
         )
         assertEquals("""{"retention_days":180}""", retentionRequest.body.readUtf8())
+    }
+
+    @Test
+    fun memory_consent_grant_export_and_passkey_recovery_match_owner_contracts() = runBlocking {
+        server.enqueue(
+            MockResponse().setBody(
+                """{"consent":{"status":"active","enabled":true,"policy_version":1,"retention_days":180,"granted_at":"2026-01-01T00:00:00Z","revoked_at":null},"notice":"Consent notice"}""",
+            ),
+        )
+        server.enqueue(
+            MockResponse().setBody(
+                """{"schema_version":3,"user_id":"owner-1","exported_at":"2026-01-01T00:00:00Z","consent":{"status":"active"},"memories":[],"change_history":[]}""",
+            ),
+        )
+        server.enqueue(MockResponse().setBody("""{"remaining":2}"""))
+
+        val consent = repository.grantMemoryConsent(retentionDays = 180)
+        val export = repository.exportMemory()
+        val recoveryStatus = repository.passkeyRecoveryStatus()
+
+        assertEquals("active", consent["consent"]?.jsonObject?.get("status")?.jsonPrimitive?.content)
+        assertEquals("Consent notice", consent["notice"]?.jsonPrimitive?.content)
+        assertEquals("owner-1", export["user_id"]?.jsonPrimitive?.content)
+        assertEquals(0, export["memories"]?.jsonArray?.size)
+        assertEquals(2, recoveryStatus.remaining)
+
+        val grantRequest = server.takeRequest()
+        assertEquals("POST", grantRequest.method)
+        assertEquals("/api/v1/personal/memory/consent", grantRequest.path)
+        assertEquals("Bearer session-token", grantRequest.getHeader("Authorization"))
+        assertEquals("""{"retention_days":180}""", grantRequest.body.readUtf8())
+        val exportRequest = server.takeRequest()
+        assertEquals("POST", exportRequest.method)
+        assertEquals("/api/v1/personal/memory/export", exportRequest.path)
+        assertEquals("Bearer session-token", exportRequest.getHeader("Authorization"))
+        val recoveryRequest = server.takeRequest()
+        assertEquals("GET", recoveryRequest.method)
+        assertEquals("/api/v1/auth/passkeys/recovery-codes/status", recoveryRequest.path)
+        assertEquals("Bearer session-token", recoveryRequest.getHeader("Authorization"))
+    }
+
+    @Test
+    fun unauthorized_consent_export_and_recovery_requests_clear_the_session() = runBlocking {
+        repeat(3) {
+            server.enqueue(
+                MockResponse().setResponseCode(401).setBody("""{"detail":"expired"}"""),
+            )
+        }
+
+        assertThrows(AIBrainRepository.UnauthorizedException::class.java) {
+            runBlocking { repository.grantMemoryConsent() }
+        }
+        assertNull(storage.token())
+
+        storage.saveToken("session-token")
+        assertThrows(AIBrainRepository.UnauthorizedException::class.java) {
+            runBlocking { repository.exportMemory() }
+        }
+        assertNull(storage.token())
+
+        storage.saveToken("session-token")
+        assertThrows(AIBrainRepository.UnauthorizedException::class.java) {
+            runBlocking { repository.passkeyRecoveryStatus() }
+        }
+        assertNull(storage.token())
+        assertEquals(3, server.requestCount)
+        repeat(3) {
+            assertEquals("Bearer session-token", server.takeRequest().getHeader("Authorization"))
+        }
+    }
+
+    @Test
+    fun failed_consent_grant_preserves_the_authenticated_session() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(503))
+
+        assertThrows(HttpException::class.java) {
+            runBlocking { repository.grantMemoryConsent(retentionDays = 180) }
+        }
+
+        assertEquals("session-token", storage.token())
+        val request = server.takeRequest()
+        assertEquals("POST", request.method)
+        assertEquals("/api/v1/personal/memory/consent", request.path)
+        assertEquals("Bearer session-token", request.getHeader("Authorization"))
+        assertEquals("""{"retention_days":180}""", request.body.readUtf8())
+    }
+
+    @Test
+    fun failed_consent_revoke_propagates_without_clearing_the_session() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(503))
+
+        assertThrows(HttpException::class.java) {
+            runBlocking { repository.revokeMemoryConsent(purgeExisting = false) }
+        }
+
+        assertEquals("session-token", storage.token())
+        val request = server.takeRequest()
+        assertEquals("DELETE", request.method)
+        assertEquals("/api/v1/personal/memory/consent?purge_existing=false", request.path)
+        assertEquals("Bearer session-token", request.getHeader("Authorization"))
+    }
+
+    @Test
+    fun login_after_session_expiry_starts_without_expired_account_history() = runBlocking {
+        repository.appendConversationTurn("user", "expired account data")
+        server.enqueue(MockResponse().setResponseCode(401).setBody("""{"detail":"expired"}"""))
+        assertThrows(AIBrainRepository.UnauthorizedException::class.java) {
+            runBlocking { repository.plans() }
+        }
+        server.enqueue(
+            MockResponse().setBody(
+                """{"access_token":"replacement-token","user":{"id":"user-2","email":"second@example.com"}}""",
+            ),
+        )
+
+        repository.login("second@example.com", "password")
+
+        assertEquals("replacement-token", storage.token())
+        assertTrue(repository.conversationHistory().isEmpty())
+        assertTrue(repository.conversationHistoryState.value.isEmpty())
+        assertEquals("/api/v1/multi-agent/plans", server.takeRequest().path)
+        assertEquals("/api/v1/auth/login", server.takeRequest().path)
     }
 }
 

@@ -89,6 +89,8 @@ data class CoordinationSubtaskResult(
     val goal: String,
     val ordinal: Int,
     val status: String,
+    val dependencies: List<String> = emptyList(),
+    val agent_id: String? = null,
     val result: Map<String, JsonElement>? = null,
 )
 
@@ -96,12 +98,16 @@ data class CoordinationSubtaskResult(
 data class CoordinationPlan(
     val id: String,
     val status: String,
+    val request: JsonObject? = null,
     val subtasks: List<CoordinationSubtaskResult> = emptyList(),
     val result_json: String? = null,
 )
 
 @Serializable
-data class MemoryConsent(val status: String, val enabled: Boolean)
+data class MemoryConsentGrantRequest(val retention_days: Int = 365)
+
+@Serializable
+data class PasskeyRecoveryStatus(val remaining: Int)
 
 @Serializable
 data class MemoryCandidate(

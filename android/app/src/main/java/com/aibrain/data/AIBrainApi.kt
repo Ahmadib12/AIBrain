@@ -48,6 +48,11 @@ interface AIBrainApi {
         @Header("Authorization") authorization: String,
     ): List<Map<String, JsonElement>>
 
+    @GET("/api/v1/auth/passkeys/recovery-codes/status")
+    suspend fun passkeyRecoveryStatus(
+        @Header("Authorization") authorization: String,
+    ): PasskeyRecoveryStatus
+
     @HTTP(method = "DELETE", path = "/api/v1/auth/passkeys/{credentialRecordId}", hasBody = true)
     suspend fun revokePasskey(
         @Header("Authorization") authorization: String,
@@ -124,6 +129,12 @@ interface AIBrainApi {
         @Header("Authorization") authorization: String,
     ): Map<String, JsonElement>
 
+    @POST("/api/v1/personal/memory/consent")
+    suspend fun grantMemoryConsent(
+        @Header("Authorization") authorization: String,
+        @Body request: MemoryConsentGrantRequest,
+    ): JsonObject
+
     @DELETE("/api/v1/personal/memory/consent")
     suspend fun revokeMemoryConsent(
         @Header("Authorization") authorization: String,
@@ -145,6 +156,11 @@ interface AIBrainApi {
     suspend fun memories(
         @Header("Authorization") authorization: String,
     ): List<MemoryRecord>
+
+    @POST("/api/v1/personal/memory/export")
+    suspend fun exportMemory(
+        @Header("Authorization") authorization: String,
+    ): JsonObject
 
     @GET("/api/v1/personal/memory/history")
     suspend fun memoryHistory(
