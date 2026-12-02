@@ -58,7 +58,7 @@ session. Protect the OS user account and home directory; the vault is not a
 substitute for full-disk encryption. On Windows, file ACLs are inherited from
 the user profile directory. Do not use an untrusted shared workstation.
 
-The desktop passkey ceremony uses a loopback-only local callback and the system browser. It is a real `navigator.credentials.create/get` ceremony, but production use requires the backend RP ID and allowed origins to include the deployment's approved WebAuthn origin. The backend remains authoritative and rejects replayed, expired, invalid, wrong-owner, or wrong-origin passkey responses.
+The desktop passkey prototype uses a loopback-only local callback and the system browser to invoke `navigator.credentials.create/get`. Its callback uses an ephemeral localhost port, while WebAuthn RP ID and origin validation are enforced by both the browser and backend. This does not yet align with the backend's configured production RP ID/allowed-origin contract, so desktop passkey registration and sign-in are not accepted as production-ready. A stable, trusted origin bridge is still required; no client-side verification bypass is used.
 
 Remaining release gates include physical Windows/macOS passkey and native-keychain acceptance, macOS/Windows application-image startup, keyboard and accessibility acceptance on each OS, clean-install acceptance, signed installers, and updater trust. No signing credentials are inventoried or embedded. CI app-images are unsigned and are not release-ready installer packages.
 
