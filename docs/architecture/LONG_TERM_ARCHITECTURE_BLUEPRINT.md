@@ -1240,3 +1240,78 @@ AIBrain's existing foundation supports a long-term evolution in principle, but n
 The architecture should preserve the provider-independent router, modular adapters, capability registries, deterministic orchestration, typed contracts, bounded context, and reproducible evaluation already present in the repository. It should strengthen them with explicit identity, policy, consent, persistence, memory lifecycle, capability versioning, and tool-security boundaries before adding personal or consequential features.
 
 The first milestone that introduces persistent personal data or external actions should also implement the prerequisites for those behaviors. Additional providers, clients, modalities, agents, and platforms should be introduced through the established boundaries only when real requirements validate them.
+
+
+## 16. Founder strategy and customer-validation requirements
+
+This section translates the product vision into business and delivery constraints. It is a proposed strategy, not evidence of product-market fit, customer demand, revenue, or completed implementation.
+
+### 16.1 Initial product focus
+
+AIBrain's long-term ambition is a universal personal AI assistant. The first commercial proof must be narrower: choose one clearly defined user segment and one recurring task that AIBrain can complete reliably better than the user's current alternative.
+
+Candidate early segments to validate include developers, students, and technology professionals. Do not treat these as selected markets until interviews and usage evidence support the choice.
+
+The initial product experience should demonstrate an end-to-end task:
+- understand the user's request;
+- select an appropriate available provider or local model;
+- use only the capabilities and tools required;
+- enforce authorization and explicit approval for consequential actions;
+- return a useful result and explain relevant limitations;
+- measure completion, latency, reliability, and cost.
+
+### 16.2 Differentiation hypotheses to test
+
+Potential differentiators are hypotheses, not established advantages:
+- provider-independent routing across approved cloud and local models;
+- user-controlled memory and portable personal context;
+- permission-governed tools and bounded agents;
+- Android and desktop continuity;
+- transparent model, privacy, and cost choices.
+
+Do not market a capability as available until it is implemented, tested, and verified. Do not claim that multiple providers automatically produce better answers.
+
+### 16.3 Trust, privacy, and safety as product requirements
+
+- Memory must remain inspectable, correctable, exportable, and deletable under the user's controls.
+- Provider routing must respect data classification, consent, locality, and fallback policy.
+- Tool execution must pass through the authorization boundary; consequential actions require the applicable explicit approval.
+- Do not infer consent from device access, account status, or prior use.
+- Collect only data needed for the validated first use case.
+
+### 16.4 Business and operating hypotheses
+
+Possible future revenue approaches include a free entry tier and paid advanced capabilities, or business plans for managed deployments. These are experiments to validate, not approved pricing or forecasts.
+
+Track at minimum:
+- weekly active users and cohort retention;
+- successful task-completion rate;
+- task latency and failure rate;
+- AI/provider cost per active user and per completed task;
+- support burden and paid conversion when monetization is tested.
+
+### 16.5 90-day validation sequence
+
+**Days 1–30 — Focus and foundation**
+- Select one initial customer segment through interviews.
+- Select one recurring, high-value workflow.
+- Complete the smallest secure end-to-end experience for that workflow.
+- Define baseline quality, cost, and reliability measurements.
+
+**Days 31–60 — Controlled pilot**
+- Recruit a small group of target users (initial planning target: 10 testers).
+- Observe real task completion and collect structured feedback.
+- Fix reliability, onboarding, privacy, and usability failures before adding breadth.
+
+**Days 61–90 — Evidence review**
+- Measure repeat use, task success, retention, and unit costs.
+- Test willingness to pay only after users demonstrate recurring value.
+- Decide whether to deepen the workflow, change the segment, or stop the experiment.
+
+These are proposed planning targets, not claims of existing users or completed validation.
+
+### 16.6 Scope discipline and release gates
+
+Do not build a broad feature catalogue, marketplace, autonomous agent framework, or microservice deployment solely to appear comprehensive. Prioritize validated customer needs and preserve the modular boundaries already defined in this blueprint.
+
+A release is not a business milestone by itself. Report separately: code implemented, tests passed, capability verified, users tested, repeat usage observed, and revenue validated.
